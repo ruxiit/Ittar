@@ -1,0 +1,972 @@
+import crypto from 'node:crypto';
+import { Router, type NextFunction, type Request, type Response } from 'express';
+import multer from 'multer';
+import config from '../../config/index.js';
+import { supabaseAdmin } from '../../config/supabase.js';
+import store, {
+  ROLES,
+  isStudentEnrolledInModule,
+  isSupabaseActive,
+} from '../data/store.js';
+import { authenticateJWT, requireRole } from '../middleware/auth.middleware.js';
+import { logAudit } from '../services/audit.service.js';
+import type {
+  Module,
+  Ressource,
+  RessourceVersion,
+  Utilisateur,
+} from '../types/domain.js';
+
+const router = Router();
+
+const MAX_RESOURCE_FILE_BYTES = 50 * 1024 * 1024; // 50 MB
+
+const uploadSingleFile = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_RESOURCE_FILE_BYTES },
+}).single('file');
+
+/**
+ * Runs multer single-file parsing while preserving JSON request bodies and
+ * returning clean HTTP error responses on upload limit/format errors.
+ */
+function parseOptionalFileUpload(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): void {
+  uploadSingleFile(req, res, (err: unknown) => {
+    if (!err) {
+      next();
+      return;
+    }
+    if (err instanceof multer.MulterError) {
+      const status = err.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
+      res.status(status).json({
+        error: `Erreur lors du téléversement du fichier : ${err.message}`,
+      });
+      return;
+    }
+    next(err);
+  });
+}
+
+function getErrorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+function sanitizeFileName(name: string): string {
+  const cleaned = name
+    .trim()
+    .replace(/[^a-zA-Z0-9._-]/g, '_')
+    .replace(/_{2,}/g, '_');
+  return cleaned || 'document.pdf';
+}
+
+function sanitizeHeaderFileName(name: string): string {
+  return name.replace(/[\r\n"\\/]/g, '_') || 'document.pdf';
+}
+
+function computeSha256(buffer: Buffer): string {
+  return crypto.createHash('sha256').update(buffer).digest('hex');
+}
+
+function buildDefaultPdfBuffer(
+  title: string,
+  moduleCode: string,
+  version: number,
+  note?: string | null
+): Buffer {
+  const safeTitle = title.replace(/[()\\]/g, ' ');
+  const safeModule = moduleCode.replace(/[()\\]/g, ' ');
+  const safeNote = (note || 'Support pédagogique officiel UBMA').replace(/[()\\]/g, ' ');
+  const streamContent = [
+    'BT',
+    '/F1 14 Tf',
+    '50 750 Td',
+    `(Ittar UBMA - Module ${safeModule}) Tj`,
+    '0 -24 Td',
+    `(Ressource: ${safeTitle} - v${version}) Tj`,
+    '0 -20 Td',
+    `(${safeNote}) Tj`,
+    'ET',
+  ].join('\n');
+
+  const objects = [
+    '1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj',
+    '2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj',
+    '3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj',
+    `4 0 obj << /Length ${Buffer.byteLength(streamContent, 'utf8')} >> stream\n${streamContent}\nendstream endobj`,
+    '5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj',
+  ];
+
+  return Buffer.from(`%PDF-1.4\n${objects.join('\n')}\n%%EOF\n`, 'utf8');
+}
+
+function signResourceDownloadToken(
+  resourceId: string,
+  versionNumber: number,
+  exp: number
+): string {
+  const payload = `${resourceId}:${versionNumber}:${exp}`;
+  return crypto
+    .createHmac('sha256', config.auth.qrHmacSecret)
+    .update(payload)
+    .digest('hex');
+}
+
+interface SanitizedRessourceVersion {
+  id: string;
+  ressource_id: string;
+  numero_version: number;
+  fichier_nom: string;
+  fichier_mime: string | null;
+  taille_octets: number | null;
+  checksum_sha256: string | null;
+  note_version: string | null;
+  televerse_par: string | null;
+  created_at?: string;
+}
+
+function sanitizeVersion(v: RessourceVersion): SanitizedRessourceVersion {
+  return {
+    id: v.id,
+    ressource_id: v.ressource_id,
+    numero_version: v.numero_version,
+    fichier_nom: v.fichier_nom,
+    fichier_mime: v.fichier_mime ?? null,
+    taille_octets: v.taille_octets ?? null,
+    checksum_sha256: v.checksum_sha256 ?? null,
+    note_version: v.note_version ?? null,
+    televerse_par: v.televerse_par ?? null,
+    created_at: v.created_at,
+  };
+}
+
+function sanitizeResource(
+  r: Ressource,
+  context: {
+    module?: Module | null;
+    teacher?: Pick<Utilisateur, 'id' | 'nom_complet'> | null;
+    versions: RessourceVersion[];
+    enrolled: boolean;
+  }
+) {
+  const sortedVersions = [...context.versions]
+    .sort((a, b) => b.numero_version - a.numero_version)
+    .map(sanitizeVersion);
+
+  const latestVersion = sortedVersions[0];
+
+  // Security: NEVER expose storage_path, fichier_path, or any public bucket URL.
+  return {
+    id: r.id,
+    module_id: r.module_id,
+    module_code: context.module?.code ?? null,
+    module_nom: context.module?.intitule ?? context.module?.nom ?? null,
+    enseignant_id: r.enseignant_id,
+    enseignant_nom: context.teacher?.nom_complet ?? null,
+    titre: r.titre,
+    description: r.description ?? null,
+    type_ressource: r.type_ressource ?? r.type ?? 'COURS',
+    version_courante: r.version_courante ?? latestVersion?.numero_version ?? 1,
+    visibilite: r.visibilite ?? 'PUBLIEE',
+    taille_octets: r.taille_octets ?? latestVersion?.taille_octets ?? null,
+    nombre_telechargements: r.nombre_telechargements ?? 0,
+    publie_le: r.publie_le ?? r.created_at ?? null,
+    created_at: r.created_at ?? null,
+    updated_at: r.updated_at ?? null,
+    enrolled: context.enrolled,
+    protectedDownloadEndpoint: `/api/resources/${r.id}/download`,
+    versions: sortedVersions,
+  };
+}
+
+async function loadModules(): Promise<Module[]> {
+  if (isSupabaseActive() && supabaseAdmin) {
+    try {
+      const { data, error } = await supabaseAdmin.from('modules').select('*');
+      if (!error && Array.isArray(data) && data.length > 0) {
+        return data as Module[];
+      }
+    } catch (err) {
+      console.warn('[Resources] Supabase loadModules fallback:', getErrorMessage(err));
+    }
+  }
+  return store.modules;
+}
+
+async function loadTeachersMap(): Promise<Map<string, Pick<Utilisateur, 'id' | 'nom_complet'>>> {
+  const map = new Map<string, Pick<Utilisateur, 'id' | 'nom_complet'>>();
+  if (isSupabaseActive() && supabaseAdmin) {
+    try {
+      const { data, error } = await supabaseAdmin
+        .from('utilisateurs')
+        .select('id, nom_complet');
+      if (!error && Array.isArray(data) && data.length > 0) {
+        for (const u of data as Array<Pick<Utilisateur, 'id' | 'nom_complet'>>) {
+          map.set(u.id, u);
+        }
+        return map;
+      }
+    } catch (err) {
+      console.warn('[Resources] Supabase loadTeachersMap fallback:', getErrorMessage(err));
+    }
+  }
+  for (const u of store.utilisateurs) {
+    map.set(u.id, { id: u.id, nom_complet: u.nom_complet });
+  }
+  return map;
+}
+
+async function loadResources(moduleId?: string): Promise<Ressource[]> {
+  if (isSupabaseActive() && supabaseAdmin) {
+    try {
+      let query = supabaseAdmin
+        .from('ressources')
+        .select('*')
+        .order('created_at', { ascending: false });
+      if (moduleId) {
+        query = query.eq('module_id', moduleId);
+      }
+      const { data, error } = await query;
+      if (!error && Array.isArray(data)) {
+        return data as Ressource[];
+      }
+    } catch (err) {
+      console.warn('[Resources] Supabase loadResources fallback:', getErrorMessage(err));
+    }
+  }
+
+  return moduleId
+    ? store.ressources.filter((r) => r.module_id === moduleId)
+    : store.ressources;
+}
+
+async function loadResourceVersions(resourceId?: string): Promise<RessourceVersion[]> {
+  if (isSupabaseActive() && supabaseAdmin) {
+    try {
+      let query = supabaseAdmin
+        .from('ressource_versions')
+        .select('*')
+        .order('numero_version', { ascending: false });
+      if (resourceId) {
+        query = query.eq('ressource_id', resourceId);
+      }
+      const { data, error } = await query;
+      if (!error && Array.isArray(data)) {
+        return data as RessourceVersion[];
+      }
+    } catch (err) {
+      console.warn('[Resources] Supabase loadResourceVersions fallback:', getErrorMessage(err));
+    }
+  }
+
+  return resourceId
+    ? store.ressource_versions.filter((v) => v.ressource_id === resourceId)
+    : store.ressource_versions;
+}
+
+async function findResourceById(id: string): Promise<Ressource | null> {
+  if (isSupabaseActive() && supabaseAdmin) {
+    try {
+      const { data, error } = await supabaseAdmin
+        .from('ressources')
+        .select('*')
+        .eq('id', id)
+        .maybeSingle();
+      if (!error && data) {
+        return data as Ressource;
+      }
+    } catch (err) {
+      console.warn('[Resources] Supabase findResourceById fallback:', getErrorMessage(err));
+    }
+  }
+  return store.ressources.find((r) => r.id === id) || null;
+}
+
+async function findModuleById(id: string): Promise<Module | null> {
+  if (isSupabaseActive() && supabaseAdmin) {
+    try {
+      const { data, error } = await supabaseAdmin
+        .from('modules')
+        .select('*')
+        .eq('id', id)
+        .maybeSingle();
+      if (!error && data) {
+        return data as Module;
+      }
+    } catch (err) {
+      console.warn('[Resources] Supabase findModuleById fallback:', getErrorMessage(err));
+    }
+  }
+  return store.modules.find((m) => m.id === id) || null;
+}
+
+async function storePrivateResourceFile(
+  storagePath: string,
+  buffer: Buffer,
+  mimeType: string,
+  fileName: string
+): Promise<boolean> {
+  let uploadedToSupabase = false;
+  if (isSupabaseActive() && supabaseAdmin) {
+    try {
+      const { error } = await supabaseAdmin.storage
+        .from(config.storage.resourcesBucket)
+        .upload(storagePath, buffer, {
+          contentType: mimeType,
+          upsert: true,
+        });
+      if (!error) {
+        uploadedToSupabase = true;
+      } else {
+        console.warn('[Resources] Supabase storage upload fallback to memory:', error.message);
+      }
+    } catch (err) {
+      console.warn('[Resources] Supabase storage error fallback to memory:', getErrorMessage(err));
+    }
+  }
+
+  if (!uploadedToSupabase) {
+    store.privateFiles.set(storagePath, { buffer, mimeType, fileName });
+  }
+  return uploadedToSupabase;
+}
+
+/**
+ * GET /api/resources
+ * Lists all course resources enriched with module, teacher, version metadata,
+ * and enrollment flag. Never exposes raw storage paths or public URLs.
+ */
+router.get('/', authenticateJWT, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const moduleIdParam =
+      typeof req.query.module_id === 'string' && req.query.module_id.trim()
+        ? req.query.module_id.trim()
+        : undefined;
+
+    const [resources, allVersions, modules, teachersMap] = await Promise.all([
+      loadResources(moduleIdParam),
+      loadResourceVersions(),
+      loadModules(),
+      loadTeachersMap(),
+    ]);
+
+    const modulesMap = new Map<string, Module>(modules.map((m) => [m.id, m]));
+    const versionsByResource = new Map<string, RessourceVersion[]>();
+    for (const v of allVersions) {
+      const list = versionsByResource.get(v.ressource_id) ?? [];
+      list.push(v);
+      versionsByResource.set(v.ressource_id, list);
+    }
+
+    const user = req.user;
+    const isStudent = user?.role === ROLES.A1_ETUDIANT;
+
+    const enriched = await Promise.all(
+      resources.map(async (r) => {
+        const enrolled = isStudent && user
+          ? await isStudentEnrolledInModule(user.id, r.module_id)
+          : true;
+
+        return sanitizeResource(r, {
+          module: modulesMap.get(r.module_id) ?? null,
+          teacher: teachersMap.get(r.enseignant_id) ?? null,
+          versions: versionsByResource.get(r.id) ?? [],
+          enrolled,
+        });
+      })
+    );
+
+    return res.json({
+      count: enriched.length,
+      resources: enriched,
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+/**
+ * POST /api/resources
+ * Creates a new versioned course resource (v1) with SHA-256 checksum and
+ * private storage (no public URL). Accepts multipart/form-data ('file') or JSON.
+ */
+router.post(
+  '/',
+  authenticateJWT,
+  requireRole(ROLES.A2_ENSEIGNANT, ROLES.N1_CHEF_DEPT),
+  parseOptionalFileUpload,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const moduleId = typeof body.module_id === 'string' ? body.module_id.trim() : '';
+      const titre = typeof body.titre === 'string' ? body.titre.trim() : '';
+      const description = typeof body.description === 'string' ? body.description.trim() : null;
+      const typeRessource =
+        typeof body.type_ressource === 'string' && body.type_ressource.trim()
+          ? body.type_ressource.trim().toUpperCase()
+          : 'COURS';
+      const noteVersion =
+        typeof body.note_version === 'string' && body.note_version.trim()
+          ? body.note_version.trim()
+          : 'Version initiale';
+
+      if (!moduleId || !titre) {
+        return res.status(400).json({
+          error: 'module_id et titre sont requis',
+        });
+      }
+
+      const mod = await findModuleById(moduleId);
+      if (!mod) {
+        return res.status(404).json({
+          error: `Module '${moduleId}' introuvable`,
+        });
+      }
+
+      const actorId = req.user!.id;
+      const resourceId = crypto.randomUUID();
+      const versionId = crypto.randomUUID();
+      const now = new Date().toISOString();
+
+      const fileBuffer = req.file
+        ? req.file.buffer
+        : buildDefaultPdfBuffer(titre, mod.code, 1, noteVersion);
+      const rawFileName = req.file
+        ? req.file.originalname
+        : `${sanitizeFileName(titre)}-v1.pdf`;
+      const fileName = sanitizeFileName(rawFileName);
+      const mimeType = req.file
+        ? req.file.mimetype || 'application/octet-stream'
+        : 'application/pdf';
+      const checksumSha256 = computeSha256(fileBuffer);
+      const storagePath = `${mod.code.toLowerCase()}/${resourceId}/v1-${fileName}`;
+
+      await storePrivateResourceFile(storagePath, fileBuffer, mimeType, fileName);
+
+      let createdResource: Ressource = {
+        id: resourceId,
+        module_id: moduleId,
+        enseignant_id: actorId,
+        titre,
+        description,
+        type: mimeType === 'application/pdf' ? 'PDF' : 'FICHIER',
+        type_ressource: typeRessource,
+        storage_path: storagePath,
+        taille_octets: fileBuffer.length,
+        version_courante: 1,
+        visibilite: 'PUBLIEE',
+        nombre_telechargements: 0,
+        publie_le: now,
+        created_at: now,
+        updated_at: now,
+      };
+
+      let createdVersion: RessourceVersion = {
+        id: versionId,
+        ressource_id: resourceId,
+        numero_version: 1,
+        fichier_path: storagePath,
+        fichier_nom: fileName,
+        fichier_mime: mimeType,
+        taille_octets: fileBuffer.length,
+        checksum_sha256: checksumSha256,
+        note_version: noteVersion,
+        televerse_par: actorId,
+        created_at: now,
+      };
+
+      let persistedInSupabase = false;
+      if (isSupabaseActive() && supabaseAdmin) {
+        try {
+          const { data: resData, error: resErr } = await supabaseAdmin
+            .from('ressources')
+            .insert({
+              id: resourceId,
+              module_id: moduleId,
+              enseignant_id: actorId,
+              titre,
+              description,
+              type_ressource: typeRessource,
+              version_courante: 1,
+              visibilite: 'PUBLIEE',
+              created_at: now,
+              updated_at: now,
+            })
+            .select('*')
+            .single();
+
+          if (!resErr && resData) {
+            const { data: verData, error: verErr } = await supabaseAdmin
+              .from('ressource_versions')
+              .insert({
+                id: versionId,
+                ressource_id: resourceId,
+                numero_version: 1,
+                fichier_path: storagePath,
+                fichier_nom: fileName,
+                fichier_mime: mimeType,
+                taille_octets: fileBuffer.length,
+                checksum_sha256: checksumSha256,
+                note_version: noteVersion,
+                televerse_par: actorId,
+                created_at: now,
+              })
+              .select('*')
+              .single();
+
+            if (!verErr && verData) {
+              createdResource = resData as Ressource;
+              createdVersion = verData as RessourceVersion;
+              persistedInSupabase = true;
+            } else if (verErr) {
+              console.warn('[Resources] Supabase insert version fallback:', verErr.message);
+            }
+          } else if (resErr) {
+            console.warn('[Resources] Supabase insert resource fallback:', resErr.message);
+          }
+        } catch (err) {
+          console.warn('[Resources] Supabase POST / fallback:', getErrorMessage(err));
+        }
+      }
+
+      if (!persistedInSupabase) {
+        store.ressources.unshift(createdResource);
+        store.ressource_versions.push(createdVersion);
+      }
+
+      await logAudit({
+        entiteType: 'RESSOURCE',
+        entiteId: createdResource.id,
+        action: 'CREATE_RESOURCE',
+        acteurId: actorId,
+        details: {
+          module_id: moduleId,
+          module_code: mod.code,
+          titre,
+          version: 1,
+          fichier_nom: fileName,
+          taille_octets: fileBuffer.length,
+          checksum_sha256: checksumSha256,
+        },
+      });
+
+      const teachersMap = await loadTeachersMap();
+      return res.status(201).json({
+        resource: sanitizeResource(createdResource, {
+          module: mod,
+          teacher: teachersMap.get(actorId) ?? { id: actorId, nom_complet: req.user!.nom_complet },
+          versions: [createdVersion],
+          enrolled: true,
+        }),
+      });
+    } catch (err) {
+      return next(err);
+    }
+  }
+);
+
+/**
+ * POST /api/resources/:id/versions
+ * Appends a new incremented version (v2, v3, ...) to an existing resource.
+ */
+router.post(
+  '/:id/versions',
+  authenticateJWT,
+  requireRole(ROLES.A2_ENSEIGNANT, ROLES.N1_CHEF_DEPT),
+  parseOptionalFileUpload,
+  async (req: Request<{ id: string }>, res: Response, next: NextFunction) => {
+    try {
+      const { id } = req.params;
+      const resource = await findResourceById(id);
+      if (!resource) {
+        return res.status(404).json({
+          error: `Ressource '${id}' introuvable`,
+        });
+      }
+
+      if (
+        req.user!.role === ROLES.A2_ENSEIGNANT &&
+        resource.enseignant_id !== req.user!.id
+      ) {
+        return res.status(403).json({
+          error: "Accès refusé : vous n'êtes pas l'auteur de cette ressource",
+        });
+      }
+
+      const existingVersions = await loadResourceVersions(id);
+      const maxExistingVersion = existingVersions.reduce(
+        (max, v) => (v.numero_version > max ? v.numero_version : max),
+        resource.version_courante ?? 1
+      );
+      const nextVersion = maxExistingVersion + 1;
+
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const noteVersion =
+        typeof body.note_version === 'string' && body.note_version.trim()
+          ? body.note_version.trim()
+          : `Mise à jour v${nextVersion}`;
+      const requestedFileName =
+        typeof body.fichier_nom === 'string' && body.fichier_nom.trim()
+          ? body.fichier_nom.trim()
+          : null;
+
+      const mod = await findModuleById(resource.module_id);
+      const modulePrefix = (mod?.code ?? resource.module_id).toLowerCase();
+
+      const fileBuffer = req.file
+        ? req.file.buffer
+        : buildDefaultPdfBuffer(resource.titre, mod?.code ?? 'MOD', nextVersion, noteVersion);
+      const rawFileName = req.file
+        ? req.file.originalname
+        : requestedFileName ?? `${sanitizeFileName(resource.titre)}-v${nextVersion}.pdf`;
+      const fileName = sanitizeFileName(rawFileName);
+      const mimeType = req.file
+        ? req.file.mimetype || 'application/octet-stream'
+        : 'application/pdf';
+      const checksumSha256 = computeSha256(fileBuffer);
+      const storagePath = `${modulePrefix}/${resource.id}/v${nextVersion}-${fileName}`;
+
+      await storePrivateResourceFile(storagePath, fileBuffer, mimeType, fileName);
+
+      const actorId = req.user!.id;
+      const now = new Date().toISOString();
+      const versionId = crypto.randomUUID();
+
+      let newVersion: RessourceVersion = {
+        id: versionId,
+        ressource_id: resource.id,
+        numero_version: nextVersion,
+        fichier_path: storagePath,
+        fichier_nom: fileName,
+        fichier_mime: mimeType,
+        taille_octets: fileBuffer.length,
+        checksum_sha256: checksumSha256,
+        note_version: noteVersion,
+        televerse_par: actorId,
+        created_at: now,
+      };
+
+      let updatedResource: Ressource = {
+        ...resource,
+        version_courante: nextVersion,
+        storage_path: storagePath,
+        taille_octets: fileBuffer.length,
+        updated_at: now,
+      };
+
+      let persistedInSupabase = false;
+      if (isSupabaseActive() && supabaseAdmin) {
+        try {
+          const { data: verData, error: verErr } = await supabaseAdmin
+            .from('ressource_versions')
+            .insert({
+              id: versionId,
+              ressource_id: resource.id,
+              numero_version: nextVersion,
+              fichier_path: storagePath,
+              fichier_nom: fileName,
+              fichier_mime: mimeType,
+              taille_octets: fileBuffer.length,
+              checksum_sha256: checksumSha256,
+              note_version: noteVersion,
+              televerse_par: actorId,
+              created_at: now,
+            })
+            .select('*')
+            .single();
+
+          if (!verErr && verData) {
+            newVersion = verData as RessourceVersion;
+            const { data: resData, error: resErr } = await supabaseAdmin
+              .from('ressources')
+              .update({
+                version_courante: nextVersion,
+                updated_at: now,
+              })
+              .eq('id', resource.id)
+              .select('*')
+              .single();
+
+            if (!resErr && resData) {
+              updatedResource = resData as Ressource;
+              persistedInSupabase = true;
+            }
+          } else if (verErr) {
+            console.warn('[Resources] Supabase POST /:id/versions fallback:', verErr.message);
+          }
+        } catch (err) {
+          console.warn('[Resources] Supabase version error fallback:', getErrorMessage(err));
+        }
+      }
+
+      if (!persistedInSupabase) {
+        const idx = store.ressources.findIndex((r) => r.id === resource.id);
+        if (idx >= 0) {
+          store.ressources[idx] = updatedResource;
+        }
+        store.ressource_versions.push(newVersion);
+      }
+
+      await logAudit({
+        entiteType: 'RESSOURCE',
+        entiteId: resource.id,
+        action: 'ADD_RESOURCE_VERSION',
+        acteurId: actorId,
+        details: {
+          module_id: resource.module_id,
+          version: nextVersion,
+          fichier_nom: fileName,
+          taille_octets: fileBuffer.length,
+          checksum_sha256: checksumSha256,
+        },
+      });
+
+      const teachersMap = await loadTeachersMap();
+      const allVersions = [...existingVersions, newVersion];
+
+      return res.status(201).json({
+        resource: sanitizeResource(updatedResource, {
+          module: mod,
+          teacher: teachersMap.get(updatedResource.enseignant_id) ?? null,
+          versions: allVersions,
+          enrolled: true,
+        }),
+        version: sanitizeVersion(newVersion),
+      });
+    } catch (err) {
+      return next(err);
+    }
+  }
+);
+
+/**
+ * GET /api/resources/:id/download
+ * Verifies student enrollment in the resource's module (403 Forbidden if unenrolled)
+ * before generating a 60-second Signed URL.
+ */
+router.get(
+  '/:id/download',
+  authenticateJWT,
+  async (req: Request<{ id: string }>, res: Response, next: NextFunction) => {
+    try {
+      const { id } = req.params;
+      const resource = await findResourceById(id);
+      if (!resource) {
+        return res.status(404).json({
+          error: `Ressource '${id}' introuvable`,
+        });
+      }
+
+      // CRITICAL ENROLLMENT CHECK (M3 Security)
+      if (req.user?.role === ROLES.A1_ETUDIANT) {
+        const enrolled = await isStudentEnrolledInModule(req.user.id, resource.module_id);
+        if (!enrolled) {
+          return res.status(403).json({
+            error: 'Accès réservé aux inscrits du module',
+          });
+        }
+      }
+
+      const versions = await loadResourceVersions(resource.id);
+      const requestedVersionRaw = req.query.version;
+      let targetVersionNumber = resource.version_courante ?? 1;
+
+      if (requestedVersionRaw !== undefined) {
+        const parsed = Number(requestedVersionRaw);
+        if (!Number.isInteger(parsed) || parsed <= 0) {
+          return res.status(400).json({
+            error: 'Paramètre version invalide',
+          });
+        }
+        targetVersionNumber = parsed;
+      }
+
+      const version =
+        versions.find((v) => v.numero_version === targetVersionNumber) ||
+        (requestedVersionRaw === undefined
+          ? [...versions].sort((a, b) => b.numero_version - a.numero_version)[0]
+          : undefined);
+
+      if (!version) {
+        return res.status(404).json({
+          error: `Version ${targetVersionNumber} introuvable pour cette ressource`,
+        });
+      }
+
+      // Increment download counter on in-memory resource
+      const inMemResource = store.ressources.find((r) => r.id === resource.id);
+      if (inMemResource) {
+        inMemResource.nombre_telechargements = (inMemResource.nombre_telechargements ?? 0) + 1;
+      }
+
+      const ttlSeconds = config.storage.signedUrlTtlSeconds;
+      let signedUrl: string | null = null;
+
+      if (isSupabaseActive() && supabaseAdmin) {
+        try {
+          const { data, error } = await supabaseAdmin.storage
+            .from(config.storage.resourcesBucket)
+            .createSignedUrl(version.fichier_path, ttlSeconds);
+
+          if (!error && data?.signedUrl) {
+            signedUrl = data.signedUrl;
+          }
+        } catch (err) {
+          console.warn('[Resources] Supabase createSignedUrl fallback:', getErrorMessage(err));
+        }
+      }
+
+      if (!signedUrl) {
+        const exp = Math.floor(Date.now() / 1000) + ttlSeconds;
+        const sig = signResourceDownloadToken(resource.id, version.numero_version, exp);
+        signedUrl = `/api/resources/${resource.id}/signed?v=${version.numero_version}&exp=${exp}&sig=${sig}`;
+      }
+
+      await logAudit({
+        entiteType: 'RESSOURCE',
+        entiteId: resource.id,
+        action: 'DOWNLOAD_RESOURCE_SIGNED_URL',
+        acteurId: req.user?.id ?? null,
+        details: {
+          module_id: resource.module_id,
+          version: version.numero_version,
+          expiresInSeconds: ttlSeconds,
+        },
+      });
+
+      return res.status(200).json({
+        signedUrl,
+        expiresInSeconds: ttlSeconds,
+        ressource: {
+          id: resource.id,
+          titre: resource.titre,
+          module_id: resource.module_id,
+          version_courante: resource.version_courante ?? version.numero_version,
+        },
+        version: {
+          numero_version: version.numero_version,
+          fichier_nom: version.fichier_nom,
+          fichier_mime: version.fichier_mime ?? 'application/pdf',
+          taille_octets: version.taille_octets ?? null,
+        },
+      });
+    } catch (err) {
+      return next(err);
+    }
+  }
+);
+
+/**
+ * GET /api/resources/:id/signed
+ * Serves a protected resource file only when the 60s HMAC-SHA256 signature is
+ * valid and unexpired (verified with crypto.timingSafeEqual).
+ */
+router.get(
+  '/:id/signed',
+  async (req: Request<{ id: string }>, res: Response, next: NextFunction) => {
+    try {
+      const { id } = req.params;
+      const { v, exp, sig } = req.query;
+
+      if (typeof v !== 'string' || typeof exp !== 'string' || typeof sig !== 'string') {
+        return res.status(403).json({
+          error: 'Lien signé expiré ou invalide (TTL 60s)',
+        });
+      }
+
+      const versionNumber = Number(v);
+      const expTimestamp = Number(exp);
+      if (
+        !Number.isInteger(versionNumber) ||
+        versionNumber <= 0 ||
+        !Number.isInteger(expTimestamp) ||
+        expTimestamp <= 0
+      ) {
+        return res.status(403).json({
+          error: 'Lien signé expiré ou invalide (TTL 60s)',
+        });
+      }
+
+      const nowSeconds = Math.floor(Date.now() / 1000);
+      if (nowSeconds > expTimestamp) {
+        return res.status(403).json({
+          error: 'Lien signé expiré ou invalide (TTL 60s)',
+        });
+      }
+
+      const expectedSig = signResourceDownloadToken(id, versionNumber, expTimestamp);
+      const sigBuffer = Buffer.from(sig, 'utf8');
+      const expectedBuffer = Buffer.from(expectedSig, 'utf8');
+
+      if (
+        sigBuffer.length !== expectedBuffer.length ||
+        !crypto.timingSafeEqual(sigBuffer, expectedBuffer)
+      ) {
+        return res.status(403).json({
+          error: 'Lien signé expiré ou invalide (TTL 60s)',
+        });
+      }
+
+      const resource = await findResourceById(id);
+      if (!resource) {
+        return res.status(404).json({
+          error: `Ressource '${id}' introuvable`,
+        });
+      }
+
+      const versions = await loadResourceVersions(resource.id);
+      const version = versions.find((item) => item.numero_version === versionNumber);
+      if (!version) {
+        return res.status(404).json({
+          error: `Version ${versionNumber} introuvable`,
+        });
+      }
+
+      let privateEntry = store.privateFiles.get(version.fichier_path);
+
+      if (!privateEntry && isSupabaseActive() && supabaseAdmin) {
+        try {
+          const { data, error } = await supabaseAdmin.storage
+            .from(config.storage.resourcesBucket)
+            .download(version.fichier_path);
+          if (!error && data) {
+            const arrayBuf = await data.arrayBuffer();
+            privateEntry = {
+              buffer: Buffer.from(arrayBuf),
+              mimeType: version.fichier_mime || 'application/pdf',
+              fileName: version.fichier_nom,
+            };
+          }
+        } catch (err) {
+          console.warn('[Resources] Supabase download fallback:', getErrorMessage(err));
+        }
+      }
+
+      const mod = await findModuleById(resource.module_id);
+      const buffer =
+        privateEntry?.buffer ??
+        buildDefaultPdfBuffer(
+          resource.titre,
+          mod?.code ?? 'UBMA',
+          version.numero_version,
+          version.note_version
+        );
+      const mimeType = privateEntry?.mimeType || version.fichier_mime || 'application/pdf';
+      const downloadFileName = sanitizeHeaderFileName(
+        privateEntry?.fileName || version.fichier_nom
+      );
+
+      res.setHeader('Content-Type', mimeType);
+      res.setHeader('Content-Disposition', `attachment; filename="${downloadFileName}"`);
+      res.setHeader('Cache-Control', 'no-store');
+      return res.send(buffer);
+    } catch (err) {
+      return next(err);
+    }
+  }
+);
+
+export default router;

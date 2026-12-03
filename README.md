@@ -1,51 +1,60 @@
-# Ittar
+# إطار · Ittar (UBMA — PUI Module R2 Pédagogie)
 
-Full-stack project with an **Express.js + Supabase** backend and a **Next.js** frontend.
+Full-stack platform with a **TypeScript Express.js + Supabase** backend and a **Next.js** frontend (Light Mode, IBM Plex typography, AR/FR/EN).
 
 ## Project Structure
 
 ```text
 Ittar/
-├── backend/                # Express.js API server
+├── backend/                # TypeScript Express.js API server
 │   ├── config/
-│   │   ├── index.js        # Centralized config (replaces .env)
-│   │   └── supabase.js     # Supabase client initialization
-│   └── src/
-│       ├── routes/
-│       │   └── health.routes.js
-│       ├── app.js
-│       └── server.js
-└── frontend/               # Next.js (App Router, TypeScript, Tailwind CSS)
-    └── src/
-        └── config/
-            └── index.ts    # Centralized frontend config
+│   │   ├── index.ts        # Centralized config (replaces .env)
+│   │   └── supabase.ts     # Supabase client initialization
+│   ├── supabase/           # schema.sql, storage.sql, TEAM_HANDOFF.md
+│   ├── scripts/seed.ts     # Idempotent Supabase demo seeder
+│   ├── src/                # Domain types, middleware, data store, routes
+│   └── Dockerfile
+├── frontend/               # Next.js (App Router, TypeScript, Tailwind CSS)
+│   ├── public/brand/       # Official SVG logo assets (ittar-mark.svg, etc.)
+│   ├── src/config/index.ts # Centralized frontend config
+│   └── Dockerfile
+├── scripts/dev.mjs         # Zero-dependency concurrent dev runner
+├── docker-compose.yml      # Single-command Docker orchestration
+├── BRAND_GUIDELINES.md     # Official visual identity & logo guide
+└── package.json            # Monorepo root scripts
 ```
 
 ## Configuration (No `.env`)
 
 This project stores configuration directly inside `config/` files instead of `.env` files:
 
-- **Backend & Supabase:** Edit [`backend/config/index.js`](backend/config/index.js) and set your `supabase.url`, `supabase.anonKey`, and `supabase.serviceRoleKey`.
+- **Backend & Supabase:** Edit [`backend/config/index.ts`](backend/config/index.ts) and set your `supabase.url`, `supabase.anonKey`, and `supabase.serviceRoleKey`.
 - **Frontend:** Edit [`frontend/src/config/index.ts`](frontend/src/config/index.ts) to adjust `apiBaseUrl`.
 
-## Running Locally
+## One-Command Execution
 
-### Backend (Express.js)
-
-```bash
-cd backend
-npm install
-npm run dev
-```
-
-Runs on `http://localhost:5000` (health check: `GET /api/health`).
-
-### Frontend (Next.js)
+### Option A: Docker Compose (Recommended for Production / Demo)
 
 ```bash
-cd frontend
-npm install
+docker compose up --build
+```
+Or via npm:
+```bash
+npm run docker:up
+```
+- **Frontend:** `http://localhost:3000`
+- **Backend API:** `http://localhost:5000` (health check: `GET /api/health`)
+- Stop containers with: `docker compose down` (or `npm run docker:down`)
+
+### Option B: Local Development (Single Command)
+
+```bash
 npm run dev
 ```
+Runs both the TypeScript Express backend (`tsx watch`) and the Next.js frontend concurrently from one terminal.
 
-Runs on `http://localhost:3000`.
+### Build Both Services
+
+```bash
+npm run build
+```

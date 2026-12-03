@@ -1,13 +1,12 @@
-import { createClient } from '@supabase/supabase-js';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import config from './index.js';
 
 const { url, anonKey, serviceRoleKey } = config.supabase;
 
 /**
- * Checks whether valid Supabase credentials have been set in config/index.js.
- * @returns {boolean}
+ * Checks whether valid Supabase credentials have been set in config/index.ts.
  */
-export function isSupabaseConfigured() {
+export function isSupabaseConfigured(): boolean {
   return (
     Boolean(url) &&
     !url.includes('YOUR_PROJECT_ID') &&
@@ -18,17 +17,17 @@ export function isSupabaseConfigured() {
 
 /**
  * Public Supabase client using the anon key.
- * Returns null until valid credentials are placed in config/index.js.
+ * Returns null until valid credentials are placed in config/index.ts.
  */
-export const supabase = isSupabaseConfigured()
+export const supabase: SupabaseClient | null = isSupabaseConfigured()
   ? createClient(url, anonKey)
   : null;
 
 /**
  * Admin Supabase client using the service role key (server-side only).
- * Returns null until valid credentials are placed in config/index.js.
+ * Returns null until valid credentials are placed in config/index.ts.
  */
-export const supabaseAdmin =
+export const supabaseAdmin: SupabaseClient | null =
   isSupabaseConfigured() &&
   Boolean(serviceRoleKey) &&
   !serviceRoleKey.includes('YOUR_SUPABASE_SERVICE_ROLE_KEY')

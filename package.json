@@ -1,0 +1,12 @@
+{
+  "name": "ittar-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Ittar (إطار) — PUI Module R2 Pédagogie (UBMA) monorepo",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build": "npm --prefix backend run build && npm --prefix frontend run build",
+    "docker:up": "docker compose up --build",
+    "docker:down": "docker compose down"
+  }
+}

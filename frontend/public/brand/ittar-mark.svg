@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none" role="img" aria-label="إطار · Ittar iconic mark">
+  <!-- Top-right rounded framing bracket (التأطير) -->
+  <path
+    d="M35 12H48C50.2091 12 52 13.7909 52 16V29"
+    stroke="#00752E"
+    stroke-width="6.5"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <!-- Bottom-left rounded framing bracket (التأطير) -->
+  <path
+    d="M12 35V48C12 50.2091 13.7909 52 16 52H29"
+    stroke="#00752E"
+    stroke-width="6.5"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <!-- Centered student focal dot -->
+  <circle cx="32" cy="32" r="7.5" fill="#DC220B" />
+</svg>

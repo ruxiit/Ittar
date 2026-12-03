@@ -8,7 +8,7 @@ app.listen(port, () => {
   console.log(`[${name}] Server running on http://localhost:${port} (${env})`);
   if (!isSupabaseConfigured()) {
     console.warn(
-      '[Supabase] Placeholder credentials detected. Update backend/config/index.js to connect to Supabase.'
+      '[Supabase] Placeholder credentials detected. Update backend/config/index.ts to connect to Supabase.'
     );
   }
 });
