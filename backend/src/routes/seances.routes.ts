@@ -15,6 +15,8 @@ import {
   computeSlotAvailability,
   detectConflicts,
   getRequiredCapacity,
+  isRoomCompatibleWithSeanceType,
+  isTeacherCompatibleWithModule,
   type ConflictResource,
 } from '../services/conflict-engine.service.js';
 import { checkRoomAvailability } from '../services/r13.service.js';
@@ -365,6 +367,13 @@ router.post(
         });
       }
 
+      const specialtyCheck = isTeacherCompatibleWithModule(teacher, mod);
+      if (!specialtyCheck.ok) {
+        return res.status(400).json({
+          error: specialtyCheck.reason,
+        });
+      }
+
       const qualifiedForModule = ctx.moduleEnseignants.some(
         (me) => me.module_id === module_id && me.enseignant_id === enseignant_id
       );
@@ -392,6 +401,14 @@ router.post(
 
       const salleObj = ctx.maps.salles.get(salle_code);
       if (salleObj) {
+        const roomTypeCheck = isRoomCompatibleWithSeanceType(type, salleObj.type);
+        if (!roomTypeCheck.ok) {
+          return res.status(409).json({
+            error: roomTypeCheck.reason,
+            resource: 'SALLE',
+            message: roomTypeCheck.reason,
+          });
+        }
         const requiredCap = getRequiredCapacity(type, sectionId, groupe_id, ctx.groupes);
         if (salleObj.capacite < requiredCap) {
           return res.status(409).json({
@@ -423,6 +440,7 @@ router.post(
         return res.status(409).json({
           error: primary.message,
           resource: primary.resource,
+          reasonCode: primary.reasonCode,
           message: primary.message,
           conflicts,
         });
@@ -523,6 +541,298 @@ router.post(
         modeDegrade,
         warning: modeDegrade
           ? 'Mode Dégradé actif (R13 hors ligne) : séance enregistrée en brouillon non vérifié.'
+          : null,
+      });
+    } catch (err) {
+      return next(err);
+    }
+  }
+);
+
+/**
+ * POST /api/seances/swap
+ * Atomically swaps the day and time slot of two draft seances after validating locks, R13, and conflicts.
+ */
+router.post(
+  '/swap',
+  authenticateJWT,
+  requireRole(ROLES.N1_CHEF_DEPT),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const seanceAId =
+        typeof body.seance_a_id === 'string' ? body.seance_a_id.trim() : '';
+      const seanceBId =
+        typeof body.seance_b_id === 'string' ? body.seance_b_id.trim() : '';
+
+      if (!seanceAId || !seanceBId) {
+        return res.status(400).json({
+          error: 'seance_a_id et seance_b_id sont obligatoires pour échanger deux séances.',
+        });
+      }
+      if (seanceAId === seanceBId) {
+        return res.status(400).json({
+          error: 'Impossible d’échanger une séance avec elle-même.',
+        });
+      }
+
+      const ctx = await loadTimetableContext();
+      const seanceA = ctx.seances.find((s) => s.id === seanceAId);
+      const seanceB = ctx.seances.find((s) => s.id === seanceBId);
+      if (!seanceA || !seanceB) {
+        return res.status(404).json({ error: 'Séance introuvable pour l’échange.' });
+      }
+      if (seanceA.statut === 'ANNULEE' || seanceB.statut === 'ANNULEE') {
+        return res.status(409).json({
+          error: 'Impossible d’échanger une séance annulée.',
+        });
+      }
+
+      const edtAId = getSeanceEdtId(seanceA) ?? '';
+      const edtBId = getSeanceEdtId(seanceB) ?? '';
+      const edtA = edtAId ? ctx.maps.edts.get(edtAId) : undefined;
+      const edtB = edtBId ? ctx.maps.edts.get(edtBId) : undefined;
+
+      for (const edt of [edtA, edtB]) {
+        if (!edt) continue;
+        const ownership = assertN1OwnsEdt(edt, req.user!);
+        if (!ownership.ok) {
+          return res.status(ownership.status).json({ error: ownership.error });
+        }
+        if (isEdtLocked(edt)) {
+          return res.status(409).json({
+            error: "L'emploi du temps est verrouillé et publié.",
+            resource: 'EDT',
+            reasonCode: 'EDT_LOCKED',
+            message: "L'emploi du temps est verrouillé et publié.",
+          });
+        }
+      }
+
+      const dayA = normalizeDay(seanceA.jour_semaine ?? 'DIMANCHE');
+      const slotA = normalizeSlotString(seanceA.creneau_horaire ?? '08:00-09:30');
+      const dayB = normalizeDay(seanceB.jour_semaine ?? 'DIMANCHE');
+      const slotB = normalizeSlotString(seanceB.creneau_horaire ?? '08:00-09:30');
+
+      const parsedA = parseSlotToMinutes(slotA);
+      const parsedB = parseSlotToMinutes(slotB);
+      if (!isWorkingDay(dayA) || !isWorkingDay(dayB) || !parsedA || !parsedB) {
+        return res.status(400).json({ error: 'Créneau ou jour invalide pour l’échange.' });
+      }
+
+      if (dayA === dayB && slotA === slotB) {
+        return res.json({
+          unchanged: true,
+          seances: [
+            enrichSeanceRecord(seanceA, ctx.maps),
+            enrichSeanceRecord(seanceB, ctx.maps),
+          ],
+          modeDegrade: false,
+          warning: null,
+        });
+      }
+
+      const sectionAId = seanceA.section_id || edtA?.section_id || '';
+      const sectionBId = seanceB.section_id || edtB?.section_id || '';
+
+      // R13 availability at destination slots
+      const [r13A, r13B] = await Promise.all([
+        checkRoomAvailability(seanceA.salle_code, dayB, slotB),
+        checkRoomAvailability(seanceB.salle_code, dayA, slotA),
+      ]);
+
+      for (const [r13, s] of [
+        [r13A, seanceA],
+        [r13B, seanceB],
+      ] as const) {
+        if (r13.status === 'NOT_FOUND') {
+          return res.status(404).json({
+            error: r13.reason ?? `Salle '${s.salle_code}' introuvable dans R13`,
+          });
+        }
+        if (r13.status === 'MAINTENANCE') {
+          return res.status(409).json({
+            error: `Salle ${s.salle_code} en maintenance (R13) sur le créneau cible.`,
+            resource: 'SALLE',
+            reasonCode: 'MAINTENANCE',
+            code: s.salle_code,
+            message: `Salle ${s.salle_code} en maintenance (R13) sur le créneau cible.`,
+          });
+        }
+      }
+
+      const modeDegrade =
+        r13A.status === 'MODE_DEGRADE' ||
+        r13A.modeDegrade ||
+        r13B.status === 'MODE_DEGRADE' ||
+        r13B.modeDegrade;
+      const nextR13A = r13A.status === 'MODE_DEGRADE' || r13A.modeDegrade ? false : true;
+      const nextR13B = r13B.status === 'MODE_DEGRADE' || r13B.modeDegrade ? false : true;
+
+      const candidateA = {
+        emploi_du_temps_id: edtAId,
+        section_id: sectionAId,
+        module_id: seanceA.module_id,
+        type: (seanceA.type ?? 'CM') as 'CM' | 'TD' | 'TP',
+        groupe_id: seanceA.groupe_id,
+        enseignant_id: seanceA.enseignant_id,
+        salle_code: seanceA.salle_code,
+        jour_semaine: dayB,
+        creneau_horaire: slotB,
+      };
+      const candidateB = {
+        emploi_du_temps_id: edtBId,
+        section_id: sectionBId,
+        module_id: seanceB.module_id,
+        type: (seanceB.type ?? 'CM') as 'CM' | 'TD' | 'TP',
+        groupe_id: seanceB.groupe_id,
+        enseignant_id: seanceB.enseignant_id,
+        salle_code: seanceB.salle_code,
+        jour_semaine: dayA,
+        creneau_horaire: slotA,
+      };
+
+      const excluded: [string, string] = [seanceA.id, seanceB.id];
+      const conflictsA = detectConflicts(ctx.seances, candidateA, ctx.maps, excluded);
+      const conflictsB = detectConflicts(ctx.seances, candidateB, ctx.maps, excluded);
+      const crossConflicts = detectConflicts(
+        [{ ...seanceB, jour_semaine: dayA, creneau_horaire: slotA }],
+        candidateA,
+        ctx.maps
+      );
+
+      const allConflicts = [...conflictsA, ...conflictsB, ...crossConflicts];
+      if (allConflicts.length > 0) {
+        const primary = allConflicts[0];
+        return res.status(409).json({
+          error: primary.message,
+          message: primary.message,
+          resource: primary.resource,
+          reasonCode: primary.reasonCode,
+          conflicts: allConflicts,
+        });
+      }
+
+      const now = new Date().toISOString();
+      let updatedA: Seance;
+      let updatedB: Seance;
+
+      if (isSupabaseActive() && supabaseAdmin) {
+        const { data: dA, error: errA } = await supabaseAdmin
+          .from('seances')
+          .update({
+            jour_semaine: dayB,
+            creneau_horaire: slotB,
+            heure_debut: parsedB.startStr,
+            heure_fin: parsedB.endStr,
+            statut: 'BROUILLON',
+            r13_verifie: nextR13A,
+          })
+          .eq('id', seanceA.id)
+          .select('*')
+          .single();
+
+        if (errA) {
+          const pgConflict = mapPostgresConflict(errA);
+          if (pgConflict) {
+            return res.status(409).json({
+              error: pgConflict.error,
+              resource: pgConflict.resource,
+              message: pgConflict.message,
+            });
+          }
+          return res.status(500).json({ error: errA.message });
+        }
+
+        const { data: dB, error: errB } = await supabaseAdmin
+          .from('seances')
+          .update({
+            jour_semaine: dayA,
+            creneau_horaire: slotA,
+            heure_debut: parsedA.startStr,
+            heure_fin: parsedA.endStr,
+            statut: 'BROUILLON',
+            r13_verifie: nextR13B,
+          })
+          .eq('id', seanceB.id)
+          .select('*')
+          .single();
+
+        if (errB) {
+          // Roll back first update on failure
+          await supabaseAdmin
+            .from('seances')
+            .update({
+              jour_semaine: dayA,
+              creneau_horaire: slotA,
+              heure_debut: parsedA.startStr,
+              heure_fin: parsedA.endStr,
+              statut: seanceA.statut,
+              r13_verifie: seanceA.r13_verifie,
+            })
+            .eq('id', seanceA.id);
+
+          const pgConflict = mapPostgresConflict(errB);
+          if (pgConflict) {
+            return res.status(409).json({
+              error: pgConflict.error,
+              resource: pgConflict.resource,
+              message: pgConflict.message,
+            });
+          }
+          return res.status(500).json({ error: errB.message });
+        }
+
+        updatedA = dA as Seance;
+        updatedB = dB as Seance;
+      } else {
+        const memA = store.seances.find((s) => s.id === seanceA.id);
+        const memB = store.seances.find((s) => s.id === seanceB.id);
+        if (!memA || !memB) {
+          return res.status(404).json({ error: 'Séance introuvable en mémoire.' });
+        }
+        memA.jour_semaine = dayB;
+        memA.creneau_horaire = slotB;
+        memA.heure_debut = parsedB.startStr;
+        memA.heure_fin = parsedB.endStr;
+        memA.statut = 'BROUILLON';
+        memA.r13_verifie = nextR13A;
+        memA.updated_at = now;
+
+        memB.jour_semaine = dayA;
+        memB.creneau_horaire = slotA;
+        memB.heure_debut = parsedA.startStr;
+        memB.heure_fin = parsedA.endStr;
+        memB.statut = 'BROUILLON';
+        memB.r13_verifie = nextR13B;
+        memB.updated_at = now;
+
+        updatedA = memA;
+        updatedB = memB;
+      }
+
+      await logAudit({
+        entiteType: 'SEANCE',
+        entiteId: seanceA.id,
+        action: 'SWAP_SEANCES',
+        acteurId: req.user?.id ?? null,
+        details: {
+          seance_a_id: seanceA.id,
+          seance_b_id: seanceB.id,
+          from_a: `${dayA} ${slotA}`,
+          from_b: `${dayB} ${slotB}`,
+          modeDegrade,
+        },
+      });
+
+      return res.json({
+        seances: [
+          enrichSeanceRecord(updatedA, ctx.maps),
+          enrichSeanceRecord(updatedB, ctx.maps),
+        ],
+        modeDegrade,
+        warning: modeDegrade
+          ? 'Mode Dégradé actif (R13 hors ligne) : échange enregistré en brouillon.'
           : null,
       });
     } catch (err) {
@@ -641,6 +951,18 @@ router.patch(
       if (!mod) {
         return res.status(404).json({ error: `Module '${nextModuleId}' introuvable` });
       }
+      const nextTeacher = ctx.maps.utilisateurs.get(nextEnseignantId);
+      if (!nextTeacher || nextTeacher.role !== ROLES.A2_ENSEIGNANT) {
+        return res.status(400).json({
+          error: "L'utilisateur sélectionné n'est pas un enseignant valide (A2)",
+        });
+      }
+      const nextSpecialtyCheck = isTeacherCompatibleWithModule(nextTeacher, mod);
+      if (!nextSpecialtyCheck.ok) {
+        return res.status(400).json({
+          error: nextSpecialtyCheck.reason,
+        });
+      }
       const qualified = ctx.moduleEnseignants.some(
         (me) => me.module_id === nextModuleId && me.enseignant_id === nextEnseignantId
       );
@@ -690,6 +1012,14 @@ router.patch(
 
       const salleObj = ctx.maps.salles.get(nextSalleCode);
       if (salleObj) {
+        const roomTypeCheck = isRoomCompatibleWithSeanceType(nextType, salleObj.type);
+        if (!roomTypeCheck.ok) {
+          return res.status(409).json({
+            error: roomTypeCheck.reason,
+            resource: 'SALLE',
+            message: roomTypeCheck.reason,
+          });
+        }
         const requiredCap = getRequiredCapacity(nextType, nextSectionId, nextGroupeId, ctx.groupes);
         if (salleObj.capacite < requiredCap) {
           return res.status(409).json({
@@ -723,6 +1053,7 @@ router.patch(
           return res.status(409).json({
             error: primary.message,
             resource: primary.resource,
+            reasonCode: primary.reasonCode,
             message: primary.message,
             conflicts,
           });

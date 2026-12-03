@@ -57,6 +57,9 @@ export interface M1Labels {
   cancel: string;
   save: string;
   saving: string;
+  swapHint: string;
+  movedSuccess: string;
+  swappedSuccess: string;
   close: string;
   back: string;
   noSessions: string;
@@ -110,6 +113,7 @@ export interface M1Labels {
   colStatus: string;
   colActions: string;
   days: Record<string, string>;
+  sessionTypes: Record<'CM' | 'TD' | 'TP', string>;
   statuses: Record<string, string>;
   w1Steps: Record<string, string>;
 }
@@ -132,9 +136,9 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
     unlockEdt: 'فتح القفل',
     addSeance: 'إضافة حصة',
     createEdt: 'جدول جديد',
-    newEdtTitle: 'إنشاء جدول لسيكسيو',
+    newEdtTitle: 'إنشاء جدول لشعبة',
     edtCodeLabel: 'الرمز',
-    edtSectionLabel: 'السيكسيو',
+    edtSectionLabel: 'الشعبة',
     edtSemesterLabel: 'السداسي',
     createBtn: 'إنشاء',
     lockedBadge: 'منشور ومقفل',
@@ -146,11 +150,14 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
     cancel: 'إلغاء',
     save: 'حفظ',
     saving: 'جارٍ الحفظ...',
+    swapHint: 'تبديل',
+    movedSuccess: 'تم تغيير توقيت الحصة بنجاح',
+    swappedSuccess: 'تم تبديل مكان الحصتين بنجاح',
     close: 'إغلاق',
     back: 'رجوع',
     noSessions: 'لا توجد حصص مبرمجة',
     emptyCellAdd: 'إضافة',
-    sectionWide: 'السيكسيو كاملة',
+    sectionWide: 'الشعبة كاملة',
     busy: 'مشغول',
     maintenance: 'صيانة',
     seats: 'مقعد',
@@ -163,10 +170,10 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
     stepSlot: 'التوقيت',
     stepType: 'النوع',
     stepModule: 'المادة',
-    stepTarget: 'الفوج / السيكسيو',
+    stepTarget: 'الفوج / الشعبة',
     stepTeacher: 'الأستاذ',
     stepRoom: 'القاعة',
-    cmExclusiveHint: 'المحاضرة (CM) تشمل السيكسيو كاملة',
+    cmExclusiveHint: 'المحاضرة (CM) تشمل الشعبة كاملة',
     noQualifiedTeachers: 'لا يوجد أساتذة معيّنون لهذه المادة',
     noModulesForType: 'لا توجد مواد تدعم هذا النوع',
     unlockModalTitle: 'فتح قفل استثنائي (العميد)',
@@ -186,7 +193,7 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
     printUniName: 'جامعة باجي مختار – عنابة · Université Badji Mokhtar – Annaba',
     printFacultyPrefix: 'كلية العلوم الهندسية',
     printDocTitle: 'جدول التوقيت الأسبوعي الرسمي',
-    printSectionLabel: 'السيكسيو',
+    printSectionLabel: 'الشعبة',
     printSemesterLabel: 'السداسي',
     printYearLabel: 'السنة الجامعية',
     colDay: 'اليوم',
@@ -205,6 +212,11 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
       MARDI: 'الثلاثاء',
       MERCREDI: 'الأربعاء',
       JEUDI: 'الخميس',
+    },
+    sessionTypes: {
+      CM: 'Cour',
+      TD: 'TD',
+      TP: 'TP',
     },
     statuses: {
       BROUILLON: 'مسودة',
@@ -253,6 +265,9 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
     cancel: 'Annuler',
     save: 'Enregistrer',
     saving: 'Enregistrement...',
+    swapHint: 'Échanger',
+    movedSuccess: 'Séance déplacée avec succès',
+    swappedSuccess: 'Séances échangées avec succès',
     close: 'Fermer',
     back: 'Retour',
     noSessions: 'Aucune séance programmée',
@@ -313,6 +328,11 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
       MERCREDI: 'Mercredi',
       JEUDI: 'Jeudi',
     },
+    sessionTypes: {
+      CM: 'Cour',
+      TD: 'TD',
+      TP: 'TP',
+    },
     statuses: {
       BROUILLON: 'Brouillon',
       PUBLIEE: 'Publiée',
@@ -360,6 +380,9 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
     cancel: 'Cancel',
     save: 'Save',
     saving: 'Saving...',
+    swapHint: 'Swap',
+    movedSuccess: 'Session moved successfully',
+    swappedSuccess: 'Sessions swapped successfully',
     close: 'Close',
     back: 'Back',
     noSessions: 'No sessions scheduled',
@@ -420,6 +443,11 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
       MERCREDI: 'Wednesday',
       JEUDI: 'Thursday',
     },
+    sessionTypes: {
+      CM: 'Cour',
+      TD: 'TD',
+      TP: 'TP',
+    },
     statuses: {
       BROUILLON: 'Draft',
       PUBLIEE: 'Published',
@@ -437,3 +465,119 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
     },
   },
 };
+
+interface ConflictPayloadItem {
+  resource?: string;
+  reasonCode?: string;
+  message?: string;
+  conflictingLabel?: string;
+  roomCode?: string;
+  teacherName?: string;
+  groupCode?: string;
+}
+
+export function formatTimetableError(err: unknown, lang: Lang): string {
+  const rawMessage = err instanceof Error ? err.message : 'Erreur';
+  const payload = (err as { data?: Record<string, unknown> } | undefined)?.data;
+  const conflicts = Array.isArray(payload?.conflicts)
+    ? (payload.conflicts as ConflictPayloadItem[])
+    : [];
+  const primary = conflicts[0];
+  const reasonCode =
+    (typeof primary?.reasonCode === 'string' && primary.reasonCode) ||
+    (typeof payload?.reasonCode === 'string' ? payload.reasonCode : '');
+  const label = primary?.conflictingLabel ?? '';
+  const room = primary?.roomCode ?? (typeof payload?.code === 'string' ? payload.code : '');
+  const teacher = primary?.teacherName ?? '';
+  const group = primary?.groupCode ?? '';
+
+  if (reasonCode === 'ROOM_BUSY') {
+    if (lang === 'ar') {
+      return `لا يمكن تغيير الحصة: القاعة ${room} محجوزة في هذا التوقيت${label ? ` (${label})` : ''}.`;
+    }
+    if (lang === 'en') {
+      return `Cannot move session: room ${room} is already booked${label ? ` (${label})` : ''}.`;
+    }
+    return `Impossible de déplacer : la salle ${room} est déjà occupée${label ? ` (${label})` : ''}.`;
+  }
+
+  if (reasonCode === 'TEACHER_BUSY') {
+    if (lang === 'ar') {
+      return `لا يمكن تغيير الحصة: الأستاذ ${teacher} لديه حصة أخرى في نفس التوقيت${label ? ` (${label})` : ''}.`;
+    }
+    if (lang === 'en') {
+      return `Cannot move session: ${teacher || 'the instructor'} is teaching another session at this slot${label ? ` (${label})` : ''}.`;
+    }
+    return `Impossible de déplacer : ${teacher || "l'enseignant"} a déjà un cours sur ce créneau${label ? ` (${label})` : ''}.`;
+  }
+
+  if (reasonCode === 'SECTION_CM_HAS_GROUPS') {
+    if (lang === 'ar') {
+      return `لا يمكن نقل المحاضرة (Cour) إلى هذا التوقيت لأن الشعبة لديها حصص تيدي أو تيبي مبرمجة فيه${label ? ` (${label})` : ''}.`;
+    }
+    if (lang === 'en') {
+      return `Cannot move Cour here: the section has TD/TP sessions scheduled at this slot${label ? ` (${label})` : ''}.`;
+    }
+    return `Impossible de placer un Cour ici : la section a déjà des séances TD/TP sur ce créneau${label ? ` (${label})` : ''}.`;
+  }
+
+  if (reasonCode === 'SECTION_CM_BLOCKS_GROUP') {
+    if (lang === 'ar') {
+      return `لا يمكن نقل الحصة إلى هذا التوقيت لأن الشعبة لديها محاضرة (Cour) في نفس الوقت${label ? ` (${label})` : ''}.`;
+    }
+    if (lang === 'en') {
+      return `Cannot move session here: a section-wide Cour is scheduled at this slot${label ? ` (${label})` : ''}.`;
+    }
+    return `Impossible de déplacer ici : un Cour de la section occupe déjà ce créneau${label ? ` (${label})` : ''}.`;
+  }
+
+  if (reasonCode === 'GROUP_BUSY') {
+    if (lang === 'ar') {
+      return `لا يمكن تغيير الحصة: الفوج ${group} لديه حصة أخرى في نفس التوقيت${label ? ` (${label})` : ''}.`;
+    }
+    if (lang === 'en') {
+      return `Cannot move session: group ${group} already has a session at this slot${label ? ` (${label})` : ''}.`;
+    }
+    return `Impossible de déplacer : le groupe ${group} a déjà une séance sur ce créneau${label ? ` (${label})` : ''}.`;
+  }
+
+  if (reasonCode === 'MAINTENANCE' || /maintenance\s*\(r13\)/i.test(rawMessage)) {
+    if (lang === 'ar') {
+      return `لا يمكن تغيير الحصة: القاعة ${room} في حالة صيانة (R13) خلال هذا التوقيت.`;
+    }
+    if (lang === 'en') {
+      return `Cannot move session: room ${room} is under maintenance (R13) at this slot.`;
+    }
+    return `Impossible de déplacer : salle ${room} en maintenance (R13) sur ce créneau.`;
+  }
+
+  if (reasonCode === 'EDT_LOCKED' || /verrouillé/i.test(rawMessage)) {
+    if (lang === 'ar') {
+      return 'لا يمكن تعديل الحصص لأن هذا الجدول منشور ومقفل.';
+    }
+    if (lang === 'en') {
+      return 'Cannot modify sessions: this timetable is published and locked.';
+    }
+    return 'Impossible de modifier : cet emploi du temps est publié et verrouillé.';
+  }
+
+  if (/amphithéâtre/i.test(rawMessage)) {
+    if (lang === 'ar') {
+      return 'المحاضرة (Cour) يجب أن تكون في مدرج (AMPHI) وليس في قاعة TD أو TP.';
+    }
+  }
+
+  if (/capacité insuffisante/i.test(rawMessage)) {
+    if (lang === 'ar') {
+      return 'لا يمكن استخدام هذه القاعة لأن سعتها أقل من عدد الطلبة المطلوب.';
+    }
+  }
+
+  if (/vendredi/i.test(rawMessage)) {
+    if (lang === 'ar') {
+      return 'لا يمكن برمجة حصة يوم الجمعة لأنه يوم عطلة.';
+    }
+  }
+
+  return rawMessage;
+}

@@ -17,11 +17,22 @@ import { getSeanceEdtId } from './timetable-scope.service.js';
 
 export type ConflictResource = 'SALLE' | 'ENSEIGNANT' | 'GROUPE' | 'SECTION' | 'EDT';
 
+export type ConflictReasonCode =
+  | 'ROOM_BUSY'
+  | 'TEACHER_BUSY'
+  | 'SECTION_CM_HAS_GROUPS'
+  | 'SECTION_CM_BLOCKS_GROUP'
+  | 'GROUP_BUSY';
+
 export interface DetailedConflict {
   resource: ConflictResource;
+  reasonCode?: ConflictReasonCode;
   message: string;
   conflictingSeanceId?: string;
   conflictingLabel?: string;
+  roomCode?: string;
+  teacherName?: string;
+  groupCode?: string;
 }
 
 export interface ConflictCandidate {
@@ -78,11 +89,14 @@ export function detectConflicts(
   seances: Seance[],
   candidate: ConflictCandidate,
   maps: EngineMaps,
-  excludeId?: string
+  excludeId?: string | string[]
 ): DetailedConflict[] {
   const targetDay = normalizeDay(candidate.jour_semaine);
   const targetRoom = candidate.salle_code.trim().toUpperCase();
   const candidateEdt = maps.edts.get(candidate.emploi_du_temps_id);
+  const excludedIds = new Set(
+    Array.isArray(excludeId) ? excludeId : excludeId ? [excludeId] : []
+  );
 
   const conflicts: DetailedConflict[] = [];
   const seen = new Set<string>();
@@ -97,7 +111,7 @@ export function detectConflicts(
 
   for (const existing of seances) {
     if (existing.statut === 'ANNULEE') continue;
-    if (excludeId && existing.id === excludeId) continue;
+    if (excludedIds.has(existing.id)) continue;
 
     const existingEdtId = getSeanceEdtId(existing);
     const existingEdt = existingEdtId ? maps.edts.get(existingEdtId) : undefined;
@@ -116,6 +130,8 @@ export function detectConflicts(
     if (existing.salle_code.trim().toUpperCase() === targetRoom) {
       pushUnique({
         resource: 'SALLE',
+        reasonCode: 'ROOM_BUSY',
+        roomCode: candidate.salle_code,
         message: `Conflit salle : ${candidate.salle_code} est déjà occupée par ${label}.`,
         conflictingSeanceId: existing.id,
         conflictingLabel: label,
@@ -128,6 +144,8 @@ export function detectConflicts(
         maps.utilisateurs.get(candidate.enseignant_id)?.nom_complet ?? candidate.enseignant_id;
       pushUnique({
         resource: 'ENSEIGNANT',
+        reasonCode: 'TEACHER_BUSY',
+        teacherName,
         message: `Conflit enseignant : ${teacherName} assure déjà ${label}.`,
         conflictingSeanceId: existing.id,
         conflictingLabel: label,
@@ -143,6 +161,7 @@ export function detectConflicts(
       if (sameSection) {
         pushUnique({
           resource: 'SECTION',
+          reasonCode: 'SECTION_CM_HAS_GROUPS',
           message: `Conflit section : le CM est exclusif à toute la section — ${label} occupe déjà ce créneau.`,
           conflictingSeanceId: existing.id,
           conflictingLabel: label,
@@ -153,6 +172,7 @@ export function detectConflicts(
       if (sameSection && (existing.type === 'CM' || !existing.groupe_id)) {
         pushUnique({
           resource: 'SECTION',
+          reasonCode: 'SECTION_CM_BLOCKS_GROUP',
           message: `Conflit section : un CM de la section (${label}) bloque les TD/TP sur ce créneau.`,
           conflictingSeanceId: existing.id,
           conflictingLabel: label,
@@ -165,6 +185,8 @@ export function detectConflicts(
         const grpCode = maps.groupes.get(candidate.groupe_id)?.code ?? candidate.groupe_id;
         pushUnique({
           resource: 'GROUPE',
+          reasonCode: 'GROUP_BUSY',
+          groupCode: grpCode,
           message: `Conflit groupe : ${grpCode} a déjà ${label}.`,
           conflictingSeanceId: existing.id,
           conflictingLabel: label,
@@ -174,6 +196,49 @@ export function detectConflicts(
   }
 
   return conflicts;
+}
+
+export function isRoomCompatibleWithSeanceType(
+  seanceType: 'CM' | 'TD' | 'TP',
+  roomType: string
+): { ok: boolean; reason: string | null } {
+  const norm = (roomType ?? '').trim().toUpperCase();
+  if (seanceType === 'CM' && norm !== 'AMPHI') {
+    return {
+      ok: false,
+      reason: `Une séance CM doit se dérouler dans un amphithéâtre (AMPHI), pas dans une salle ${norm || 'TD/TP'}.`,
+    };
+  }
+  return { ok: true, reason: null };
+}
+
+function normalizeSpecialty(value?: string | null): string {
+  return (value ?? '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
+
+export function isTeacherCompatibleWithModule(
+  teacher: Utilisateur,
+  mod: CourseModule
+): { ok: boolean; reason: string | null } {
+  if (teacher.departement_id && mod.departement_id && teacher.departement_id !== mod.departement_id) {
+    return {
+      ok: false,
+      reason: `${teacher.nom_complet} appartient à un autre département que le module ${mod.code}.`,
+    };
+  }
+  const tSpec = normalizeSpecialty(teacher.specialite);
+  const mSpec = normalizeSpecialty(mod.specialite);
+  if (tSpec && mSpec && tSpec !== mSpec) {
+    return {
+      ok: false,
+      reason: `${teacher.nom_complet} (${teacher.specialite}) ne peut pas enseigner le module ${mod.code} (${mod.specialite}).`,
+    };
+  }
+  return { ok: true, reason: null };
 }
 
 export function getRequiredCapacity(
@@ -317,7 +382,8 @@ export function computeSlotAvailability(params: {
     };
   });
 
-  // Teachers qualified for moduleId (or all department A2 teachers if moduleId omitted)
+  // Teachers qualified for moduleId (specialty + department + module_enseignants)
+  const targetModule = moduleId ? maps.modules.get(moduleId) : undefined;
   const qualifiedSet = moduleId
     ? new Set(
         moduleEnseignantsList
@@ -328,8 +394,10 @@ export function computeSlotAvailability(params: {
 
   const candidateTeachers = utilisateursList.filter((u) => {
     if (u.role !== 'A2_ENSEIGNANT') return false;
-    if (qualifiedSet) return qualifiedSet.has(u.id);
-    return !edt.departement_id || u.departement_id === edt.departement_id;
+    if (qualifiedSet && !qualifiedSet.has(u.id)) return false;
+    if (targetModule && !isTeacherCompatibleWithModule(u, targetModule).ok) return false;
+    if (!qualifiedSet && edt.departement_id && u.departement_id !== edt.departement_id) return false;
+    return true;
   });
 
   const teachers = candidateTeachers.map((t) => {
@@ -355,9 +423,13 @@ export function computeSlotAvailability(params: {
       (s) => s.salle_code.trim().toUpperCase() === r.code.trim().toUpperCase()
     );
     const capacityOk = requiredCap === 0 || r.capacite >= requiredCap;
-    const disabled = maintenance || Boolean(busySeance) || !capacityOk;
+    const typeCheck = type
+      ? isRoomCompatibleWithSeanceType(type, r.type)
+      : { ok: true, reason: null };
+    const disabled = maintenance || !typeCheck.ok || Boolean(busySeance) || !capacityOk;
     let disabledReason: string | null = null;
     if (maintenance) disabledReason = 'Maintenance (R13)';
+    else if (!typeCheck.ok) disabledReason = 'CM réservé aux amphithéâtres (AMPHI)';
     else if (busySeance) disabledReason = formatSeanceShortLabel(busySeance, maps);
     else if (!capacityOk) disabledReason = `Capacité ${r.capacite} < ${requiredCap}`;
 

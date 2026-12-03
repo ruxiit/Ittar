@@ -14,6 +14,8 @@ import { logAudit } from '../services/audit.service.js';
 import {
   detectConflicts,
   getRequiredCapacity,
+  isRoomCompatibleWithSeanceType,
+  isTeacherCompatibleWithModule,
 } from '../services/conflict-engine.service.js';
 import { checkRoomAvailability } from '../services/r13.service.js';
 import { loadTimetableContext } from '../services/timetable-data.service.js';
@@ -283,6 +285,16 @@ router.post(
         }
 
         const salleObj = ctx.maps.salles.get(checkRoom);
+        if (salleObj) {
+          const roomTypeCheck = isRoomCompatibleWithSeanceType(orig.type ?? 'CM', salleObj.type);
+          if (!roomTypeCheck.ok) {
+            return res.status(409).json({
+              error: roomTypeCheck.reason,
+              resource: 'SALLE',
+              message: roomTypeCheck.reason,
+            });
+          }
+        }
         const requiredCap = getRequiredCapacity(
           orig.type ?? 'CM',
           orig.section_id || edt.section_id || '',
@@ -330,6 +342,13 @@ router.post(
         const remp = ctx.maps.utilisateurs.get(remplacant_id);
         if (!remp || remp.role !== ROLES.A2_ENSEIGNANT) {
           return res.status(400).json({ error: 'Remplaçant invalide (rôle A2 requis)' });
+        }
+        const origMod = ctx.maps.modules.get(orig.module_id);
+        if (origMod) {
+          const specialtyCheck = isTeacherCompatibleWithModule(remp, origMod);
+          if (!specialtyCheck.ok) {
+            return res.status(400).json({ error: specialtyCheck.reason });
+          }
         }
         const qualified = ctx.moduleEnseignants.some(
           (me) => me.module_id === orig.module_id && me.enseignant_id === remplacant_id
@@ -521,6 +540,19 @@ router.patch(
               error: 'Impossible de valider : la salle est passée en maintenance (R13).',
               resource: 'SALLE',
             });
+          }
+          const targetSalle = ctx.maps.salles.get(targetRoom);
+          if (targetSalle) {
+            const roomTypeCheck = isRoomCompatibleWithSeanceType(
+              orig.type ?? 'CM',
+              targetSalle.type
+            );
+            if (!roomTypeCheck.ok) {
+              return res.status(409).json({
+                error: roomTypeCheck.reason,
+                resource: 'SALLE',
+              });
+            }
           }
           const conflicts = detectConflicts(
             ctx.seances,

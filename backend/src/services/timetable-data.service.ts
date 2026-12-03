@@ -84,6 +84,7 @@ export async function loadTimetableContext(): Promise<FullTimetableContext> {
           volume_cm: m.volume_cm ?? fb?.volume_cm ?? 21,
           volume_td: m.volume_td ?? fb?.volume_td ?? 21,
           volume_tp: m.volume_tp ?? fb?.volume_tp ?? 0,
+          specialite: m.specialite ?? fb?.specialite,
         };
       });
     }
@@ -94,7 +95,14 @@ export async function loadTimetableContext(): Promise<FullTimetableContext> {
       moduleGroupes = mgRes.data as ModuleGroupe[];
     }
     if (!uRes.error && Array.isArray(uRes.data) && uRes.data.length > 0) {
-      utilisateurs = uRes.data as Utilisateur[];
+      const fallbackById = new Map(store.utilisateurs.map((u) => [u.id, u]));
+      utilisateurs = (uRes.data as Utilisateur[]).map((u) => {
+        const fb = fallbackById.get(u.id);
+        return {
+          ...u,
+          specialite: u.specialite ?? fb?.specialite,
+        };
+      });
     }
     if (!sRes.error && Array.isArray(sRes.data) && sRes.data.length > 0) {
       salles = sRes.data as Salle[];

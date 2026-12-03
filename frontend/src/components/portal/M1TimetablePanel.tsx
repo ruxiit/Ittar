@@ -18,7 +18,14 @@ import {
 import { apiDownloadBlob, apiRequest } from '@/lib/api';
 import { StatusBadge, type StatusVariant } from '@/components/ui/StatusBadge';
 import { useLanguage } from '@/i18n/LanguageProvider';
-import { ALL_TIME_SLOTS, DAY_SLOTS, EVENING_SLOTS, M1_LABELS, WORKING_DAYS } from './m1/labels';
+import {
+  ALL_TIME_SLOTS,
+  DAY_SLOTS,
+  EVENING_SLOTS,
+  M1_LABELS,
+  WORKING_DAYS,
+  formatTimetableError,
+} from './m1/labels';
 import type {
   DemandeRattrapageItem,
   EdtItem,
@@ -88,6 +95,7 @@ export function M1TimetablePanel({
 
   const [banner, setBanner] = useState<FeedbackBanner | null>(null);
   const [mutatingId, setMutatingId] = useState<string | null>(null);
+  const [decidingRattrapageId, setDecidingRattrapageId] = useState<string | null>(null);
   const [togglingLock, setTogglingLock] = useState(false);
   const [exporting, setExporting] = useState(false);
 
@@ -103,10 +111,13 @@ export function M1TimetablePanel({
 
   const triggerRefresh = useCallback(() => setRefreshTick((n) => n + 1), []);
 
-  const showError = useCallback((err: unknown) => {
-    const message = err instanceof Error ? err.message : 'Erreur';
-    setBanner({ variant: 'error', message });
-  }, []);
+  const showError = useCallback(
+    (err: unknown) => {
+      const message = formatTimetableError(err, lang);
+      setBanner({ variant: 'error', message });
+    },
+    [lang]
+  );
 
   // Load EDTs, Meta, Rattrapages, Stats
   useEffect(() => {
@@ -229,12 +240,24 @@ export function M1TimetablePanel({
       });
   }, [activeSeances, groupFilter, isAts, isStudent, isTeacher, roomFilter, searchQuery]);
 
+  const selectedEdtPendingRattrapages = useMemo(
+    () =>
+      demandes.filter(
+        (d) => d.statut === 'EN_ATTENTE' && (!selectedEdtId || d.emploi_du_temps_id === selectedEdtId)
+      ),
+    [demandes, selectedEdtId]
+  );
+
   const hasEveningSessions = useMemo(
     () =>
       visibleSeances.some((s) =>
         (EVENING_SLOTS as readonly string[]).includes((s.creneau_horaire ?? '').replace(/\s+/g, ''))
-      ),
-    [visibleSeances]
+      ) ||
+      selectedEdtPendingRattrapages.some((d) => {
+        const slot = (d.type_demande === 'RATTRAPAGE' ? d.creneau_horaire : d.origine_creneau) ?? '';
+        return (EVENING_SLOTS as readonly string[]).includes(slot.replace(/\s+/g, ''));
+      }),
+    [selectedEdtPendingRattrapages, visibleSeances]
   );
 
   const gridSlots = useMemo(
@@ -316,6 +339,83 @@ export function M1TimetablePanel({
       showError(err);
     } finally {
       setMutatingId(null);
+    }
+  };
+
+  const handleMoveSeance = async (seanceId: string, day: string, slot: string) => {
+    if (!studioEditable) return;
+    setMutatingId(seanceId);
+    setBanner(null);
+    try {
+      const res = await apiRequest<{ warning?: string | null }>(
+        `/seances/${encodeURIComponent(seanceId)}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ jour_semaine: day, creneau_horaire: slot }),
+        }
+      );
+      if (res.warning) {
+        setBanner({ variant: 'warning', message: res.warning });
+      } else {
+        setBanner({ variant: 'success', message: labels.movedSuccess });
+      }
+      triggerRefresh();
+      onDataChanged?.();
+    } catch (err) {
+      showError(err);
+    } finally {
+      setMutatingId(null);
+    }
+  };
+
+  const handleSwapSeances = async (sourceId: string, targetId: string) => {
+    if (!studioEditable) return;
+    setMutatingId(sourceId);
+    setBanner(null);
+    try {
+      const res = await apiRequest<{ warning?: string | null; unchanged?: boolean }>(
+        '/seances/swap',
+        {
+          method: 'POST',
+          body: JSON.stringify({ seance_a_id: sourceId, seance_b_id: targetId }),
+        }
+      );
+      if (res.warning) {
+        setBanner({ variant: 'warning', message: res.warning });
+      } else if (!res.unchanged) {
+        setBanner({ variant: 'success', message: labels.swappedSuccess });
+      }
+      triggerRefresh();
+      onDataChanged?.();
+    } catch (err) {
+      showError(err);
+    } finally {
+      setMutatingId(null);
+    }
+  };
+
+  const handleDecideRattrapage = async (
+    demandeId: string,
+    statut: 'APPROUVEE' | 'REFUSEE'
+  ) => {
+    if (!isN1) return;
+    setDecidingRattrapageId(demandeId);
+    setBanner(null);
+    try {
+      await apiRequest(`/rattrapages/${encodeURIComponent(demandeId)}/decision`, {
+        method: 'PATCH',
+        body: JSON.stringify({ statut }),
+      });
+      setBanner({
+        variant: 'success',
+        message: statut === 'APPROUVEE' ? labels.statuses.APPROUVEE : labels.statuses.REFUSEE,
+      });
+      triggerRefresh();
+      onDataChanged?.();
+    } catch (err) {
+      showError(err);
+    } finally {
+      setDecidingRattrapageId(null);
     }
   };
 
@@ -627,12 +727,12 @@ export function M1TimetablePanel({
       {banner && (
         <div
           role="alert"
-          className={`flex items-center justify-between gap-3 rounded-2xl px-4 py-2.5 text-xs print:hidden ${
+          className={`sticky top-3 z-30 flex items-center justify-between gap-3 rounded-2xl border px-4 py-2.5 text-xs shadow-md backdrop-blur-xs print:hidden ${
             banner.variant === 'error'
-              ? 'bg-[#FDECEB] text-[#991B1B]'
+              ? 'border-[#DC220B]/25 bg-[#FDECEB]/95 text-[#991B1B]'
               : banner.variant === 'warning'
-                ? 'bg-[#FEF3C7] text-[#92400E]'
-                : 'bg-[#EAF6EE] text-[#005C24]'
+                ? 'border-[#D97706]/25 bg-[#FEF3C7]/95 text-[#92400E]'
+                : 'border-[#00752E]/20 bg-[#EAF6EE]/95 text-[#005C24]'
           }`}
         >
           <div className="flex items-center gap-2 font-medium">
@@ -660,13 +760,31 @@ export function M1TimetablePanel({
         <TimetableGrid
           seances={visibleSeances}
           slots={gridSlots}
+          edt={selectedEdt}
+          meta={meta}
           labels={labels}
           editable={studioEditable}
           isTeacher={isTeacher}
           mutatingId={mutatingId}
+          pendingRattrapages={selectedEdtPendingRattrapages}
+          canDecideRattrapage={isN1}
+          decidingRattrapageId={decidingRattrapageId}
+          onDecideRattrapage={(id, statut) => void handleDecideRattrapage(id, statut)}
           onCellAdd={(day, slot) => setWizardTarget({ day, slot })}
           onCancelSeance={(id) => void handleCancelSeance(id)}
           onRequestRattrapage={(s) => setRattrapageSeance(s)}
+          onMoveSeance={(id, day, slot) => void handleMoveSeance(id, day, slot)}
+          onSwapSeances={(srcId, dstId) => void handleSwapSeances(srcId, dstId)}
+          onSeanceUpdated={(_updated, warning) => {
+            if (warning) {
+              setBanner({ variant: 'warning', message: warning });
+            } else {
+              setBanner({ variant: 'success', message: labels.save });
+            }
+            triggerRefresh();
+            onDataChanged?.();
+          }}
+          onError={showError}
         />
       )}
 

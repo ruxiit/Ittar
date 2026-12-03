@@ -318,6 +318,176 @@ describe('M1 Timetable Rules & Conflict Engine', () => {
     assert.equal(rooms.find((r) => r.code === 'SALLE-M01')?.disabled, true);
   });
 
+  it('enforces specialty isolation and room-type compatibility (CM AMPHI-only, TD/TP allowed in AMPHI)', async () => {
+    const token = await loginPreset('N1');
+
+    // Teacher from Algorithmique specialty cannot teach SYS2 (Systèmes) -> 400
+    const crossSpecialty = await api('/api/seances', {
+      method: 'POST',
+      token,
+      body: JSON.stringify({
+        emploi_du_temps_id: EDT_SEC_B_ID,
+        module_id: MOD_SYS2_ID,
+        groupe_id: GRP_G3_ID,
+        enseignant_id: PROF_ALGO_ID,
+        salle_code: 'SALLE-I03',
+        type: 'TD',
+        jour_semaine: 'JEUDI',
+        creneau_horaire: '16:00-17:30',
+      }),
+    });
+    assert.equal(crossSpecialty.status, 400);
+
+    // CM in TD room (SALLE-I01) -> rejected 409 SALLE
+    const cmInTdRoom = await api('/api/seances', {
+      method: 'POST',
+      token,
+      body: JSON.stringify({
+        emploi_du_temps_id: EDT_SEC_B_ID,
+        module_id: MOD_ALGO3_ID,
+        enseignant_id: PROF_GL_ID,
+        salle_code: 'SALLE-I01',
+        type: 'CM',
+        jour_semaine: 'JEUDI',
+        creneau_horaire: '16:00-17:30',
+      }),
+    });
+    assert.equal(cmInTdRoom.status, 409);
+    assert.equal(cmInTdRoom.data.resource, 'SALLE');
+
+    // CM in TP room (SALLE-TP1) -> rejected 409 SALLE
+    const cmInTpRoom = await api('/api/seances', {
+      method: 'POST',
+      token,
+      body: JSON.stringify({
+        emploi_du_temps_id: EDT_SEC_B_ID,
+        module_id: MOD_ALGO3_ID,
+        enseignant_id: PROF_GL_ID,
+        salle_code: 'SALLE-TP1',
+        type: 'CM',
+        jour_semaine: 'JEUDI',
+        creneau_horaire: '16:00-17:30',
+      }),
+    });
+    assert.equal(cmInTpRoom.status, 409);
+    assert.equal(cmInTpRoom.data.resource, 'SALLE');
+
+    // Availability for CM marks TD/TP rooms disabled
+    const cmAvail = await api(
+      `/api/seances/availability?edt_id=${EDT_SEC_B_ID}&jour_semaine=JEUDI&creneau_horaire=16:00-17:30&module_id=${MOD_ALGO3_ID}&type=CM`,
+      { token }
+    );
+    assert.equal(cmAvail.status, 200);
+    const cmRooms = cmAvail.data.rooms as Array<{ code: string; type: string; disabled: boolean }>;
+    assert.equal(cmRooms.find((r) => r.code === 'SALLE-I01')?.disabled, true);
+    assert.equal(cmRooms.find((r) => r.code === 'SALLE-TP1')?.disabled, true);
+    assert.equal(cmRooms.find((r) => r.code === 'AMPHI-B')?.disabled, false);
+
+    // TD in AMPHI room (AMPHI-B) -> allowed (201)
+    const tdInAmphi = await api('/api/seances', {
+      method: 'POST',
+      token,
+      body: JSON.stringify({
+        emploi_du_temps_id: EDT_SEC_B_ID,
+        module_id: MOD_ALGO3_ID,
+        groupe_id: GRP_G3_ID,
+        enseignant_id: PROF_GL_ID,
+        salle_code: 'AMPHI-B',
+        type: 'TD',
+        jour_semaine: 'JEUDI',
+        creneau_horaire: '16:00-17:30',
+      }),
+    });
+    assert.equal(tdInAmphi.status, 201);
+
+    // TP in AMPHI room (AMPHI-B) -> allowed (201)
+    const tpInAmphi = await api('/api/seances', {
+      method: 'POST',
+      token,
+      body: JSON.stringify({
+        emploi_du_temps_id: EDT_SEC_B_ID,
+        module_id: MOD_ALGO3_ID,
+        groupe_id: GRP_G3_ID,
+        enseignant_id: PROF_GL_ID,
+        salle_code: 'AMPHI-B',
+        type: 'TP',
+        jour_semaine: 'JEUDI',
+        creneau_horaire: '17:45-19:15',
+      }),
+    });
+    assert.equal(tpInAmphi.status, 201);
+  });
+
+  it('supports atomic drag-and-drop swap (200) and rejects invalid moves/swaps with reasonCode (409)', async () => {
+    const token = await loginPreset('N1');
+    const SEANCE_5_ID = deterministicUuid(12, 5); // SEC-B CM AMPHI-B SAMEDI 09:30-11:00
+    const SEANCE_6_ID = deterministicUuid(12, 6); // SEC-B TD SALLE-I02 DIMANCHE 11:00-12:30
+    const SEANCE_7_ID = deterministicUuid(12, 7); // SEC-B CM AMPHI-B LUNDI 11:00-12:30
+
+    // Invalid move: moving TD (seance 6) onto LUNDI 11:00-12:30 where CM (seance 7) is scheduled -> 409 SECTION_CM_BLOCKS_GROUP
+    const moveBlockedByCm = await api(`/api/seances/${SEANCE_6_ID}`, {
+      method: 'PATCH',
+      token,
+      body: JSON.stringify({
+        jour_semaine: 'LUNDI',
+        creneau_horaire: '11:00-12:30',
+      }),
+    });
+    assert.equal(moveBlockedByCm.status, 409);
+    assert.equal(moveBlockedByCm.data.resource, 'SECTION');
+    assert.equal(moveBlockedByCm.data.reasonCode, 'SECTION_CM_BLOCKS_GROUP');
+
+    // Valid atomic swap: seance 5 (SAMEDI 09:30 AMPHI-B) <-> seance 7 (LUNDI 11:00 AMPHI-B) -> 200
+    // (Would fail with sequential PATCHes because both occupy AMPHI-B)
+    const swapOk = await api('/api/seances/swap', {
+      method: 'POST',
+      token,
+      body: JSON.stringify({
+        seance_a_id: SEANCE_5_ID,
+        seance_b_id: SEANCE_7_ID,
+      }),
+    });
+    assert.equal(swapOk.status, 200);
+    const swapped = swapOk.data.seances as Array<{ id: string; jour_semaine: string; creneau_horaire: string }>;
+    const next5 = swapped.find((s) => s.id === SEANCE_5_ID);
+    const next7 = swapped.find((s) => s.id === SEANCE_7_ID);
+    assert.equal(next5?.jour_semaine, 'LUNDI');
+    assert.equal(next5?.creneau_horaire, '11:00-12:30');
+    assert.equal(next7?.jour_semaine, 'SAMEDI');
+    assert.equal(next7?.creneau_horaire, '09:30-11:00');
+
+    // Invalid swap: create a session at MARDI 09:30-11:00 (where SEC-A seance 4 holds AMPHI-B)
+    // and try swapping it with seance 5 (which uses AMPHI-B) -> 409 ROOM_BUSY
+    const createdTue = await api('/api/seances', {
+      method: 'POST',
+      token,
+      body: JSON.stringify({
+        emploi_du_temps_id: EDT_SEC_B_ID,
+        module_id: MOD_ALGO3_ID,
+        groupe_id: GRP_G3_ID,
+        enseignant_id: PROF_GL_ID,
+        salle_code: 'SALLE-I03',
+        type: 'TD',
+        jour_semaine: 'MARDI',
+        creneau_horaire: '09:30-11:00',
+      }),
+    });
+    assert.equal(createdTue.status, 201);
+    const tueId = (createdTue.data.seance as { id: string }).id;
+
+    const swapRoomBusy = await api('/api/seances/swap', {
+      method: 'POST',
+      token,
+      body: JSON.stringify({
+        seance_a_id: SEANCE_5_ID,
+        seance_b_id: tueId,
+      }),
+    });
+    assert.equal(swapRoomBusy.status, 409);
+    assert.equal(swapRoomBusy.data.resource, 'SALLE');
+    assert.equal(swapRoomBusy.data.reasonCode, 'ROOM_BUSY');
+  });
+
   it('rejects R13 maintenance (409), creates Mode Degrade unverified draft, and blocks publish until R13 recovers', async () => {
     const token = await loginPreset('N1');
 

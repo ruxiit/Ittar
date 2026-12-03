@@ -1,0 +1,626 @@
+'use client';
+
+import React, { useEffect, useMemo, useState } from 'react';
+import { motion } from 'framer-motion';
+import { Check, ChevronRight, Loader2, Pencil, Trash2, X } from 'lucide-react';
+import { apiRequest } from '@/lib/api';
+import { StatusBadge } from '@/components/ui/StatusBadge';
+import { useLanguage } from '@/i18n/LanguageProvider';
+import type { M1Labels } from './labels';
+import { ALL_TIME_SLOTS, WORKING_DAYS, formatTimetableError } from './labels';
+import type {
+  EdtItem,
+  EdtMetaResponse,
+  SeanceItem,
+  SlotAvailabilityResponse,
+} from './types';
+
+type EditableField = 'slot' | 'target' | 'room' | 'teacher' | 'module' | null;
+
+interface SeanceDetailModalProps {
+  seance: SeanceItem;
+  edt: EdtItem | null;
+  meta: EdtMetaResponse | null;
+  labels: M1Labels;
+  editable: boolean;
+  isTeacher: boolean;
+  mutating: boolean;
+  onClose: () => void;
+  onCancelSeance: (id: string) => void;
+  onRequestRattrapage?: (seance: SeanceItem) => void;
+  onUpdated: (updated: SeanceItem, warning?: string | null) => void;
+  onError: (err: unknown) => void;
+}
+
+function getTypePill(type: string): string {
+  const upper = type.toUpperCase();
+  if (upper === 'CM') return 'bg-[#00752E] text-white';
+  if (upper === 'TP') return 'bg-[#D97706] text-white';
+  return 'bg-[#0284C7] text-white';
+}
+
+export function SeanceDetailModal({
+  seance,
+  edt,
+  meta,
+  labels,
+  editable,
+  isTeacher,
+  mutating,
+  onClose,
+  onCancelSeance,
+  onRequestRattrapage,
+  onUpdated,
+  onError,
+}: SeanceDetailModalProps) {
+  const { lang } = useLanguage();
+  const [draft, setDraft] = useState<SeanceItem>(seance);
+  const [activeField, setActiveField] = useState<EditableField>(null);
+  const [slotDay, setSlotDay] = useState<string>(seance.jour_semaine);
+  const [slotTime, setSlotTime] = useState<string>(seance.creneau_horaire);
+
+  const [availability, setAvailability] = useState<SlotAvailabilityResponse | null>(null);
+  const [loadedKey, setLoadedKey] = useState<string>('');
+  const [saving, setSaving] = useState<boolean>(false);
+  const [inlineError, setInlineError] = useState<string | null>(null);
+
+  const isCm = (draft.type ?? '').toUpperCase() === 'CM' || !draft.groupe_id;
+  const edtId = edt?.id || draft.emploi_du_temps_id;
+  const availKey = `${edtId}|${draft.jour_semaine}|${draft.creneau_horaire}|${draft.module_id}|${draft.type}|${draft.groupe_id ?? ''}|${draft.id}`;
+  const loadingAvail = Boolean(editable && activeField && loadedKey !== availKey);
+
+  useEffect(() => {
+    if (!editable || !activeField || !edtId) return;
+    let active = true;
+
+    const params = new URLSearchParams({
+      edt_id: edtId,
+      jour_semaine: draft.jour_semaine,
+      creneau_horaire: draft.creneau_horaire,
+      module_id: draft.module_id,
+      type: String(draft.type || 'CM'),
+      exclude_seance_id: draft.id,
+    });
+    if (draft.groupe_id) params.set('groupe_id', draft.groupe_id);
+
+    apiRequest<SlotAvailabilityResponse>(`/seances/availability?${params.toString()}`)
+      .then((res) => {
+        if (active) setAvailability(res);
+      })
+      .catch(() => {
+        if (active) setAvailability(null);
+      })
+      .finally(() => {
+        if (active) setLoadedKey(availKey);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [
+    activeField,
+    availKey,
+    draft.creneau_horaire,
+    draft.groupe_id,
+    draft.id,
+    draft.jour_semaine,
+    draft.module_id,
+    draft.type,
+    editable,
+    edtId,
+  ]);
+
+  const compatibleModules = useMemo(() => {
+    if (!meta) return [];
+    const seanceType = (draft.type ?? 'CM').toUpperCase();
+    return meta.modules.filter((m) => {
+      if (edt?.departement_id && m.departement_id !== edt.departement_id) return false;
+      if (seanceType === 'CM') return m.has_cm !== false;
+      if (seanceType === 'TD') return m.has_td !== false;
+      return m.has_tp === true;
+    });
+  }, [draft.type, edt, meta]);
+
+  const patchField = async (
+    payload: Partial<
+      Pick<
+        SeanceItem,
+        'jour_semaine' | 'creneau_horaire' | 'module_id' | 'groupe_id' | 'enseignant_id' | 'salle_code'
+      >
+    >
+  ) => {
+    if (!editable || saving) return;
+    setSaving(true);
+    setInlineError(null);
+    try {
+      const res = await apiRequest<{
+        seance: SeanceItem;
+        modeDegrade?: boolean;
+        warning?: string | null;
+      }>(`/seances/${encodeURIComponent(draft.id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      });
+      setDraft(res.seance);
+      setSlotDay(res.seance.jour_semaine);
+      setSlotTime(res.seance.creneau_horaire);
+      setLoadedKey('');
+      onUpdated(res.seance, res.warning);
+    } catch (err) {
+      const msg = formatTimetableError(err, lang);
+      setInlineError(msg);
+      onError(err);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleToggleField = (field: EditableField) => {
+    if (!editable) return;
+    setInlineError(null);
+    setActiveField((prev) => (prev === field ? null : field));
+  };
+
+  const handleSelectModule = (nextModuleId: string) => {
+    if (!meta) return;
+    const isCurrentTeacherQualified = meta.module_enseignants.some(
+      (me) => me.module_id === nextModuleId && me.enseignant_id === draft.enseignant_id
+    );
+    if (isCurrentTeacherQualified) {
+      void patchField({ module_id: nextModuleId });
+    } else {
+      const nextMod = meta.modules.find((m) => m.id === nextModuleId);
+      setDraft((prev) => ({
+        ...prev,
+        module_id: nextModuleId,
+        module_code: nextMod?.code ?? prev.module_code,
+        module_nom: nextMod?.nom ?? nextMod?.intitule ?? prev.module_nom,
+      }));
+      setActiveField('teacher');
+    }
+  };
+
+  const handleSelectTeacher = (nextTeacherId: string) => {
+    if (draft.module_id !== seance.module_id) {
+      void patchField({ module_id: draft.module_id, enseignant_id: nextTeacherId });
+    } else {
+      void patchField({ enseignant_id: nextTeacherId });
+    }
+  };
+
+  const tileClass = (field: EditableField, disabled = false) => {
+    const isActive = activeField === field;
+    if (!editable || disabled) {
+      return 'rounded-2xl bg-[#FBFBFD] px-3.5 py-2.5 text-start';
+    }
+    return `group/tile relative cursor-pointer rounded-2xl border px-3.5 py-2.5 text-start transition-all ${
+      isActive
+        ? 'border-[#00752E] bg-[#EAF6EE]/50 ring-2 ring-[#00752E]/20'
+        : 'border-[#E5E5EA]/70 bg-[#FBFBFD] hover:border-[#00752E]/50 hover:bg-white'
+    }`;
+  };
+
+  const sidebarTitle =
+    activeField === 'room'
+      ? labels.stepRoom
+      : activeField === 'teacher'
+        ? labels.stepTeacher
+        : activeField === 'target'
+          ? labels.stepTarget
+          : activeField === 'module'
+            ? labels.stepModule
+            : labels.stepSlot;
+
+  return (
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.16 }}
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/25 p-3 backdrop-blur-[3px] sm:p-4 print:hidden"
+      role="dialog"
+      aria-modal="true"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="flex max-h-[90vh] w-full max-w-3xl flex-col items-stretch justify-center gap-3 sm:flex-row"
+      >
+        {/* Main Expanded Seance Card */}
+        <motion.div
+          layout
+          initial={{ opacity: 0, scale: 0.94, y: 8 }}
+          animate={{ opacity: 1, scale: 1, y: 0 }}
+          exit={{ opacity: 0, scale: 0.96, y: 6 }}
+          transition={{ type: 'spring', stiffness: 360, damping: 28 }}
+          className="flex w-full flex-col justify-between overflow-y-auto rounded-3xl border border-[#E5E5EA] bg-white p-5 shadow-2xl sm:w-[410px]"
+        >
+          <div>
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0 space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className={`rounded-md px-2 py-0.5 font-mono text-[11px] font-bold ${getTypePill(
+                      draft.type
+                    )}`}
+                  >
+                    {labels.sessionTypes[(draft.type ?? 'CM').toUpperCase() as 'CM' | 'TD' | 'TP'] ?? draft.type}
+                  </span>
+                  <StatusBadge
+                    variant={
+                      draft.statut.toUpperCase() === 'PUBLIEE'
+                        ? 'green'
+                        : draft.statut.toUpperCase() === 'ANNULEE'
+                          ? 'red'
+                          : 'orange'
+                    }
+                  >
+                    {labels.statuses[draft.statut] ?? draft.statut}
+                  </StatusBadge>
+                  <span className="font-mono text-xs font-bold text-[#00752E]">
+                    {draft.module_code}
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={!editable}
+                  onClick={() => handleToggleField('module')}
+                  className={`flex w-full items-center justify-between gap-2 rounded-xl text-start ${
+                    editable ? 'cursor-pointer hover:text-[#00752E]' : ''
+                  }`}
+                >
+                  <h3 className="text-base font-bold text-[#1D1D1F]">
+                    {draft.module_nom ?? draft.module_code}
+                  </h3>
+                  {editable && <Pencil className="h-3.5 w-3.5 shrink-0 text-[#8E8E93]" />}
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label={labels.close}
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#F5F5F7] text-[#6E6E73] hover:text-[#1D1D1F]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {inlineError && (
+              <div className="mt-3 rounded-xl bg-[#FDECEB] px-3 py-2 text-[11px] font-medium text-[#991B1B]">
+                {inlineError}
+              </div>
+            )}
+
+            {/* Interactive Detail Tiles */}
+            <div className="mt-4 grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                disabled={!editable}
+                onClick={() => handleToggleField('slot')}
+                className={`col-span-2 flex items-center justify-between gap-2 ${tileClass('slot')}`}
+              >
+                <div className="flex items-center gap-4">
+                  <div>
+                    <div className="text-[10px] font-medium text-[#8E8E93]">{labels.colDay}</div>
+                    <div className="mt-0.5 text-xs font-bold text-[#1D1D1F]">
+                      {labels.days[draft.jour_semaine] ?? draft.jour_semaine}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] font-medium text-[#8E8E93]">{labels.colTime}</div>
+                    <div className="mt-0.5 font-mono text-xs font-bold text-[#1D1D1F]">
+                      {draft.creneau_horaire}
+                    </div>
+                  </div>
+                </div>
+                {editable && <ChevronRight className="h-4 w-4 text-[#8E8E93]" />}
+              </button>
+
+              <button
+                type="button"
+                disabled={!editable || isCm}
+                onClick={() => handleToggleField('target')}
+                className={tileClass('target', isCm)}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[10px] font-medium text-[#8E8E93]">{labels.colTarget}</span>
+                  {editable && !isCm && <ChevronRight className="h-3.5 w-3.5 text-[#8E8E93]" />}
+                </div>
+                <div className="mt-0.5 text-xs font-bold text-[#1D1D1F]">
+                  {draft.groupe_code ?? labels.sectionWide}
+                </div>
+                {(draft.groupe_nom || draft.section_code) && (
+                  <div className="mt-0.5 truncate text-[10px] text-[#6E6E73]">
+                    {draft.groupe_nom ?? draft.section_code}
+                  </div>
+                )}
+              </button>
+
+              <button
+                type="button"
+                disabled={!editable}
+                onClick={() => handleToggleField('room')}
+                className={tileClass('room')}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[10px] font-medium text-[#8E8E93]">{labels.colRoom}</span>
+                  {editable && <ChevronRight className="h-3.5 w-3.5 text-[#8E8E93]" />}
+                </div>
+                <div className="mt-0.5 font-mono text-xs font-bold text-[#1D1D1F]">
+                  {draft.salle_code}
+                </div>
+                {(draft.salle_nom || draft.salle_batiment) && (
+                  <div className="mt-0.5 truncate text-[10px] text-[#6E6E73]">
+                    {[draft.salle_nom, draft.salle_batiment].filter(Boolean).join(' · ')}
+                  </div>
+                )}
+              </button>
+
+              <button
+                type="button"
+                disabled={!editable}
+                onClick={() => handleToggleField('teacher')}
+                className={`col-span-2 flex items-center justify-between gap-2 ${tileClass(
+                  'teacher'
+                )}`}
+              >
+                <div>
+                  <div className="text-[10px] font-medium text-[#8E8E93]">{labels.colTeacher}</div>
+                  <div className="mt-0.5 text-xs font-bold text-[#1D1D1F]">
+                    {draft.enseignant_nom ?? draft.enseignant_id}
+                  </div>
+                </div>
+                {editable && <ChevronRight className="h-4 w-4 text-[#8E8E93]" />}
+              </button>
+            </div>
+          </div>
+
+          {(editable ||
+            (isTeacher &&
+              (draft.statut === 'PUBLIEE' || draft.statut === 'RATTRAPAGE') &&
+              onRequestRattrapage)) && (
+            <div className="mt-4 flex justify-end gap-2 border-t border-[#F0F0F5] pt-3">
+              {editable && (
+                <button
+                  type="button"
+                  disabled={mutating || saving}
+                  onClick={() => {
+                    const id = draft.id;
+                    onClose();
+                    onCancelSeance(id);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#FDECEB] px-4 py-1.5 text-xs font-semibold text-[#DC220B] hover:bg-[#FAD2CF]"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>{labels.cancel}</span>
+                </button>
+              )}
+              {isTeacher &&
+                (draft.statut === 'PUBLIEE' || draft.statut === 'RATTRAPAGE') &&
+                onRequestRattrapage && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onRequestRattrapage(draft);
+                    }}
+                    className="rounded-full bg-[#0284C7] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#0369A1]"
+                  >
+                    {labels.rattrapageBtn}
+                  </button>
+                )}
+            </div>
+          )}
+        </motion.div>
+
+        {/* Contextual Edit Sidebar Beside the Card */}
+        {editable && activeField && (
+          <motion.aside
+            initial={{ opacity: 0, x: 16, scale: 0.97 }}
+            animate={{ opacity: 1, x: 0, scale: 1 }}
+            exit={{ opacity: 0, x: 12, scale: 0.97 }}
+            transition={{ type: 'spring', stiffness: 360, damping: 30 }}
+            className="flex w-full flex-col overflow-hidden rounded-3xl border border-[#E5E5EA] bg-white p-4 shadow-2xl sm:w-[320px]"
+          >
+            <div className="flex items-center justify-between border-b border-[#F0F0F5] pb-2.5">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-bold text-[#1D1D1F]">{sidebarTitle}</span>
+                {(loadingAvail || saving) && (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[#00752E]" />
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveField(null)}
+                aria-label={labels.close}
+                className="flex h-6 w-6 items-center justify-center rounded-full bg-[#F5F5F7] text-[#6E6E73] hover:text-[#1D1D1F]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            <div className="mt-3 max-h-[55vh] space-y-1.5 overflow-y-auto pr-0.5">
+              {activeField === 'room' &&
+                (availability?.rooms ?? []).map((r) => {
+                  const isCurrent = r.code.toUpperCase() === draft.salle_code.toUpperCase();
+                  return (
+                    <button
+                      key={r.code}
+                      type="button"
+                      disabled={r.disabled || saving}
+                      onClick={() => !isCurrent && void patchField({ salle_code: r.code })}
+                      className={`flex w-full items-center justify-between rounded-2xl border px-3 py-2 text-start transition-colors ${
+                        isCurrent
+                          ? 'border-[#00752E] bg-[#EAF6EE] text-[#005C24]'
+                          : r.disabled
+                            ? 'cursor-not-allowed border-[#F0F0F5] bg-[#F5F5F7] opacity-45'
+                            : 'border-[#E5E5EA] bg-[#FBFBFD] hover:border-[#00752E]'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 font-mono text-xs font-bold text-[#1D1D1F]">
+                          <span>{r.code}</span>
+                          {isCurrent && <Check className="h-3.5 w-3.5 text-[#00752E]" />}
+                        </div>
+                        <div className="truncate text-[10px] text-[#6E6E73]">
+                          {r.disabled ? r.disabledReason : r.nom}
+                        </div>
+                      </div>
+                      <span className="shrink-0 font-mono text-[10px] text-[#6E6E73]">
+                        {r.capacite} {labels.seats}
+                      </span>
+                    </button>
+                  );
+                })}
+
+              {activeField === 'teacher' &&
+                (availability?.teachers.length === 0 ? (
+                  <p className="py-6 text-center text-xs text-[#6E6E73]">
+                    {labels.noQualifiedTeachers}
+                  </p>
+                ) : (
+                  (availability?.teachers ?? []).map((t) => {
+                    const isCurrent = t.id === draft.enseignant_id;
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        disabled={t.busy || saving}
+                        onClick={() => handleSelectTeacher(t.id)}
+                        className={`flex w-full items-center justify-between rounded-2xl border px-3 py-2.5 text-start transition-colors ${
+                          isCurrent
+                            ? 'border-[#00752E] bg-[#EAF6EE] text-[#005C24]'
+                            : t.busy
+                              ? 'cursor-not-allowed border-[#F0F0F5] bg-[#F5F5F7] opacity-45'
+                              : 'border-[#E5E5EA] bg-[#FBFBFD] hover:border-[#00752E]'
+                        }`}
+                      >
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <span className="truncate text-xs font-semibold text-[#1D1D1F]">
+                            {t.nom_complet}
+                          </span>
+                          {isCurrent && <Check className="h-3.5 w-3.5 shrink-0 text-[#00752E]" />}
+                        </div>
+                        {t.busy && (
+                          <span className="shrink-0 rounded-full bg-[#FDECEB] px-2 py-0.5 text-[10px] font-semibold text-[#DC220B]">
+                            {labels.busy}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })
+                ))}
+
+              {activeField === 'target' &&
+                (availability?.groups ?? []).map((g) => {
+                  const isCurrent = g.id === draft.groupe_id;
+                  return (
+                    <button
+                      key={g.id}
+                      type="button"
+                      disabled={g.busy || saving}
+                      onClick={() => !isCurrent && void patchField({ groupe_id: g.id })}
+                      className={`flex w-full items-center justify-between rounded-2xl border px-3 py-2.5 text-start transition-colors ${
+                        isCurrent
+                          ? 'border-[#00752E] bg-[#EAF6EE] text-[#005C24]'
+                          : g.busy
+                            ? 'cursor-not-allowed border-[#F0F0F5] bg-[#F5F5F7] opacity-45'
+                            : 'border-[#E5E5EA] bg-[#FBFBFD] hover:border-[#00752E]'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 text-xs font-bold text-[#1D1D1F]">
+                          <span>{g.code}</span>
+                          {isCurrent && <Check className="h-3.5 w-3.5 text-[#00752E]" />}
+                        </div>
+                        <div className="truncate text-[10px] text-[#6E6E73]">{g.nom}</div>
+                      </div>
+                      {g.busy && (
+                        <span className="shrink-0 rounded-full bg-[#FDECEB] px-2 py-0.5 text-[10px] font-semibold text-[#DC220B]">
+                          {labels.busy}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+
+              {activeField === 'module' &&
+                compatibleModules.map((m) => {
+                  const isCurrent = m.id === draft.module_id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      disabled={saving}
+                      onClick={() => !isCurrent && handleSelectModule(m.id)}
+                      className={`flex w-full items-center justify-between rounded-2xl border px-3 py-2.5 text-start transition-colors ${
+                        isCurrent
+                          ? 'border-[#00752E] bg-[#EAF6EE]'
+                          : 'border-[#E5E5EA] bg-[#FBFBFD] hover:border-[#00752E]'
+                      }`}
+                    >
+                      <span className="truncate text-xs font-semibold text-[#1D1D1F]">
+                        {m.nom ?? m.intitule ?? m.code}
+                      </span>
+                      <span className="shrink-0 font-mono text-[11px] font-bold text-[#00752E]">
+                        {m.code}
+                      </span>
+                    </button>
+                  );
+                })}
+
+              {activeField === 'slot' && (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {WORKING_DAYS.map((d) => (
+                      <button
+                        key={d}
+                        type="button"
+                        onClick={() => setSlotDay(d)}
+                        className={`rounded-xl py-1.5 text-xs font-semibold transition-colors ${
+                          slotDay === d
+                            ? 'bg-[#1D1D1F] text-white'
+                            : 'bg-[#F5F5F7] text-[#6E6E73] hover:text-[#1D1D1F]'
+                        }`}
+                      >
+                        {labels.days[d] ?? d}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {ALL_TIME_SLOTS.map((sl) => (
+                      <button
+                        key={sl}
+                        type="button"
+                        onClick={() => setSlotTime(sl)}
+                        className={`rounded-xl py-1.5 font-mono text-[11px] font-semibold transition-colors ${
+                          slotTime === sl
+                            ? 'bg-[#00752E] text-white'
+                            : 'bg-[#F5F5F7] text-[#6E6E73] hover:text-[#1D1D1F]'
+                        }`}
+                      >
+                        {sl}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() =>
+                      void patchField({ jour_semaine: slotDay, creneau_horaire: slotTime })
+                    }
+                    className="w-full rounded-full bg-[#00752E] py-2 text-xs font-semibold text-white hover:bg-[#005C24] disabled:opacity-50"
+                  >
+                    {saving ? labels.saving : labels.save}
+                  </button>
+                </div>
+              )}
+            </div>
+          </motion.aside>
+        )}
+      </div>
+    </motion.div>
+  );
+}

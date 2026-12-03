@@ -23,6 +23,12 @@ async function hasTable(tableName: string): Promise<boolean> {
   return true;
 }
 
+async function hasColumn(tableName: string, columnName: string): Promise<boolean> {
+  if (!supabaseAdmin) return false;
+  const { error } = await supabaseAdmin.from(tableName).select(columnName).limit(1);
+  return !error;
+}
+
 async function seed(): Promise<void> {
   if (!isSupabaseConfigured() || !supabaseAdmin) {
     console.log(
@@ -38,6 +44,10 @@ async function seed(): Promise<void> {
     (await hasTable('module_enseignants')) &&
     (await hasTable('seance_occurrences')) &&
     (await hasTable('demandes_rattrapage'));
+
+  const hasSpecialiteCols =
+    (await hasColumn('utilisateurs', 'specialite')) &&
+    (await hasColumn('modules', 'specialite'));
 
   if (!v2Enabled) {
     console.warn(
@@ -105,7 +115,7 @@ async function seed(): Promise<void> {
         effectif_max: g.effectif_max,
         departement_id: g.departement_id,
       })),
-      { onConflict: 'code' }
+      { onConflict: 'id' }
     );
   assertNoError(grpError, 'upsert groupes');
 
@@ -121,6 +131,7 @@ async function seed(): Promise<void> {
     departement_id: u.departement_id,
     faculte_id: u.faculte_id,
     actif: u.actif,
+    ...(hasSpecialiteCols ? { specialite: u.specialite ?? null } : {}),
   }));
 
   const { error: usersError } = await supabaseAdmin
@@ -165,6 +176,7 @@ async function seed(): Promise<void> {
               volume_cm: m.volume_cm ?? 21,
               volume_td: m.volume_td ?? 21,
               volume_tp: m.volume_tp ?? 0,
+              ...(hasSpecialiteCols ? { specialite: m.specialite ?? null } : {}),
             }
           : {}),
       })),

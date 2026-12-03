@@ -47,10 +47,12 @@ export function RattrapageModal({
 
   const availableRooms = useMemo(
     () =>
-      meta.salles.filter(
-        (r) => (r.statut_r13 ?? 'DISPONIBLE').toUpperCase() === 'DISPONIBLE'
-      ),
-    [meta.salles]
+      meta.salles.filter((r) => {
+        if ((r.statut_r13 ?? 'DISPONIBLE').toUpperCase() !== 'DISPONIBLE') return false;
+        if (seance?.type === 'CM' && (r.type ?? '').toUpperCase() !== 'AMPHI') return false;
+        return true;
+      }),
+    [meta.salles, seance]
   );
 
   if (!seance) return null;
@@ -71,7 +73,10 @@ export function RattrapageModal({
             ? {
                 jour_semaine: jour,
                 creneau_horaire: creneau,
-                salle_code: salleCode || availableRooms[0]?.code || 'SALLE-I01',
+                salle_code:
+                  salleCode ||
+                  availableRooms[0]?.code ||
+                  (seance.type === 'CM' ? 'AMPHI-A' : 'SALLE-I01'),
                 date_proposee: dateProposee || undefined,
               }
             : {

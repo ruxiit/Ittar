@@ -274,7 +274,7 @@ export function SeanceWizardDrawer({
           {/* Selected Summary Pills */}
           {(type || selectedModule || selectedGroup || selectedTeacher) && (
             <div className="flex flex-wrap items-center gap-1.5 rounded-2xl bg-[#FBFBFD] px-3 py-2 text-[11px] font-medium text-[#1D1D1F]">
-              {type && <span className="rounded-md bg-[#1D1D1F] px-2 py-0.5 font-mono text-white">{type}</span>}
+              {type && <span className="rounded-md bg-[#1D1D1F] px-2 py-0.5 font-mono text-white">{labels.sessionTypes[type]}</span>}
               {selectedModule && <span>{selectedModule.code}</span>}
               {type === 'CM' && <span className="text-[#6E6E73]">· {currentSection?.code}</span>}
               {selectedGroup && <span className="text-[#6E6E73]">· {selectedGroup.code}</span>}
@@ -308,7 +308,7 @@ export function SeanceWizardDrawer({
                             : 'cursor-not-allowed border-[#F0F0F5] bg-[#F5F5F7] opacity-45'
                         }`}
                       >
-                        <span className="font-mono text-base font-bold text-[#1D1D1F]">{t}</span>
+                        <span className="font-mono text-base font-bold text-[#1D1D1F]">{labels.sessionTypes[t]}</span>
                         {!allowed && reason && (
                           <span className="mt-1 line-clamp-2 text-[10px] text-[#DC220B]">
                             {labels.busy}

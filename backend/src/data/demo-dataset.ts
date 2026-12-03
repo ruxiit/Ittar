@@ -142,8 +142,8 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
       section_id: SEC_INFO_A_ID,
       section: 'SEC-INFO-A',
       filiere: 'Informatique',
-      code: 'G1-INFO-L3',
-      nom: 'Groupe 1 — Section A (L3 Info)',
+      code: 'F05',
+      nom: 'Groupe F05 — Section A (L3 Info)',
       niveau: 'L3',
       annee_universitaire: ANNEE_UNIVERSITAIRE,
       effectif_max: 30,
@@ -154,8 +154,8 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
       section_id: SEC_INFO_A_ID,
       section: 'SEC-INFO-A',
       filiere: 'Informatique',
-      code: 'G2-INFO-L3',
-      nom: 'Groupe 2 — Section A (L3 Info)',
+      code: 'F06',
+      nom: 'Groupe F06 — Section A (L3 Info)',
       niveau: 'L3',
       annee_universitaire: ANNEE_UNIVERSITAIRE,
       effectif_max: 30,
@@ -166,8 +166,8 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
       section_id: SEC_INFO_B_ID,
       section: 'SEC-INFO-B',
       filiere: 'Informatique',
-      code: 'G3-INFO-L3',
-      nom: 'Groupe 3 — Section B (L3 Info)',
+      code: 'N07',
+      nom: 'Groupe N07 — Section B (L3 Info)',
       niveau: 'L3',
       annee_universitaire: ANNEE_UNIVERSITAIRE,
       effectif_max: 30,
@@ -178,8 +178,8 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
       section_id: SEC_MATH_A_ID,
       section: 'SEC-MATH-A',
       filiere: 'Mathématiques',
-      code: 'G1-MATH-L3',
-      nom: 'Groupe 1 — Section A (L3 Math)',
+      code: 'M03',
+      nom: 'Groupe M03 — Section A (L3 Math)',
       niveau: 'L3',
       annee_universitaire: ANNEE_UNIVERSITAIRE,
       effectif_max: 30,
@@ -272,7 +272,7 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
     { email: 'prof.sys@ubma.dz', prenom: 'Mourad', nom: 'Zerrouki', nom_complet: 'Dr. Mourad Zerrouki', departement_id: DEPT_INFO_ID, specialite: 'Systèmes' },
     { email: 'prof.res@ubma.dz', prenom: 'Samira', nom: 'Brahimi', nom_complet: 'Dr. Samira Brahimi', departement_id: DEPT_INFO_ID, specialite: 'Réseaux' },
     { email: 'prof.ia@ubma.dz', prenom: 'Farid', nom: 'Haddad', nom_complet: 'Pr. Farid Haddad', departement_id: DEPT_INFO_ID, specialite: 'Intelligence Artificielle' },
-    { email: 'prof.gl@ubma.dz', prenom: 'Leila', nom: 'Messaoudi', nom_complet: 'Dr. Leila Messaoudi', departement_id: DEPT_INFO_ID, specialite: 'Génie Logiciel' },
+    { email: 'prof.gl@ubma.dz', prenom: 'Leila', nom: 'Messaoudi', nom_complet: 'Dr. Leila Messaoudi', departement_id: DEPT_INFO_ID, specialite: 'Algorithmique' },
     { email: 'prof.analyse@ubma.dz', prenom: 'Rachid', nom: 'Toumi', nom_complet: 'Pr. Rachid Toumi', departement_id: DEPT_MATH_ID, specialite: 'Analyse Numérique' },
     { email: 'prof.proba@ubma.dz', prenom: 'Houda', nom: 'Belkacem', nom_complet: 'Dr. Houda Belkacem', departement_id: DEPT_MATH_ID, specialite: 'Probabilités' },
   ];
@@ -378,7 +378,7 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
     }
   );
 
-  // 6. Modules (with CM / TD / TP capabilities)
+  // 6. Modules (with CM / TD / TP capabilities & strict specialty domain)
   const modules: Module[] = [
     {
       id: deterministicUuid(8, 1),
@@ -389,6 +389,7 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
       enseignant_id: teacherIds[0],
       responsable_id: teacherIds[0],
       niveau: 'L3',
+      specialite: 'Algorithmique',
       semestre: 'S5',
       coefficient: 3,
       credits: 6,
@@ -409,6 +410,7 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
       enseignant_id: teacherIds[1],
       responsable_id: teacherIds[1],
       niveau: 'L3',
+      specialite: 'Bases de Données',
       semestre: 'S5',
       coefficient: 3,
       credits: 6,
@@ -429,6 +431,7 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
       enseignant_id: teacherIds[2],
       responsable_id: teacherIds[2],
       niveau: 'L3',
+      specialite: 'Systèmes',
       semestre: 'S5',
       coefficient: 2,
       credits: 4,
@@ -449,6 +452,7 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
       enseignant_id: teacherIds[3],
       responsable_id: teacherIds[3],
       niveau: 'L3',
+      specialite: 'Réseaux',
       semestre: 'S5',
       coefficient: 2,
       credits: 4,
@@ -469,6 +473,7 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
       enseignant_id: teacherIds[6],
       responsable_id: teacherIds[6],
       niveau: 'L3',
+      specialite: 'Analyse Numérique',
       semestre: 'S5',
       coefficient: 3,
       credits: 6,
@@ -489,6 +494,7 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
       enseignant_id: teacherIds[7],
       responsable_id: teacherIds[7],
       niveau: 'L3',
+      specialite: 'Probabilités',
       semestre: 'S5',
       coefficient: 2,
       credits: 4,
@@ -502,14 +508,14 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
     },
   ];
 
-  // 6b. Qualified Teachers per Module (strict filtering in Studio)
+  // 6b. Qualified Teachers per Module (strictly matching teacher specialty/domain!)
   const moduleTeacherPairs: Array<[number, number]> = [
-    [0, 0], [0, 5], [0, 4], // ALGO3: Bouzid, Messaoudi, Haddad
-    [1, 1], [1, 5],         // BDD2: Khelifi, Messaoudi
-    [2, 2], [2, 0],         // SYS2: Zerrouki, Bouzid
-    [3, 3], [3, 2],         // RES1: Brahimi, Zerrouki
-    [4, 6], [4, 7],         // ANA3: Toumi, Belkacem
-    [5, 7], [5, 6],         // PROB2: Belkacem, Toumi
+    [0, 0], [0, 5], // ALGO3 (Algorithmique): Bouzid, Messaoudi
+    [1, 1],         // BDD2 (Bases de Données): Khelifi
+    [2, 2],         // SYS2 (Systèmes): Zerrouki
+    [3, 3],         // RES1 (Réseaux): Brahimi
+    [4, 6],         // ANA3 (Analyse Numérique): Toumi
+    [5, 7],         // PROB2 (Probabilités): Belkacem
   ];
   const module_enseignants: ModuleEnseignant[] = moduleTeacherPairs.map(([mIdx, tIdx], idx) => ({
     id: deterministicUuid(21, idx + 1),
@@ -649,7 +655,7 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
     buildSeance(5, EDT_SEC_B_ID, SEC_INFO_B_ID, modules[0].id, null, teacherIds[5], 'AMPHI-B', 'CM', 'SAMEDI', '09:30-11:00', '2026-11-28', 'BROUILLON', false),
     buildSeance(6, EDT_SEC_B_ID, SEC_INFO_B_ID, modules[2].id, GRP_INFO_G3_ID, teacherIds[2], 'SALLE-I02', 'TD', 'DIMANCHE', '11:00-12:30', '2026-11-29', 'BROUILLON', false),
     buildSeance(7, EDT_SEC_B_ID, SEC_INFO_B_ID, modules[3].id, null, teacherIds[3], 'AMPHI-B', 'CM', 'LUNDI', '11:00-12:30', '2026-11-30', 'BROUILLON', false),
-    buildSeance(8, EDT_SEC_B_ID, SEC_INFO_B_ID, modules[0].id, GRP_INFO_G3_ID, teacherIds[4], 'SALLE-TP2', 'TP', 'MARDI', '14:30-16:00', '2026-12-01', 'BROUILLON', false),
+    buildSeance(8, EDT_SEC_B_ID, SEC_INFO_B_ID, modules[0].id, GRP_INFO_G3_ID, teacherIds[5], 'SALLE-TP2', 'TP', 'MARDI', '14:30-16:00', '2026-12-01', 'BROUILLON', false),
     // Section A additional realistic sessions (IDs 9..12, incl. parallel TD/TP & evening slot)
     buildSeance(9, EDT_SEC_A_ID, SEC_INFO_A_ID, modules[1].id, null, teacherIds[1], 'AMPHI-A', 'CM', 'SAMEDI', '08:00-09:30', '2026-11-28', 'PUBLIEE', false),
     buildSeance(10, EDT_SEC_A_ID, SEC_INFO_A_ID, modules[2].id, GRP_INFO_G1_ID, teacherIds[2], 'SALLE-I02', 'TD', 'MERCREDI', '11:00-12:30', '2026-12-02', 'PUBLIEE', false),

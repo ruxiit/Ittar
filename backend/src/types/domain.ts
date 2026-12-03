@@ -104,6 +104,7 @@ export interface Module {
   enseignant_id?: string | null;
   responsable_id?: string | null;
   niveau?: string;
+  specialite?: string;
   semestre: string;
   coefficient: number;
   credits: number;
