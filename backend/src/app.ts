@@ -20,6 +20,7 @@ import presencesRoutes from './routes/presences.routes.js';
 import justificatifsRoutes from './routes/justificatifs.routes.js';
 import { exclusionsRouter, verifyRouter } from './routes/exclusions.routes.js';
 import resourcesRoutes from './routes/resources.routes.js';
+import rattrapagesRoutes from './routes/rattrapages.routes.js';
 
 interface HttpError extends Error {
   status?: number;
@@ -62,6 +63,7 @@ app.use('/api/justificatifs', justificatifsRoutes);
 app.use('/api/exclusions', exclusionsRouter);
 app.use('/api/verify', verifyRouter);
 app.use('/api/resources', resourcesRoutes);
+app.use('/api/rattrapages', rattrapagesRoutes);
 
 app.use((err: HttpError, _req: Request, res: Response, _next: NextFunction) => {
   console.error(err);

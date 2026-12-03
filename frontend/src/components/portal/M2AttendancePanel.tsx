@@ -38,26 +38,28 @@ export interface M2AttendancePanelProps {
 interface SeanceItem {
   id: string;
   module_id: string;
-  groupe_id: string;
+  section_id?: string | null;
+  section_code?: string | null;
+  groupe_id: string | null;
   enseignant_id: string;
   salle_code: string;
   type: string;
   jour_semaine: string;
   creneau_horaire: string;
-  date_seance: string;
+  date_seance: string | null;
   statut: string;
   qr_actif: boolean;
   module_code: string;
   module_nom: string;
-  groupe_code: string;
+  groupe_code: string | null;
   enseignant_nom: string;
 }
 
 interface EtudiantMeta {
   id: string;
   nom_complet: string;
-  matricule: string;
-  email: string;
+  matricule: string | null;
+  email?: string;
 }
 
 interface EdtMetaResponse {

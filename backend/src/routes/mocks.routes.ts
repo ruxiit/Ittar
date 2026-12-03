@@ -159,6 +159,9 @@ router.get(
   async (req: Request<{ code: string }>, res: Response, next: NextFunction) => {
     try {
       const { code } = req.params;
+      const jourSemaine = typeof req.query.jour_semaine === 'string' ? req.query.jour_semaine : undefined;
+      const creneauHoraire =
+        typeof req.query.creneau_horaire === 'string' ? req.query.creneau_horaire : undefined;
 
       if (store.chaosState.r13Offline) {
         await delay(R13_TIMEOUT_SIMULATION_MS);
@@ -182,6 +185,8 @@ router.get(
         batiment: room.batiment,
         capacite: room.capacite,
         statut,
+        jour_semaine: jourSemaine ?? null,
+        creneau_horaire: creneauHoraire ?? null,
         available: statut === 'DISPONIBLE',
       });
     } catch (err) {

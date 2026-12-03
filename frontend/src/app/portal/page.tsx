@@ -7,6 +7,7 @@ import { useLanguage } from '@/i18n/LanguageProvider';
 import type { DemoPreset, PortalTabId } from '@/i18n/dictionaries';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { LanguageSwitcher } from '@/components/ui/LanguageSwitcher';
+import { NotificationBell } from '@/components/ui/NotificationBell';
 import { IttarLogo } from '@/components/brand/IttarLogo';
 import {
   DemoControlBar,
@@ -54,10 +55,12 @@ function PortalWorkspace() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const roleParam = searchParams.get('role');
+  const tabParam = searchParams.get('tab') as PortalTabId | null;
 
   const [authUser, setAuthUser] = useState<AuthSessionUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [selectedTab, setSelectedTab] = useState<PortalTabId>('timetable');
+  const [notifRefreshTick, setNotifRefreshTick] = useState(0);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [chaos, setChaos] = useState<ChaosState>({
     r13Offline: false,
@@ -75,7 +78,8 @@ function PortalWorkspace() {
         if (cancelled) return;
         const normalized = demoUserToAuthUser(user);
         setAuthUser(normalized);
-        setSelectedTab(ROLE_ALLOWED_TABS[normalized.role][0]);
+        const allowed = ROLE_ALLOWED_TABS[normalized.role];
+        setSelectedTab(tabParam && allowed.includes(tabParam) ? tabParam : allowed[0]);
         setAuthReady(true);
         return;
       }
@@ -89,7 +93,8 @@ function PortalWorkspace() {
       }
 
       setAuthUser(verified);
-      setSelectedTab(ROLE_ALLOWED_TABS[verified.role][0]);
+      const allowed = ROLE_ALLOWED_TABS[verified.role];
+      setSelectedTab(tabParam && allowed.includes(tabParam) ? tabParam : allowed[0]);
       setAuthReady(true);
     }
 
@@ -113,7 +118,7 @@ function PortalWorkspace() {
   }, []);
 
   const handleDataChanged = useCallback(() => {
-    // Child panels refresh their own data cleanly without remounting.
+    setNotifRefreshTick((n) => n + 1);
   }, []);
 
   const handleLogout = useCallback(() => {
@@ -178,6 +183,13 @@ function PortalWorkspace() {
             <span className={`rounded-full px-2.5 py-0.5 font-mono text-[10px] font-bold ${roleTheme.badgeBg}`}>
               {roleTheme.shortCode}
             </span>
+            <NotificationBell
+              lang={lang}
+              userId={authUser.id}
+              allowedTabs={allowedTabs}
+              onNavigateTab={setSelectedTab}
+              refreshSignal={notifRefreshTick}
+            />
             <LanguageSwitcher compact />
           </div>
         </header>
@@ -247,10 +259,19 @@ function PortalWorkspace() {
               </p>
             </div>
 
-            <div className="shrink-0 rounded-2xl bg-[#F5F5F7] px-3.5 py-2.5 text-xs">
-              <div className="font-semibold text-[#1D1D1F]">{authUser.nom_complet}</div>
-              <div className="mt-0.5 font-mono text-[11px] text-[#6E6E73]">
-                {t.brand.university}
+            <div className="flex items-center gap-2.5">
+              <NotificationBell
+                lang={lang}
+                userId={authUser.id}
+                allowedTabs={allowedTabs}
+                onNavigateTab={setSelectedTab}
+                refreshSignal={notifRefreshTick}
+              />
+              <div className="shrink-0 rounded-2xl bg-[#F5F5F7] px-3.5 py-2.5 text-xs">
+                <div className="font-semibold text-[#1D1D1F]">{authUser.nom_complet}</div>
+                <div className="mt-0.5 font-mono text-[11px] text-[#6E6E73]">
+                  {t.brand.university}
+                </div>
               </div>
             </div>
           </section>

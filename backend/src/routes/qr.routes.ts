@@ -6,6 +6,7 @@ import store, { ROLES, isSupabaseActive } from '../data/store.js';
 import { authenticateJWT, requireRole } from '../middleware/auth.middleware.js';
 import { logAudit } from '../services/audit.service.js';
 import { generateNonceSecret, generateRotatingToken } from '../services/qr.service.js';
+import { isSeancePublished } from '../services/timetable-scope.service.js';
 import type { Seance, SessionQR } from '../types/domain.js';
 
 const router = Router();
@@ -108,9 +109,12 @@ router.post(
         });
       }
 
-      if (seance.statut === 'ANNULEE') {
-        return res.status(400).json({
-          error: 'Impossible de démarrer un QR Code sur une séance annulée',
+      if (!isSeancePublished(seance)) {
+        return res.status(403).json({
+          error:
+            seance.statut === 'ANNULEE'
+              ? 'Impossible de démarrer un QR Code sur une séance annulée'
+              : "Impossible de démarrer un QR Code : la séance est en brouillon (EDT non publié)",
         });
       }
 

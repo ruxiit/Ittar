@@ -44,12 +44,25 @@ export interface Departement {
   created_at?: string;
 }
 
-export interface Groupe {
+export interface Section {
   id: string;
   departement_id: string;
   code: string;
   nom: string;
+  filiere: string;
   niveau: string;
+  annee_universitaire: string;
+  created_at?: string;
+}
+
+export interface Groupe {
+  id: string;
+  departement_id: string;
+  section_id: string;
+  code: string;
+  nom: string;
+  niveau: string;
+  section?: string | null;
   filiere?: string | null;
   annee_universitaire?: string;
   effectif_max: number;
@@ -90,10 +103,24 @@ export interface Module {
   departement_id: string;
   enseignant_id?: string | null;
   responsable_id?: string | null;
+  niveau?: string;
   semestre: string;
   coefficient: number;
   credits: number;
   seuil_absence_pct: number;
+  has_cm?: boolean;
+  has_td?: boolean;
+  has_tp?: boolean;
+  volume_cm?: number;
+  volume_td?: number;
+  volume_tp?: number;
+  created_at?: string;
+}
+
+export interface ModuleEnseignant {
+  id: string;
+  module_id: string;
+  enseignant_id: string;
   created_at?: string;
 }
 
@@ -124,9 +151,12 @@ export interface EmploiDuTemps {
   id: string;
   code?: string;
   semestre?: string;
+  periode?: 'AUTOMNE' | 'PRINTEMPS' | string;
   annee_universitaire?: string;
   departement_id?: string;
+  section_id?: string;
   cree_par?: string | null;
+  publie_par?: string | null;
   module_id?: string;
   groupe_id?: string;
   enseignant_id?: string;
@@ -137,6 +167,8 @@ export interface EmploiDuTemps {
   type_seance?: string;
   statut: string;
   est_verrouille?: boolean;
+  date_debut?: string | null;
+  date_fin?: string | null;
   date_publication?: string | null;
   created_at?: string;
   updated_at?: string;
@@ -146,8 +178,9 @@ export interface Seance {
   id: string;
   emploi_id?: string;
   emploi_du_temps_id?: string;
+  section_id: string;
   module_id: string;
-  groupe_id: string;
+  groupe_id: string | null;
   enseignant_id: string;
   salle_code: string;
   type?: 'CM' | 'TD' | 'TP';
@@ -157,6 +190,7 @@ export interface Seance {
   heure_debut?: string;
   heure_fin?: string;
   statut: string;
+  r13_verifie?: boolean;
   qr_actif?: boolean;
   motif_annulation?: string | null;
   seance_origine_id?: string | null;
@@ -164,9 +198,48 @@ export interface Seance {
   updated_at?: string;
 }
 
+export interface SeanceOccurrence {
+  id: string;
+  seance_id: string;
+  date_seance: string;
+  jour_semaine: string;
+  creneau_horaire: string;
+  heure_debut?: string;
+  heure_fin?: string;
+  salle_code: string;
+  enseignant_id: string;
+  statut: 'PLANIFIEE' | 'EFFECTUEE' | 'RATTRAPAGE' | 'ANNULEE' | string;
+  motif_annulation?: string | null;
+  created_at?: string;
+}
+
+export interface DemandeRattrapage {
+  id: string;
+  seance_origine_id: string;
+  emploi_du_temps_id: string;
+  departement_id: string;
+  enseignant_id: string;
+  type_demande: 'RATTRAPAGE' | 'REMPLACEMENT';
+  motif_absence: string;
+  jour_semaine?: string | null;
+  creneau_horaire?: string | null;
+  date_proposee?: string | null;
+  salle_code?: string | null;
+  remplacant_id?: string | null;
+  statut: 'EN_ATTENTE' | 'APPROUVEE' | 'REFUSEE';
+  traite_par?: string | null;
+  commentaire_decision?: string | null;
+  nouvelle_seance_id?: string | null;
+  soumis_a: string;
+  traite_a?: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
 export interface SessionQR {
   id: string;
   seance_id: string;
+  occurrence_id?: string | null;
   enseignant_id: string;
   nonce_secret: string;
   active: boolean;
@@ -179,6 +252,7 @@ export interface SessionQR {
 export interface Presence {
   id: string;
   seance_id: string;
+  occurrence_id?: string | null;
   etudiant_id: string;
   statut: 'PRESENT' | 'ABSENT' | 'JUSTIFIE';
   mode_saisie?: string;
@@ -320,6 +394,7 @@ export interface AppConfig {
     qrHmacSecret: string;
     qrWindowSeconds: number;
     qrGraceSeconds: number;
+    enforceQrTimeWindow: boolean;
   };
   storage: {
     resourcesBucket: string;

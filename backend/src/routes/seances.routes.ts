@@ -1,35 +1,37 @@
 import crypto from 'node:crypto';
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { supabaseAdmin } from '../../config/supabase.js';
+import {
+  isValidTimetableSlot,
+  isWorkingDay,
+  normalizeDay,
+  normalizeSlotString,
+  parseSlotToMinutes,
+} from '../config/timetable.constants.js';
 import store, { ROLES, isSupabaseActive } from '../data/store.js';
 import { authenticateJWT, requireRole } from '../middleware/auth.middleware.js';
 import { logAudit } from '../services/audit.service.js';
+import {
+  computeSlotAvailability,
+  detectConflicts,
+  getRequiredCapacity,
+  type ConflictResource,
+} from '../services/conflict-engine.service.js';
 import { checkRoomAvailability } from '../services/r13.service.js';
-import type {
-  EmploiDuTemps,
-  Groupe,
-  Module as CourseModule,
-  Salle,
-  Seance,
-  Utilisateur,
-} from '../types/domain.js';
+import {
+  enrichSeanceRecord,
+  loadOccurrencesBySeances,
+  loadTimetableContext,
+} from '../services/timetable-data.service.js';
+import {
+  assertN1OwnsEdt,
+  filterVisibleSeances,
+  getSeanceEdtId,
+  isEdtLocked,
+} from '../services/timetable-scope.service.js';
+import type { Seance } from '../types/domain.js';
 
 const router = Router();
-
-type ConflictResource = 'SALLE' | 'ENSEIGNANT' | 'GROUPE';
-
-export interface SeanceConflict {
-  resource: ConflictResource;
-  message: string;
-}
-
-interface ConflictCandidate {
-  salle_code: string;
-  enseignant_id: string;
-  groupe_id: string;
-  jour_semaine: string;
-  creneau_horaire: string;
-}
 
 interface PostgresLikeError {
   code?: string;
@@ -38,219 +40,112 @@ interface PostgresLikeError {
   hint?: string;
 }
 
-interface LookupMaps {
-  modules: Map<string, CourseModule>;
-  groupes: Map<string, Groupe>;
-  utilisateurs: Map<string, Utilisateur>;
-  salles: Map<string, Salle>;
-}
-
-function getSeanceEdtId(seance: Seance): string | undefined {
-  return seance.emploi_du_temps_id ?? seance.emploi_id;
-}
-
-function isEdtLocked(edt: EmploiDuTemps): boolean {
-  return edt.est_verrouille === true || edt.statut === 'PUBLIE';
-}
-
-function parseSlotTimes(creneau: string): { heure_debut?: string; heure_fin?: string } {
-  const match = creneau.match(/(\d{1,2}:\d{2})\s*[-–]\s*(\d{1,2}:\d{2})/);
-  if (!match) return {};
-  return {
-    heure_debut: match[1],
-    heure_fin: match[2],
-  };
-}
-
-/**
- * Checks 3-way scheduling conflicts (SALLE, ENSEIGNANT, GROUPE) on active seances
- * sharing the exact same jour_semaine and creneau_horaire.
- */
-export function detectConflict(
-  seances: Seance[],
-  candidate: ConflictCandidate,
-  excludeId?: string
-): SeanceConflict | null {
-  const targetDay = candidate.jour_semaine.trim().toUpperCase();
-  const targetSlot = candidate.creneau_horaire.replace(/\s+/g, '');
-  const targetRoom = candidate.salle_code.trim().toUpperCase();
-
-  for (const existing of seances) {
-    if (existing.statut === 'ANNULEE') continue;
-    if (excludeId && existing.id === excludeId) continue;
-
-    const existingDay = (existing.jour_semaine ?? '').trim().toUpperCase();
-    const existingSlot = (existing.creneau_horaire ?? '').replace(/\s+/g, '');
-
-    if (existingDay !== targetDay || existingSlot !== targetSlot) {
-      continue;
-    }
-
-    if (existing.salle_code.trim().toUpperCase() === targetRoom) {
-      return {
-        resource: 'SALLE',
-        message: `Conflit détecté : la salle ${candidate.salle_code} est déjà occupée sur ce créneau.`,
-      };
-    }
-
-    if (existing.enseignant_id === candidate.enseignant_id) {
-      return {
-        resource: 'ENSEIGNANT',
-        message: "Conflit détecté : l'enseignant est déjà affecté à une autre séance sur ce créneau.",
-      };
-    }
-
-    if (existing.groupe_id === candidate.groupe_id) {
-      return {
-        resource: 'GROUPE',
-        message: 'Conflit détecté : le groupe a déjà une séance programmée sur ce créneau.',
-      };
-    }
-  }
-
-  return null;
-}
-
-/**
- * Maps PostgreSQL unique constraint violation (23505) on seances slots to a structured 409 response.
- */
 export function mapPostgresConflict(error: PostgresLikeError): {
   status: 409;
   error: string;
   resource: ConflictResource | 'CONFLICT';
   message: string;
 } | null {
-  if (error.code !== '23505') {
-    return null;
-  }
-
+  if (error.code !== '23505') return null;
   const text = `${error.message ?? ''} ${error.details ?? ''} ${error.hint ?? ''}`;
 
   if (text.includes('uq_seance_salle_slot')) {
     const message = 'Conflit détecté : la salle est déjà occupée sur ce créneau.';
     return { status: 409, error: message, resource: 'SALLE', message };
   }
-
   if (text.includes('uq_seance_enseignant_slot')) {
-    const message = "Conflit détecté : l'enseignant est déjà affecté à une autre séance sur ce créneau.";
+    const message =
+      "Conflit détecté : l'enseignant est déjà affecté à une autre séance sur ce créneau.";
     return { status: 409, error: message, resource: 'ENSEIGNANT', message };
   }
-
   if (text.includes('uq_seance_groupe_slot')) {
     const message = 'Conflit détecté : le groupe a déjà une séance programmée sur ce créneau.';
     return { status: 409, error: message, resource: 'GROUPE', message };
+  }
+  if (text.includes('uq_seance_section_cm_slot')) {
+    const message = 'Conflit section : un CM existe déjà pour cette section sur ce créneau.';
+    return { status: 409, error: message, resource: 'SECTION', message };
   }
 
   const fallback = error.message || 'Conflit de créneau détecté en base de données.';
   return { status: 409, error: fallback, resource: 'CONFLICT', message: fallback };
 }
 
-async function fetchAllSeances(): Promise<Seance[]> {
-  if (isSupabaseActive() && supabaseAdmin) {
+/**
+ * GET /api/seances/availability
+ * Returns slot availability for N1 studio: CM exclusivity, groups, module-qualified teachers, and rooms.
+ */
+router.get(
+  '/availability',
+  authenticateJWT,
+  requireRole(ROLES.N1_CHEF_DEPT),
+  async (req: Request, res: Response, next: NextFunction) => {
     try {
-      const { data, error } = await supabaseAdmin
-        .from('seances')
-        .select('*')
-        .order('created_at', { ascending: true });
-      if (!error && Array.isArray(data)) {
-        return data as Seance[];
+      const edtId = typeof req.query.edt_id === 'string' ? req.query.edt_id.trim() : '';
+      const jourSemaine =
+        typeof req.query.jour_semaine === 'string' ? normalizeDay(req.query.jour_semaine) : '';
+      const creneauHoraire =
+        typeof req.query.creneau_horaire === 'string'
+          ? normalizeSlotString(req.query.creneau_horaire)
+          : '';
+      const moduleId = typeof req.query.module_id === 'string' ? req.query.module_id.trim() : undefined;
+      const rawType = typeof req.query.type === 'string' ? req.query.type.trim().toUpperCase() : undefined;
+      const type = rawType === 'CM' || rawType === 'TD' || rawType === 'TP' ? rawType : undefined;
+      const groupeId = typeof req.query.groupe_id === 'string' ? req.query.groupe_id.trim() : undefined;
+      const excludeSeanceId =
+        typeof req.query.exclude_seance_id === 'string'
+          ? req.query.exclude_seance_id.trim()
+          : undefined;
+
+      if (!edtId || !jourSemaine || !creneauHoraire) {
+        return res.status(400).json({
+          error: 'edt_id, jour_semaine et creneau_horaire sont requis',
+        });
       }
-    } catch (err) {
-      console.warn('[Seances] Supabase fetchAllSeances fallback to memory:', err);
-    }
-  }
-  return store.seances;
-}
 
-async function findSeanceById(id: string): Promise<Seance | null> {
-  if (isSupabaseActive() && supabaseAdmin) {
-    try {
-      const { data, error } = await supabaseAdmin
-        .from('seances')
-        .select('*')
-        .eq('id', id)
-        .maybeSingle();
-      if (!error && data) {
-        return data as Seance;
+      if (!isValidTimetableSlot(creneauHoraire)) {
+        return res.status(400).json({
+          error: 'Créneau horaire invalide (plage autorisée : 08:00-22:00)',
+        });
       }
-    } catch (err) {
-      console.warn('[Seances] Supabase findSeanceById fallback to memory:', err);
-    }
-  }
-  return store.seances.find((s) => s.id === id) ?? null;
-}
 
-async function findEdtById(id: string): Promise<EmploiDuTemps | null> {
-  if (isSupabaseActive() && supabaseAdmin) {
-    try {
-      const { data, error } = await supabaseAdmin
-        .from('emplois_du_temps')
-        .select('*')
-        .eq('id', id)
-        .maybeSingle();
-      if (!error && data) {
-        return data as EmploiDuTemps;
+      const ctx = await loadTimetableContext();
+      const edt = ctx.maps.edts.get(edtId);
+      if (!edt) {
+        return res.status(404).json({ error: `Emploi du temps '${edtId}' introuvable` });
       }
+
+      const ownership = assertN1OwnsEdt(edt, req.user!);
+      if (!ownership.ok) {
+        return res.status(ownership.status).json({ error: ownership.error });
+      }
+
+      const availability = computeSlotAvailability({
+        edt,
+        jourSemaine,
+        creneauHoraire,
+        type,
+        moduleId,
+        groupeId,
+        excludeSeanceId,
+        seances: ctx.seances,
+        groupesList: ctx.groupes,
+        utilisateursList: ctx.utilisateurs,
+        sallesList: ctx.salles,
+        moduleEnseignantsList: ctx.moduleEnseignants,
+        maps: ctx.maps,
+      });
+
+      return res.json(availability);
     } catch (err) {
-      console.warn('[Seances] Supabase findEdtById fallback to memory:', err);
+      return next(err);
     }
   }
-  return store.emplois_du_temps.find((e) => e.id === id) ?? null;
-}
-
-async function loadLookupMaps(): Promise<LookupMaps> {
-  let modulesList = store.modules;
-  let groupesList = store.groupes;
-  let usersList = store.utilisateurs;
-  let sallesList = store.salles;
-
-  if (isSupabaseActive() && supabaseAdmin) {
-    try {
-      const [mRes, gRes, uRes, sRes] = await Promise.all([
-        supabaseAdmin.from('modules').select('*'),
-        supabaseAdmin.from('groupes').select('*'),
-        supabaseAdmin.from('utilisateurs').select('id, nom_complet, role'),
-        supabaseAdmin.from('salles').select('*'),
-      ]);
-      if (!mRes.error && Array.isArray(mRes.data)) modulesList = mRes.data as CourseModule[];
-      if (!gRes.error && Array.isArray(gRes.data)) groupesList = gRes.data as Groupe[];
-      if (!uRes.error && Array.isArray(uRes.data)) usersList = uRes.data as Utilisateur[];
-      if (!sRes.error && Array.isArray(sRes.data)) sallesList = sRes.data as Salle[];
-    } catch (err) {
-      console.warn('[Seances] Supabase loadLookupMaps fallback to memory:', err);
-    }
-  }
-
-  return {
-    modules: new Map(modulesList.map((m) => [m.id, m])),
-    groupes: new Map(groupesList.map((g) => [g.id, g])),
-    utilisateurs: new Map(usersList.map((u) => [u.id, u])),
-    salles: new Map(sallesList.map((s) => [s.code.toUpperCase(), s])),
-  };
-}
-
-function enrichSeance(seance: Seance, maps: LookupMaps): Record<string, unknown> {
-  const mod = maps.modules.get(seance.module_id);
-  const grp = maps.groupes.get(seance.groupe_id);
-  const ens = maps.utilisateurs.get(seance.enseignant_id);
-  const salle = maps.salles.get(seance.salle_code.toUpperCase());
-
-  return {
-    ...seance,
-    emploi_du_temps_id: getSeanceEdtId(seance),
-    module_code: mod?.code ?? null,
-    module_nom: mod?.nom ?? mod?.intitule ?? null,
-    groupe_code: grp?.code ?? null,
-    groupe_nom: grp?.nom ?? null,
-    enseignant_nom: ens?.nom_complet ?? null,
-    salle_nom: salle?.nom ?? null,
-    salle_batiment: salle?.batiment ?? null,
-  };
-}
+);
 
 /**
  * GET /api/seances
- * Lists seances with optional filters and full relational enrichment.
+ * Lists seances strictly scoped by the authenticated user's role & permissions.
  */
 router.get('/', authenticateJWT, async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -260,29 +155,52 @@ router.get('/', authenticateJWT, async (req: Request, res: Response, next: NextF
         : typeof req.query.emploi_du_temps_id === 'string'
           ? req.query.emploi_du_temps_id.trim()
           : '';
+    const sectionId = typeof req.query.section_id === 'string' ? req.query.section_id.trim() : '';
     const groupeId = typeof req.query.groupe_id === 'string' ? req.query.groupe_id.trim() : '';
     const enseignantId =
       typeof req.query.enseignant_id === 'string' ? req.query.enseignant_id.trim() : '';
-    const effectiveEnseignantId =
-      req.user?.role === ROLES.A2_ENSEIGNANT ? req.user.id : enseignantId;
     const moduleId = typeof req.query.module_id === 'string' ? req.query.module_id.trim() : '';
     const jourSemaine =
-      typeof req.query.jour_semaine === 'string' ? req.query.jour_semaine.trim().toUpperCase() : '';
+      typeof req.query.jour_semaine === 'string' ? normalizeDay(req.query.jour_semaine) : '';
     const statut = typeof req.query.statut === 'string' ? req.query.statut.trim().toUpperCase() : '';
+    const includeOccurrences = req.query.include_occurrences === 'true';
 
-    const [allSeances, maps] = await Promise.all([fetchAllSeances(), loadLookupMaps()]);
+    const ctx = await loadTimetableContext();
+    const roleScoped = filterVisibleSeances(ctx.seances, ctx.edts, req.user!, ctx.groupes);
 
-    const filtered = allSeances.filter((s) => {
+    const filtered = roleScoped.filter((s) => {
       if (edtId && getSeanceEdtId(s) !== edtId) return false;
-      if (groupeId && s.groupe_id !== groupeId) return false;
-      if (effectiveEnseignantId && s.enseignant_id !== effectiveEnseignantId) return false;
+      if (sectionId && s.section_id !== sectionId) return false;
+      if (groupeId) {
+        if (s.type === 'CM' || !s.groupe_id) {
+          const grp = ctx.maps.groupes.get(groupeId);
+          if (!grp || grp.section_id !== s.section_id) return false;
+        } else if (s.groupe_id !== groupeId) {
+          return false;
+        }
+      }
+      if (enseignantId && s.enseignant_id !== enseignantId) return false;
       if (moduleId && s.module_id !== moduleId) return false;
-      if (jourSemaine && (s.jour_semaine ?? '').trim().toUpperCase() !== jourSemaine) return false;
+      if (jourSemaine && normalizeDay(s.jour_semaine ?? '') !== jourSemaine) return false;
       if (statut && s.statut.toUpperCase() !== statut) return false;
       return true;
     });
 
-    const enriched = filtered.map((s) => enrichSeance(s, maps));
+    const occurrencesBySeance = new Map<string, unknown[]>();
+    if (includeOccurrences && filtered.length > 0) {
+      const occs = await loadOccurrencesBySeances(filtered.map((s) => s.id));
+      for (const occ of occs) {
+        const list = occurrencesBySeance.get(occ.seance_id) ?? [];
+        list.push(occ);
+        occurrencesBySeance.set(occ.seance_id, list);
+      }
+    }
+
+    const enriched = filtered.map((s) => ({
+      ...enrichSeanceRecord(s, ctx.maps),
+      ...(includeOccurrences ? { occurrences: occurrencesBySeance.get(s.id) ?? [] } : {}),
+    }));
+
     return res.json({
       seances: enriched,
       count: enriched.length,
@@ -294,8 +212,8 @@ router.get('/', authenticateJWT, async (req: Request, res: Response, next: NextF
 
 /**
  * POST /api/seances
- * Creates a new seance after checking EDT lock, R13 room availability (2s timeout + Mode Dégradé),
- * and 3-way conflict prevention (SALLE, ENSEIGNANT, GROUPE).
+ * Creates a new draft seance after validating department ownership, working days/hours,
+ * module capabilities, qualified teachers, CM section exclusivity, capacity, R13, and conflicts.
  */
 router.post(
   '/',
@@ -308,14 +226,16 @@ router.post(
       const edtIdRaw = body.emploi_du_temps_id ?? body.emploi_id;
       const emploi_du_temps_id = typeof edtIdRaw === 'string' ? edtIdRaw.trim() : '';
       const module_id = typeof body.module_id === 'string' ? body.module_id.trim() : '';
-      const groupe_id = typeof body.groupe_id === 'string' ? body.groupe_id.trim() : '';
+      const rawGroupeId = typeof body.groupe_id === 'string' ? body.groupe_id.trim() : '';
       const enseignant_id =
         typeof body.enseignant_id === 'string' ? body.enseignant_id.trim() : '';
-      const salle_code = typeof body.salle_code === 'string' ? body.salle_code.trim() : '';
+      const salle_code = typeof body.salle_code === 'string' ? body.salle_code.trim().toUpperCase() : '';
       const jour_semaine =
-        typeof body.jour_semaine === 'string' ? body.jour_semaine.trim().toUpperCase() : '';
+        typeof body.jour_semaine === 'string' ? normalizeDay(body.jour_semaine) : '';
       const creneau_horaire =
-        typeof body.creneau_horaire === 'string' ? body.creneau_horaire.trim() : '';
+        typeof body.creneau_horaire === 'string'
+          ? normalizeSlotString(body.creneau_horaire)
+          : '';
       const rawType = typeof body.type === 'string' ? body.type.trim().toUpperCase() : 'CM';
       const date_seance =
         typeof body.date_seance === 'string' && body.date_seance.trim()
@@ -325,7 +245,6 @@ router.post(
       if (
         !emploi_du_temps_id ||
         !module_id ||
-        !groupe_id ||
         !enseignant_id ||
         !salle_code ||
         !jour_semaine ||
@@ -333,7 +252,7 @@ router.post(
       ) {
         return res.status(400).json({
           error:
-            'Champs requis manquants : emploi_du_temps_id, module_id, groupe_id, enseignant_id, salle_code, jour_semaine et creneau_horaire sont obligatoires',
+            'Champs requis manquants : emploi_du_temps_id, module_id, enseignant_id, salle_code, jour_semaine et creneau_horaire sont obligatoires',
         });
       }
 
@@ -344,28 +263,124 @@ router.post(
       }
       const type: 'CM' | 'TD' | 'TP' = rawType;
 
-      const edt = await findEdtById(emploi_du_temps_id);
+      if (!isWorkingDay(jour_semaine)) {
+        return res.status(400).json({
+          error:
+            jour_semaine === 'VENDREDI'
+              ? 'Le vendredi est un jour férié. Jours ouvrables : Samedi à Jeudi.'
+              : `Jour invalide '${jour_semaine}'. Jours ouvrables : Samedi à Jeudi.`,
+        });
+      }
+
+      const parsedSlot = parseSlotToMinutes(creneau_horaire);
+      if (!parsedSlot || !isValidTimetableSlot(creneau_horaire)) {
+        return res.status(400).json({
+          error: 'Créneau horaire invalide (format HH:MM-HH:MM entre 08:00 et 22:00)',
+        });
+      }
+
+      const ctx = await loadTimetableContext();
+      const edt = ctx.maps.edts.get(emploi_du_temps_id);
       if (!edt) {
         return res.status(404).json({
           error: `Emploi du temps '${emploi_du_temps_id}' introuvable`,
         });
       }
 
+      const ownership = assertN1OwnsEdt(edt, req.user!);
+      if (!ownership.ok) {
+        return res.status(ownership.status).json({ error: ownership.error });
+      }
+
       if (isEdtLocked(edt)) {
         return res.status(409).json({
-          error: "L'emploi du temps est verrouillé et publié.",
+          error:
+            "L'emploi du temps est publié et verrouillé. Utilisez le workflow de rattrapage/remplacement.",
           resource: 'EDT',
-          message: "L'emploi du temps est verrouillé et publié.",
+          message:
+            "L'emploi du temps est publié et verrouillé. Utilisez le workflow de rattrapage/remplacement.",
         });
       }
 
-      const r13 = await checkRoomAvailability(salle_code);
+      const mod = ctx.maps.modules.get(module_id);
+      if (!mod) {
+        return res.status(404).json({ error: `Module '${module_id}' introuvable` });
+      }
+      if (edt.departement_id && mod.departement_id !== edt.departement_id) {
+        return res.status(400).json({
+          error: "Ce module n'appartient pas au département de l'emploi du temps",
+        });
+      }
+      if (
+        (type === 'CM' && mod.has_cm === false) ||
+        (type === 'TD' && mod.has_td === false) ||
+        (type === 'TP' && mod.has_tp === false)
+      ) {
+        return res.status(400).json({
+          error: `Le module ${mod.code} ne comporte pas de séances de type ${type}.`,
+        });
+      }
+
+      const sectionId =
+        typeof body.section_id === 'string' && body.section_id.trim()
+          ? body.section_id.trim()
+          : edt.section_id ?? '';
+
+      if (!sectionId || !ctx.maps.sections.has(sectionId)) {
+        return res.status(400).json({
+          error: "Section cible introuvable pour cet emploi du temps",
+        });
+      }
+      if (edt.section_id && sectionId !== edt.section_id) {
+        return res.status(400).json({
+          error: "La section de la séance doit correspondre à celle de l'emploi du temps",
+        });
+      }
+
+      let groupe_id: string | null = null;
+      if (type === 'CM') {
+        groupe_id = null;
+      } else {
+        if (!rawGroupeId) {
+          return res.status(400).json({
+            error: `Un groupe cible est obligatoire pour une séance ${type}`,
+          });
+        }
+        const grp = ctx.maps.groupes.get(rawGroupeId);
+        if (!grp) {
+          return res.status(404).json({ error: `Groupe '${rawGroupeId}' introuvable` });
+        }
+        if (grp.section_id !== sectionId) {
+          return res.status(400).json({
+            error: `Le groupe ${grp.code} n'appartient pas à la section de cet emploi du temps`,
+          });
+        }
+        groupe_id = grp.id;
+      }
+
+      const teacher = ctx.maps.utilisateurs.get(enseignant_id);
+      if (!teacher || teacher.role !== ROLES.A2_ENSEIGNANT) {
+        return res.status(400).json({
+          error: "L'utilisateur sélectionné n'est pas un enseignant valide (A2)",
+        });
+      }
+
+      const qualifiedForModule = ctx.moduleEnseignants.some(
+        (me) => me.module_id === module_id && me.enseignant_id === enseignant_id
+      );
+      if (!qualifiedForModule) {
+        return res.status(400).json({
+          error: `${teacher.nom_complet} n'est pas affecté(e) à l'enseignement du module ${mod.code}.`,
+        });
+      }
+
+      // Check R13 real-time room availability (with day & slot)
+      const r13 = await checkRoomAvailability(salle_code, jour_semaine, creneau_horaire);
       if (r13.status === 'NOT_FOUND') {
         return res.status(404).json({
           error: r13.reason ?? `Salle '${salle_code}' introuvable dans R13`,
         });
       }
-
       if (r13.status === 'MAINTENANCE') {
         return res.status(409).json({
           error: 'Salle en maintenance (R13) : réservation impossible.',
@@ -375,79 +390,94 @@ router.post(
         });
       }
 
-      const modeDegrade = r13.status === 'MODE_DEGRADE' || r13.modeDegrade;
-      const requestedStatut =
-        typeof body.statut === 'string' &&
-        ['BROUILLON', 'PUBLIEE', 'RATTRAPAGE'].includes(body.statut.trim().toUpperCase())
-          ? body.statut.trim().toUpperCase()
-          : 'BROUILLON';
-      const statut = modeDegrade ? 'BROUILLON' : requestedStatut;
-
-      const allSeances = await fetchAllSeances();
-      const conflict = detectConflict(allSeances, {
-        salle_code,
-        enseignant_id,
-        groupe_id,
-        jour_semaine,
-        creneau_horaire,
-      });
-
-      if (conflict) {
-        return res.status(409).json({
-          error: conflict.message,
-          resource: conflict.resource,
-          message: conflict.message,
-        });
-      }
-
-      const newId = crypto.randomUUID();
-      const now = new Date().toISOString();
-      const times = parseSlotTimes(creneau_horaire);
-      let createdSeance: Seance | null = null;
-
-      if (isSupabaseActive() && supabaseAdmin) {
-        try {
-          const { data, error } = await supabaseAdmin
-            .from('seances')
-            .insert({
-              id: newId,
-              emploi_du_temps_id,
-              module_id,
-              groupe_id,
-              enseignant_id,
-              salle_code,
-              type,
-              statut,
-              jour_semaine,
-              creneau_horaire,
-              date_seance,
-            })
-            .select('*')
-            .single();
-
-          if (error) {
-            const pgConflict = mapPostgresConflict(error);
-            if (pgConflict) {
-              return res.status(409).json({
-                error: pgConflict.error,
-                resource: pgConflict.resource,
-                message: pgConflict.message,
-              });
-            }
-            console.warn('[Seances] Supabase insert fallback to memory:', error.message);
-          } else if (data) {
-            createdSeance = data as Seance;
-          }
-        } catch (err) {
-          console.warn('[Seances] Supabase insert error fallback to memory:', err);
+      const salleObj = ctx.maps.salles.get(salle_code);
+      if (salleObj) {
+        const requiredCap = getRequiredCapacity(type, sectionId, groupe_id, ctx.groupes);
+        if (salleObj.capacite < requiredCap) {
+          return res.status(409).json({
+            error: `Capacité insuffisante : ${salleObj.code} (${salleObj.capacite} places) < ${requiredCap} étudiants requis.`,
+            resource: 'SALLE',
+            message: `Capacité insuffisante : ${salleObj.code} (${salleObj.capacite} places) < ${requiredCap} étudiants requis.`,
+          });
         }
       }
 
-      if (!createdSeance) {
+      const conflicts = detectConflicts(
+        ctx.seances,
+        {
+          emploi_du_temps_id,
+          section_id: sectionId,
+          module_id,
+          type,
+          groupe_id,
+          enseignant_id,
+          salle_code,
+          jour_semaine,
+          creneau_horaire,
+        },
+        ctx.maps
+      );
+
+      if (conflicts.length > 0) {
+        const primary = conflicts[0];
+        return res.status(409).json({
+          error: primary.message,
+          resource: primary.resource,
+          message: primary.message,
+          conflicts,
+        });
+      }
+
+      const modeDegrade = r13.status === 'MODE_DEGRADE' || r13.modeDegrade;
+      const r13Verifie = !modeDegrade;
+      // Server-authoritative status on creation
+      const statut = 'BROUILLON';
+      const newId = crypto.randomUUID();
+      const now = new Date().toISOString();
+      let createdSeance: Seance | null = null;
+
+      if (isSupabaseActive() && supabaseAdmin) {
+        const { data, error } = await supabaseAdmin
+          .from('seances')
+          .insert({
+            id: newId,
+            emploi_du_temps_id,
+            section_id: sectionId,
+            module_id,
+            groupe_id,
+            enseignant_id,
+            salle_code,
+            type,
+            statut,
+            jour_semaine,
+            creneau_horaire,
+            heure_debut: parsedSlot.startStr,
+            heure_fin: parsedSlot.endStr,
+            date_seance,
+            r13_verifie: r13Verifie,
+            qr_actif: false,
+          })
+          .select('*')
+          .single();
+
+        if (error) {
+          const pgConflict = mapPostgresConflict(error);
+          if (pgConflict) {
+            return res.status(409).json({
+              error: pgConflict.error,
+              resource: pgConflict.resource,
+              message: pgConflict.message,
+            });
+          }
+          return res.status(500).json({ error: error.message });
+        }
+        createdSeance = data as Seance;
+      } else {
         createdSeance = {
           id: newId,
           emploi_id: emploi_du_temps_id,
           emploi_du_temps_id,
+          section_id: sectionId,
           module_id,
           groupe_id,
           enseignant_id,
@@ -455,10 +485,11 @@ router.post(
           type,
           jour_semaine,
           creneau_horaire,
+          heure_debut: parsedSlot.startStr,
+          heure_fin: parsedSlot.endStr,
           date_seance,
-          heure_debut: times.heure_debut,
-          heure_fin: times.heure_fin,
           statut,
+          r13_verifie: r13Verifie,
           qr_actif: false,
           created_at: now,
           updated_at: now,
@@ -473,23 +504,25 @@ router.post(
         acteurId: req.user?.id ?? null,
         details: {
           emploi_du_temps_id,
+          section_id: sectionId,
           module_id,
           groupe_id,
           enseignant_id,
           salle_code,
+          type,
           jour_semaine,
           creneau_horaire,
           statut,
           modeDegrade,
+          r13_verifie: r13Verifie,
         },
       });
 
-      const maps = await loadLookupMaps();
       return res.status(201).json({
-        seance: enrichSeance(createdSeance, maps),
+        seance: enrichSeanceRecord(createdSeance, ctx.maps),
         modeDegrade,
         warning: modeDegrade
-          ? 'Mode Dégradé actif (R13 hors ligne) : séance enregistrée en brouillon.'
+          ? 'Mode Dégradé actif (R13 hors ligne) : séance enregistrée en brouillon non vérifié.'
           : null,
       });
     } catch (err) {
@@ -500,8 +533,7 @@ router.post(
 
 /**
  * PATCH /api/seances/:id
- * Updates a seance after verifying EDT lock, R13 availability (if room changed),
- * and 3-way conflict detection excluding :id.
+ * Updates a draft seance after checking lock, department ownership, validation, R13, and conflicts.
  */
 router.patch(
   '/:id',
@@ -510,60 +542,113 @@ router.patch(
   async (req: Request<{ id: string }>, res: Response, next: NextFunction) => {
     try {
       const { id } = req.params;
-      const existing = await findSeanceById(id);
+      const ctx = await loadTimetableContext();
+      const existing = ctx.seances.find((s) => s.id === id);
 
       if (!existing) {
-        return res.status(404).json({
-          error: `Séance '${id}' introuvable`,
-        });
+        return res.status(404).json({ error: `Séance '${id}' introuvable` });
       }
 
-      const edtId = getSeanceEdtId(existing);
-      const edt = edtId ? await findEdtById(edtId) : null;
-      if (edt && isEdtLocked(edt)) {
-        return res.status(409).json({
-          error: "L'emploi du temps est verrouillé et publié.",
-          resource: 'EDT',
-          message: "L'emploi du temps est verrouillé et publié.",
-        });
+      const edtId = getSeanceEdtId(existing) ?? '';
+      const edt = edtId ? ctx.maps.edts.get(edtId) : undefined;
+      if (edt) {
+        const ownership = assertN1OwnsEdt(edt, req.user!);
+        if (!ownership.ok) {
+          return res.status(ownership.status).json({ error: ownership.error });
+        }
+        if (isEdtLocked(edt)) {
+          return res.status(409).json({
+            error: "L'emploi du temps est verrouillé et publié.",
+            resource: 'EDT',
+            message: "L'emploi du temps est verrouillé et publié.",
+          });
+        }
       }
 
       const body = (req.body ?? {}) as Record<string, unknown>;
       const nextSalleCode =
         typeof body.salle_code === 'string' && body.salle_code.trim()
-          ? body.salle_code.trim()
+          ? body.salle_code.trim().toUpperCase()
           : existing.salle_code;
       const nextModuleId =
         typeof body.module_id === 'string' && body.module_id.trim()
           ? body.module_id.trim()
           : existing.module_id;
-      const nextGroupeId =
-        typeof body.groupe_id === 'string' && body.groupe_id.trim()
-          ? body.groupe_id.trim()
-          : existing.groupe_id;
       const nextEnseignantId =
         typeof body.enseignant_id === 'string' && body.enseignant_id.trim()
           ? body.enseignant_id.trim()
           : existing.enseignant_id;
       const nextJourSemaine =
         typeof body.jour_semaine === 'string' && body.jour_semaine.trim()
-          ? body.jour_semaine.trim().toUpperCase()
-          : (existing.jour_semaine ?? 'DIMANCHE');
+          ? normalizeDay(body.jour_semaine)
+          : normalizeDay(existing.jour_semaine ?? 'DIMANCHE');
       const nextCreneau =
         typeof body.creneau_horaire === 'string' && body.creneau_horaire.trim()
-          ? body.creneau_horaire.trim()
-          : (existing.creneau_horaire ?? '08:30-10:00');
+          ? normalizeSlotString(body.creneau_horaire)
+          : normalizeSlotString(existing.creneau_horaire ?? '08:00-09:30');
       const nextTypeRaw =
         typeof body.type === 'string' && body.type.trim()
           ? body.type.trim().toUpperCase()
           : (existing.type ?? 'CM');
 
       if (nextTypeRaw !== 'CM' && nextTypeRaw !== 'TD' && nextTypeRaw !== 'TP') {
-        return res.status(400).json({
-          error: "Le type de séance doit être 'CM', 'TD' ou 'TP'",
-        });
+        return res.status(400).json({ error: "Le type de séance doit être 'CM', 'TD' ou 'TP'" });
       }
       const nextType: 'CM' | 'TD' | 'TP' = nextTypeRaw;
+
+      if (!isWorkingDay(nextJourSemaine)) {
+        return res.status(400).json({
+          error:
+            nextJourSemaine === 'VENDREDI'
+              ? 'Le vendredi est un jour férié. Jours ouvrables : Samedi à Jeudi.'
+              : `Jour invalide '${nextJourSemaine}'.`,
+        });
+      }
+
+      const parsedSlot = parseSlotToMinutes(nextCreneau);
+      if (!parsedSlot || !isValidTimetableSlot(nextCreneau)) {
+        return res.status(400).json({
+          error: 'Créneau horaire invalide (plage autorisée : 08:00-22:00)',
+        });
+      }
+
+      const nextSectionId = existing.section_id || edt?.section_id || '';
+      let nextGroupeId: string | null = existing.groupe_id;
+      if (nextType === 'CM') {
+        nextGroupeId = null;
+      } else if (body.groupe_id !== undefined) {
+        nextGroupeId =
+          typeof body.groupe_id === 'string' && body.groupe_id.trim()
+            ? body.groupe_id.trim()
+            : null;
+      }
+
+      if (nextType !== 'CM') {
+        if (!nextGroupeId) {
+          return res.status(400).json({
+            error: `Un groupe cible est obligatoire pour une séance ${nextType}`,
+          });
+        }
+        const grp = ctx.maps.groupes.get(nextGroupeId);
+        if (!grp || grp.section_id !== nextSectionId) {
+          return res.status(400).json({
+            error: "Le groupe ne correspond pas à la section de l'emploi du temps",
+          });
+        }
+      }
+
+      const mod = ctx.maps.modules.get(nextModuleId);
+      if (!mod) {
+        return res.status(404).json({ error: `Module '${nextModuleId}' introuvable` });
+      }
+      const qualified = ctx.moduleEnseignants.some(
+        (me) => me.module_id === nextModuleId && me.enseignant_id === nextEnseignantId
+      );
+      if (!qualified) {
+        return res.status(400).json({
+          error: `Cet enseignant n'est pas affecté au module ${mod.code}.`,
+        });
+      }
 
       const nextDateSeance =
         body.date_seance === null
@@ -573,22 +658,15 @@ router.patch(
             : existing.date_seance;
 
       let modeDegrade = false;
-      const VALID_SEANCE_STATUTS = new Set(['BROUILLON', 'PUBLIEE', 'RATTRAPAGE', 'ANNULEE']);
-      let nextStatut =
-        typeof body.statut === 'string' && body.statut.trim()
-          ? body.statut.trim().toUpperCase()
-          : existing.statut;
+      let nextR13Verifie = existing.r13_verifie ?? true;
 
-      if (!VALID_SEANCE_STATUTS.has(nextStatut)) {
-        return res.status(400).json({
-          error: 'statut invalide (BROUILLON | PUBLIEE | RATTRAPAGE | ANNULEE)',
-        });
-      }
+      const roomOrSlotChanged =
+        nextSalleCode !== existing.salle_code.trim().toUpperCase() ||
+        nextJourSemaine !== normalizeDay(existing.jour_semaine ?? '') ||
+        nextCreneau !== normalizeSlotString(existing.creneau_horaire ?? '');
 
-      const roomChanged =
-        nextSalleCode.toUpperCase() !== existing.salle_code.trim().toUpperCase();
-      if (roomChanged) {
-        const r13 = await checkRoomAvailability(nextSalleCode);
+      if (roomOrSlotChanged) {
+        const r13 = await checkRoomAvailability(nextSalleCode, nextJourSemaine, nextCreneau);
         if (r13.status === 'NOT_FOUND') {
           return res.status(404).json({
             error: r13.reason ?? `Salle '${nextSalleCode}' introuvable dans R13`,
@@ -604,80 +682,94 @@ router.patch(
         }
         if (r13.status === 'MODE_DEGRADE' || r13.modeDegrade) {
           modeDegrade = true;
-          nextStatut = 'BROUILLON';
+          nextR13Verifie = false;
+        } else {
+          nextR13Verifie = true;
         }
       }
 
+      const salleObj = ctx.maps.salles.get(nextSalleCode);
+      if (salleObj) {
+        const requiredCap = getRequiredCapacity(nextType, nextSectionId, nextGroupeId, ctx.groupes);
+        if (salleObj.capacite < requiredCap) {
+          return res.status(409).json({
+            error: `Capacité insuffisante : ${salleObj.code} (${salleObj.capacite} places) < ${requiredCap} étudiants requis.`,
+            resource: 'SALLE',
+            message: `Capacité insuffisante : ${salleObj.code} (${salleObj.capacite} places) < ${requiredCap} étudiants requis.`,
+          });
+        }
+      }
+
+      const nextStatut = existing.statut === 'ANNULEE' ? 'ANNULEE' : 'BROUILLON';
       if (nextStatut !== 'ANNULEE') {
-        const allSeances = await fetchAllSeances();
-        const conflict = detectConflict(
-          allSeances,
+        const conflicts = detectConflicts(
+          ctx.seances,
           {
-            salle_code: nextSalleCode,
-            enseignant_id: nextEnseignantId,
+            emploi_du_temps_id: edtId,
+            section_id: nextSectionId,
+            module_id: nextModuleId,
+            type: nextType,
             groupe_id: nextGroupeId,
+            enseignant_id: nextEnseignantId,
+            salle_code: nextSalleCode,
             jour_semaine: nextJourSemaine,
             creneau_horaire: nextCreneau,
           },
+          ctx.maps,
           id
         );
-
-        if (conflict) {
+        if (conflicts.length > 0) {
+          const primary = conflicts[0];
           return res.status(409).json({
-            error: conflict.message,
-            resource: conflict.resource,
-            message: conflict.message,
+            error: primary.message,
+            resource: primary.resource,
+            message: primary.message,
+            conflicts,
           });
         }
       }
 
       const now = new Date().toISOString();
-      const times = parseSlotTimes(nextCreneau);
       let updatedSeance: Seance | null = null;
 
       if (isSupabaseActive() && supabaseAdmin) {
-        try {
-          const { data, error } = await supabaseAdmin
-            .from('seances')
-            .update({
-              module_id: nextModuleId,
-              groupe_id: nextGroupeId,
-              enseignant_id: nextEnseignantId,
-              salle_code: nextSalleCode,
-              type: nextType,
-              statut: nextStatut,
-              jour_semaine: nextJourSemaine,
-              creneau_horaire: nextCreneau,
-              date_seance: nextDateSeance,
-            })
-            .eq('id', id)
-            .select('*')
-            .single();
+        const { data, error } = await supabaseAdmin
+          .from('seances')
+          .update({
+            module_id: nextModuleId,
+            groupe_id: nextGroupeId,
+            enseignant_id: nextEnseignantId,
+            salle_code: nextSalleCode,
+            type: nextType,
+            statut: nextStatut,
+            jour_semaine: nextJourSemaine,
+            creneau_horaire: nextCreneau,
+            heure_debut: parsedSlot.startStr,
+            heure_fin: parsedSlot.endStr,
+            date_seance: nextDateSeance,
+            r13_verifie: nextR13Verifie,
+          })
+          .eq('id', id)
+          .select('*')
+          .single();
 
-          if (error) {
-            const pgConflict = mapPostgresConflict(error);
-            if (pgConflict) {
-              return res.status(409).json({
-                error: pgConflict.error,
-                resource: pgConflict.resource,
-                message: pgConflict.message,
-              });
-            }
-            console.warn('[Seances] Supabase update fallback to memory:', error.message);
-          } else if (data) {
-            updatedSeance = data as Seance;
+        if (error) {
+          const pgConflict = mapPostgresConflict(error);
+          if (pgConflict) {
+            return res.status(409).json({
+              error: pgConflict.error,
+              resource: pgConflict.resource,
+              message: pgConflict.message,
+            });
           }
-        } catch (err) {
-          console.warn('[Seances] Supabase update error fallback to memory:', err);
+          return res.status(500).json({ error: error.message });
         }
-      }
-
-      if (!updatedSeance) {
+        updatedSeance = data as Seance;
+      } else {
         const memSeance = store.seances.find((s) => s.id === id);
         if (!memSeance) {
           return res.status(404).json({ error: `Séance '${id}' introuvable` });
         }
-
         memSeance.module_id = nextModuleId;
         memSeance.groupe_id = nextGroupeId;
         memSeance.enseignant_id = nextEnseignantId;
@@ -686,9 +778,10 @@ router.patch(
         memSeance.statut = nextStatut;
         memSeance.jour_semaine = nextJourSemaine;
         memSeance.creneau_horaire = nextCreneau;
+        memSeance.heure_debut = parsedSlot.startStr;
+        memSeance.heure_fin = parsedSlot.endStr;
         memSeance.date_seance = nextDateSeance;
-        if (times.heure_debut) memSeance.heure_debut = times.heure_debut;
-        if (times.heure_fin) memSeance.heure_fin = times.heure_fin;
+        memSeance.r13_verifie = nextR13Verifie;
         memSeance.updated_at = now;
         updatedSeance = memSeance;
       }
@@ -707,9 +800,8 @@ router.patch(
         },
       });
 
-      const maps = await loadLookupMaps();
       return res.json({
-        seance: enrichSeance(updatedSeance, maps),
+        seance: enrichSeanceRecord(updatedSeance, ctx.maps),
         modeDegrade,
         warning: modeDegrade
           ? 'Mode Dégradé actif (R13 hors ligne) : séance enregistrée en brouillon.'
@@ -723,7 +815,7 @@ router.patch(
 
 /**
  * DELETE /api/seances/:id
- * Soft-cancels a seance (statut = 'ANNULEE') so partial unique slot indexes free the slot.
+ * Soft-cancels a draft seance (statut = 'ANNULEE').
  */
 router.delete(
   '/:id',
@@ -732,22 +824,27 @@ router.delete(
   async (req: Request<{ id: string }>, res: Response, next: NextFunction) => {
     try {
       const { id } = req.params;
-      const existing = await findSeanceById(id);
+      const ctx = await loadTimetableContext();
+      const existing = ctx.seances.find((s) => s.id === id);
 
       if (!existing) {
-        return res.status(404).json({
-          error: `Séance '${id}' introuvable`,
-        });
+        return res.status(404).json({ error: `Séance '${id}' introuvable` });
       }
 
       const edtId = getSeanceEdtId(existing);
-      const edt = edtId ? await findEdtById(edtId) : null;
-      if (edt && isEdtLocked(edt)) {
-        return res.status(409).json({
-          error: "L'emploi du temps est verrouillé et publié.",
-          resource: 'EDT',
-          message: "L'emploi du temps est verrouillé et publié.",
-        });
+      const edt = edtId ? ctx.maps.edts.get(edtId) : undefined;
+      if (edt) {
+        const ownership = assertN1OwnsEdt(edt, req.user!);
+        if (!ownership.ok) {
+          return res.status(ownership.status).json({ error: ownership.error });
+        }
+        if (isEdtLocked(edt)) {
+          return res.status(409).json({
+            error: "L'emploi du temps est verrouillé et publié.",
+            resource: 'EDT',
+            message: "L'emploi du temps est verrouillé et publié.",
+          });
+        }
       }
 
       const body = (req.body ?? {}) as { motif_annulation?: unknown; motif?: unknown };
@@ -762,31 +859,22 @@ router.delete(
       let cancelledSeance: Seance | null = null;
 
       if (isSupabaseActive() && supabaseAdmin) {
-        try {
-          const { data, error } = await supabaseAdmin
-            .from('seances')
-            .update({
-              statut: 'ANNULEE',
-              motif_annulation: motifAnnulation,
-            })
-            .eq('id', id)
-            .select('*')
-            .single();
+        const { data, error } = await supabaseAdmin
+          .from('seances')
+          .update({ statut: 'ANNULEE', motif_annulation: motifAnnulation })
+          .eq('id', id)
+          .select('*')
+          .single();
 
-          if (!error && data) {
-            cancelledSeance = data as Seance;
-          }
-        } catch (err) {
-          console.warn('[Seances] Supabase cancel fallback to memory:', err);
+        if (error) {
+          return res.status(500).json({ error: error.message });
         }
-      }
-
-      if (!cancelledSeance) {
+        cancelledSeance = data as Seance;
+      } else {
         const memSeance = store.seances.find((s) => s.id === id);
         if (!memSeance) {
           return res.status(404).json({ error: `Séance '${id}' introuvable` });
         }
-
         memSeance.statut = 'ANNULEE';
         memSeance.motif_annulation = motifAnnulation;
         memSeance.updated_at = now;
@@ -806,10 +894,9 @@ router.delete(
         },
       });
 
-      const maps = await loadLookupMaps();
       return res.json({
         message: 'Séance annulée',
-        seance: enrichSeance(cancelledSeance, maps),
+        seance: enrichSeanceRecord(cancelledSeance, ctx.maps),
       });
     } catch (err) {
       return next(err);

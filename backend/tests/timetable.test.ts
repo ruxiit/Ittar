@@ -1,0 +1,542 @@
+process.env.ITTAR_TEST_MODE = '1';
+
+import { after, before, beforeEach, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import type { Server } from 'node:http';
+import config from '../config/index.js';
+import app from '../src/app.js';
+import { deterministicUuid } from '../src/data/demo-dataset.js';
+import store, { resetStore } from '../src/data/store.js';
+
+let server: Server;
+let baseUrl = '';
+const originalR13Url = config.externalMocks.r13BaseUrl;
+
+const EDT_SEC_B_ID = deterministicUuid(11, 1); // BROUILLON (INFO Sec B)
+const EDT_SEC_A_ID = deterministicUuid(11, 2); // PUBLIE (INFO Sec A)
+const EDT_MATH_ID = deterministicUuid(11, 3);  // PUBLIE (MATH)
+
+const GRP_G1_ID = deterministicUuid(3, 1);
+const GRP_G2_ID = deterministicUuid(3, 2);
+const GRP_G3_ID = deterministicUuid(3, 4);
+
+const MOD_ALGO3_ID = deterministicUuid(8, 1); // CM+TD+TP
+const MOD_SYS2_ID = deterministicUuid(8, 3);  // CM+TD (has_tp: false)
+
+const PROF_ALGO_ID = deterministicUuid(6, 1); // teaches ALGO3, SYS2
+const PROF_BDD_ID = deterministicUuid(6, 2);  // teaches BDD2 (NOT ALGO3)
+const PROF_GL_ID = deterministicUuid(6, 6);   // teaches ALGO3, BDD2
+
+async function api(path: string, options: RequestInit & { token?: string } = {}) {
+  const { token, headers, ...rest } = options;
+  const h: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(headers as Record<string, string> | undefined),
+  };
+  if (token) h.Authorization = `Bearer ${token}`;
+
+  const res = await fetch(`${baseUrl}${path}`, { ...rest, headers: h });
+  const text = await res.text();
+  let json: Record<string, unknown> = {};
+  try {
+    json = JSON.parse(text) as Record<string, unknown>;
+  } catch {
+    json = { raw: text };
+  }
+  return { status: res.status, data: json, raw: text };
+}
+
+async function loginPreset(preset: string): Promise<string> {
+  const res = await api('/api/auth/demo-switch', {
+    method: 'POST',
+    body: JSON.stringify({ preset }),
+  });
+  assert.equal(res.status, 200, `demo-switch ${preset} failed`);
+  return String(res.data.token);
+}
+
+before(async () => {
+  await new Promise<void>((resolve) => {
+    server = app.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      if (addr && typeof addr === 'object') {
+        baseUrl = `http://127.0.0.1:${addr.port}`;
+        config.externalMocks.r13BaseUrl = `${baseUrl}/api/mocks/r13`;
+      }
+      resolve();
+    });
+  });
+});
+
+after(async () => {
+  config.externalMocks.r13BaseUrl = originalR13Url;
+  await new Promise<void>((resolve) => {
+    server.close(() => resolve());
+  });
+});
+
+beforeEach(() => {
+  resetStore();
+});
+
+describe('M1 Timetable Rules & Conflict Engine', () => {
+  it('enforces working days (Sat-Thu) and rejects Friday holiday + invalid time slots', async () => {
+    const token = await loginPreset('N1');
+
+    // Friday must be rejected (400)
+    const fri = await api('/api/seances', {
+      method: 'POST',
+      token,
+      body: JSON.stringify({
+        emploi_du_temps_id: EDT_SEC_B_ID,
+        module_id: MOD_ALGO3_ID,
+        groupe_id: GRP_G3_ID,
+        enseignant_id: PROF_ALGO_ID,
+        salle_code: 'SALLE-I03',
+        type: 'TD',
+        jour_semaine: 'VENDREDI',
+        creneau_horaire: '09:30-11:00',
+      }),
+    });
+    assert.equal(fri.status, 400);
+
+    // Out-of-bounds time (22:30) must be rejected (400)
+    const late = await api('/api/seances', {
+      method: 'POST',
+      token,
+      body: JSON.stringify({
+        emploi_du_temps_id: EDT_SEC_B_ID,
+        module_id: MOD_ALGO3_ID,
+        groupe_id: GRP_G3_ID,
+        enseignant_id: PROF_ALGO_ID,
+        salle_code: 'SALLE-I03',
+        type: 'TD',
+        jour_semaine: 'SAMEDI',
+        creneau_horaire: '21:00-22:30',
+      }),
+    });
+    assert.equal(late.status, 400);
+
+    // Evening slot 20:30-22:00 on SAMEDI is valid!
+    const valid = await api('/api/seances', {
+      method: 'POST',
+      token,
+      body: JSON.stringify({
+        emploi_du_temps_id: EDT_SEC_B_ID,
+        module_id: MOD_ALGO3_ID,
+        groupe_id: GRP_G3_ID,
+        enseignant_id: PROF_ALGO_ID,
+        salle_code: 'SALLE-I03',
+        type: 'TD',
+        jour_semaine: 'SAMEDI',
+        creneau_horaire: '20:30-22:00',
+      }),
+    });
+    assert.equal(valid.status, 201);
+  });
+
+  it('detects minute-level overlapping slots across active EDTs', async () => {
+    const token = await loginPreset('N1');
+
+    // In SEC-A, PROF_ALGO teaches DIMANCHE 08:00-09:30.
+    // Booking PROF_ALGO on DIMANCHE 08:30-10:00 overlaps!
+    const overlap = await api('/api/seances', {
+      method: 'POST',
+      token,
+      body: JSON.stringify({
+        emploi_du_temps_id: EDT_SEC_B_ID,
+        module_id: MOD_ALGO3_ID,
+        groupe_id: GRP_G3_ID,
+        enseignant_id: PROF_ALGO_ID,
+        salle_code: 'SALLE-I03',
+        type: 'TD',
+        jour_semaine: 'DIMANCHE',
+        creneau_horaire: '08:30-10:00',
+      }),
+    });
+    assert.equal(overlap.status, 409);
+    assert.equal(overlap.data.resource, 'ENSEIGNANT');
+  });
+
+  it('enforces CM section exclusivity vs parallel TD/TP across different groups', async () => {
+    const token = await loginPreset('N1');
+
+    // Create new draft EDT for Section A (2 groups: G1, G2) to test CM exclusivity & parallel TD/TP
+    const edtRes = await api('/api/edt', {
+      method: 'POST',
+      token,
+      body: JSON.stringify({
+        code: 'EDT-INFO-SECA-TEST',
+        semestre: 'S5',
+        section_id: deterministicUuid(20, 1),
+        periode: 'PRINTEMPS',
+      }),
+    });
+    assert.equal(edtRes.status, 201);
+    const testEdtId = String((edtRes.data.edt as { id: string }).id);
+
+    // 1. Add CM on LUNDI 13:00-14:30 -> succeeds with groupe_id: null
+    const cmRes = await api('/api/seances', {
+      method: 'POST',
+      token,
+      body: JSON.stringify({
+        emploi_du_temps_id: testEdtId,
+        module_id: MOD_ALGO3_ID,
+        enseignant_id: PROF_ALGO_ID,
+        salle_code: 'AMPHI-A',
+        type: 'CM',
+        jour_semaine: 'LUNDI',
+        creneau_horaire: '13:00-14:30',
+      }),
+    });
+    assert.equal(cmRes.status, 201);
+    assert.equal((cmRes.data.seance as { groupe_id: null }).groupe_id, null);
+
+    // 2. Trying to add TD for G1 on same LUNDI 13:00-14:30 must fail (SECTION conflict)
+    const tdBlocked = await api('/api/seances', {
+      method: 'POST',
+      token,
+      body: JSON.stringify({
+        emploi_du_temps_id: testEdtId,
+        module_id: MOD_SYS2_ID,
+        groupe_id: GRP_G1_ID,
+        enseignant_id: deterministicUuid(6, 3),
+        salle_code: 'SALLE-I01',
+        type: 'TD',
+        jour_semaine: 'LUNDI',
+        creneau_horaire: '13:00-14:30',
+      }),
+    });
+    assert.equal(tdBlocked.status, 409);
+    assert.equal(tdBlocked.data.resource, 'SECTION');
+
+    // 3. Parallel TD for G1 & TP for G2 on MARDI 13:00-14:30 -> BOTH succeed!
+    const tdG1 = await api('/api/seances', {
+      method: 'POST',
+      token,
+      body: JSON.stringify({
+        emploi_du_temps_id: testEdtId,
+        module_id: MOD_ALGO3_ID,
+        groupe_id: GRP_G1_ID,
+        enseignant_id: PROF_ALGO_ID,
+        salle_code: 'SALLE-I01',
+        type: 'TD',
+        jour_semaine: 'MARDI',
+        creneau_horaire: '13:00-14:30',
+      }),
+    });
+    assert.equal(tdG1.status, 201);
+
+    const tpG2 = await api('/api/seances', {
+      method: 'POST',
+      token,
+      body: JSON.stringify({
+        emploi_du_temps_id: testEdtId,
+        module_id: MOD_ALGO3_ID,
+        groupe_id: GRP_G2_ID,
+        enseignant_id: PROF_GL_ID,
+        salle_code: 'SALLE-TP1',
+        type: 'TP',
+        jour_semaine: 'MARDI',
+        creneau_horaire: '13:00-14:30',
+      }),
+    });
+    assert.equal(tpG2.status, 201);
+
+    // 4. Adding a CM on MARDI 13:00-14:30 (where G1/G2 have TD/TP) must fail (SECTION conflict)
+    const cmBlocked = await api('/api/seances', {
+      method: 'POST',
+      token,
+      body: JSON.stringify({
+        emploi_du_temps_id: testEdtId,
+        module_id: MOD_SYS2_ID,
+        enseignant_id: deterministicUuid(6, 3),
+        salle_code: 'AMPHI-B',
+        type: 'CM',
+        jour_semaine: 'MARDI',
+        creneau_horaire: '13:00-14:30',
+      }),
+    });
+    assert.equal(cmBlocked.status, 409);
+    assert.equal(cmBlocked.data.resource, 'SECTION');
+  });
+
+  it('enforces module capabilities, qualified teachers, and /availability busy flags', async () => {
+    const token = await loginPreset('N1');
+
+    // SYS2 has has_tp: false -> TP rejected 400
+    const badType = await api('/api/seances', {
+      method: 'POST',
+      token,
+      body: JSON.stringify({
+        emploi_du_temps_id: EDT_SEC_B_ID,
+        module_id: MOD_SYS2_ID,
+        groupe_id: GRP_G3_ID,
+        enseignant_id: PROF_ALGO_ID,
+        salle_code: 'SALLE-TP1',
+        type: 'TP',
+        jour_semaine: 'MARDI',
+        creneau_horaire: '14:30-16:00',
+      }),
+    });
+    assert.equal(badType.status, 400);
+
+    // PROF_BDD does NOT teach ALGO3 -> rejected 400
+    const badTeacher = await api('/api/seances', {
+      method: 'POST',
+      token,
+      body: JSON.stringify({
+        emploi_du_temps_id: EDT_SEC_B_ID,
+        module_id: MOD_ALGO3_ID,
+        groupe_id: GRP_G3_ID,
+        enseignant_id: PROF_BDD_ID,
+        salle_code: 'SALLE-I03',
+        type: 'TD',
+        jour_semaine: 'MARDI',
+        creneau_horaire: '14:30-16:00',
+      }),
+    });
+    assert.equal(badTeacher.status, 400);
+
+    // Availability at LUNDI 08:00-09:30 for ALGO3:
+    // - Only ALGO3 teachers returned (PROF_BDD excluded)
+    // - PROF_ALGO is busy (teaching G1 TD in SEC-A) -> busy: true
+    // - SALLE-I01, SALLE-TP1 busy -> disabled: true; SALLE-M01 maintenance -> disabled: true
+    const avail = await api(
+      `/api/seances/availability?edt_id=${EDT_SEC_B_ID}&jour_semaine=LUNDI&creneau_horaire=08:00-09:30&module_id=${MOD_ALGO3_ID}&type=TD`,
+      { token }
+    );
+    assert.equal(avail.status, 200);
+    const teachers = avail.data.teachers as Array<{ id: string; busy: boolean }>;
+    assert.ok(teachers.every((t) => t.id !== PROF_BDD_ID));
+    const profAlgoEntry = teachers.find((t) => t.id === PROF_ALGO_ID);
+    assert.equal(profAlgoEntry?.busy, true);
+
+    const rooms = avail.data.rooms as Array<{ code: string; disabled: boolean; maintenance: boolean }>;
+    assert.equal(rooms.find((r) => r.code === 'SALLE-I01')?.disabled, true);
+    assert.equal(rooms.find((r) => r.code === 'SALLE-M01')?.maintenance, true);
+    assert.equal(rooms.find((r) => r.code === 'SALLE-M01')?.disabled, true);
+  });
+
+  it('rejects R13 maintenance (409), creates Mode Degrade unverified draft, and blocks publish until R13 recovers', async () => {
+    const token = await loginPreset('N1');
+
+    // Maintenance room -> 409
+    const maint = await api('/api/seances', {
+      method: 'POST',
+      token,
+      body: JSON.stringify({
+        emploi_du_temps_id: EDT_SEC_B_ID,
+        module_id: MOD_ALGO3_ID,
+        groupe_id: GRP_G3_ID,
+        enseignant_id: PROF_GL_ID,
+        salle_code: 'SALLE-M01',
+        type: 'TD',
+        jour_semaine: 'JEUDI',
+        creneau_horaire: '10:15-11:45',
+      }),
+    });
+    assert.equal(maint.status, 409);
+
+    // Enable R13 offline chaos
+    await api('/api/mocks/chaos', {
+      method: 'POST',
+      body: JSON.stringify({ r13Offline: true }),
+    });
+
+    const degraded = await api('/api/seances', {
+      method: 'POST',
+      token,
+      body: JSON.stringify({
+        emploi_du_temps_id: EDT_SEC_B_ID,
+        module_id: MOD_ALGO3_ID,
+        groupe_id: GRP_G3_ID,
+        enseignant_id: PROF_GL_ID,
+        salle_code: 'SALLE-I03',
+        type: 'TD',
+        jour_semaine: 'JEUDI',
+        creneau_horaire: '11:00-12:30',
+      }),
+    });
+    assert.equal(degraded.status, 201);
+    assert.equal(degraded.data.modeDegrade, true);
+    assert.equal((degraded.data.seance as { r13_verifie: boolean }).r13_verifie, false);
+
+    // Attempt publish while R13 is offline -> blocked 409
+    const pubBlocked = await api(`/api/edt/${EDT_SEC_B_ID}/publish`, {
+      method: 'PATCH',
+      token,
+    });
+    assert.equal(pubBlocked.status, 409);
+
+    // Restore R13 -> publish succeeds and generates occurrences
+    await api('/api/mocks/chaos', {
+      method: 'POST',
+      body: JSON.stringify({ r13Offline: false }),
+    });
+    const pubOk = await api(`/api/edt/${EDT_SEC_B_ID}/publish`, {
+      method: 'PATCH',
+      token,
+    });
+    assert.equal(pubOk.status, 200);
+    assert.ok(Number(pubOk.data.occurrencesGenerated) > 0);
+  });
+});
+
+describe('RBAC Matrix across all 6 Roles + W4 + M2 Integration', () => {
+  it('enforces strict role & department/faculty isolation across endpoints', async () => {
+    const a1Token = await loginPreset('A1_G1');
+    const a2Token = await loginPreset('A2');
+    const a3Token = await loginPreset('A3');
+    const n1Token = await loginPreset('N1');
+    const n2Token = await loginPreset('N2');
+    const n3Token = await loginPreset('N3');
+
+    // A1 sees ONLY published Section A EDT, NO drafts, NO etudiants in /meta
+    const a1Edts = await api('/api/edt', { token: a1Token });
+    const edtIds = (a1Edts.data.emplois_du_temps as Array<{ id: string }>).map((e) => e.id);
+    assert.ok(edtIds.includes(EDT_SEC_A_ID));
+    assert.ok(!edtIds.includes(EDT_SEC_B_ID));
+
+    const a1Meta = await api('/api/edt/meta', { token: a1Token });
+    assert.equal((a1Meta.data.etudiants as unknown[]).length, 0);
+
+    // A1 seances: sees Section A CM + G1 TD, NOT G2 TP, NOT BROUILLON
+    const a1Seances = await api('/api/seances', { token: a1Token });
+    const sList = a1Seances.data.seances as Array<{ groupe_id: string | null; statut: string }>;
+    assert.ok(sList.every((s) => s.statut === 'PUBLIEE' || s.statut === 'RATTRAPAGE'));
+    assert.ok(sList.some((s) => s.groupe_id === null)); // CM included
+    assert.ok(sList.every((s) => s.groupe_id === null || s.groupe_id === GRP_G1_ID));
+
+    // A3 sees only published seances
+    const a3Seances = await api('/api/seances', { token: a3Token });
+    assert.ok(
+      (a3Seances.data.seances as Array<{ statut: string }>).every((s) => s.statut === 'PUBLIEE')
+    );
+
+    // N1 cannot publish or unlock Math EDT (403)
+    const n1MathPub = await api(`/api/edt/${EDT_MATH_ID}/publish`, {
+      method: 'PATCH',
+      token: n1Token,
+    });
+    assert.equal(n1MathPub.status, 403);
+
+    // N1 cannot unlock (N2 only -> 403)
+    const n1Unlock = await api(`/api/edt/${EDT_SEC_A_ID}/unlock`, {
+      method: 'PATCH',
+      token: n1Token,
+      body: JSON.stringify({ motif: 'Test N1 unlock' }),
+    });
+    assert.equal(n1Unlock.status, 403);
+
+    // N2 cannot publish (403)
+    const n2Pub = await api(`/api/edt/${EDT_SEC_B_ID}/publish`, {
+      method: 'PATCH',
+      token: n2Token,
+    });
+    assert.equal(n2Pub.status, 403);
+
+    // N2 unlock requires motif (400 without motif, 200 with motif)
+    const n2UnlockNoMotif = await api(`/api/edt/${EDT_SEC_A_ID}/unlock`, {
+      method: 'PATCH',
+      token: n2Token,
+      body: JSON.stringify({ motif: '' }),
+    });
+    assert.equal(n2UnlockNoMotif.status, 400);
+
+    const n2UnlockOk = await api(`/api/edt/${EDT_SEC_A_ID}/unlock`, {
+      method: 'PATCH',
+      token: n2Token,
+      body: JSON.stringify({ motif: 'Correction volume horaire urgente' }),
+    });
+    assert.equal(n2UnlockOk.status, 200);
+
+    // N3 reads KPIs
+    const n3Stats = await api('/api/edt/stats', { token: n3Token });
+    assert.equal(n3Stats.status, 200);
+    assert.ok(typeof n3Stats.data.totalEdts === 'number');
+
+    // A2 cannot view drafts
+    const a2Seances = await api('/api/seances', { token: a2Token });
+    assert.ok(
+      (a2Seances.data.seances as Array<{ statut: string }>).every((s) => s.statut === 'PUBLIEE')
+    );
+  });
+
+  it('completes W4 rattrapage workflow without unlocking EDT', async () => {
+    const a2Token = await loginPreset('A2');
+    const n1Token = await loginPreset('N1');
+
+    // A2 proposes rattrapage for seance 1 (ALGO3 CM)
+    const reqRes = await api('/api/rattrapages', {
+      method: 'POST',
+      token: a2Token,
+      body: JSON.stringify({
+        seance_origine_id: deterministicUuid(12, 1),
+        type_demande: 'RATTRAPAGE',
+        motif_absence: 'Mission de jury',
+        jour_semaine: 'JEUDI',
+        creneau_horaire: '14:30-16:00',
+        salle_code: 'AMPHI-A',
+        date_proposee: '2026-12-10',
+      }),
+    });
+    assert.equal(reqRes.status, 201);
+    const demandeId = String((reqRes.data.demande as { id: string }).id);
+
+    // N1 approves -> creates RATTRAPAGE seance while EDT stays locked
+    const decRes = await api(`/api/rattrapages/${demandeId}/decision`, {
+      method: 'PATCH',
+      token: n1Token,
+      body: JSON.stringify({ statut: 'APPROUVEE', commentaire_decision: 'Accordé' }),
+    });
+    assert.equal(decRes.status, 200);
+    assert.equal((decRes.data.seance as { statut: string }).statut, 'RATTRAPAGE');
+    assert.equal(
+      store.emplois_du_temps.find((e) => e.id === EDT_SEC_A_ID)?.statut,
+      'PUBLIE'
+    );
+  });
+
+  it('blocks QR/attendance on BROUILLON seances and supports section-wide CM in M2', async () => {
+    const a2Token = await loginPreset('A2');
+    const a1Token = await loginPreset('A1_G1');
+    const n1Token = await loginPreset('N1');
+
+    // BROUILLON seance (seance 5 in SEC-B) cannot start QR or take manual attendance
+    const draftQr = await api(`/api/seances/${deterministicUuid(12, 5)}/qr/start`, {
+      method: 'POST',
+      token: a2Token,
+    });
+    assert.equal(draftQr.status, 403);
+
+    const draftManual = await api('/api/presences/manual', {
+      method: 'POST',
+      token: n1Token,
+      body: JSON.stringify({
+        seance_id: deterministicUuid(12, 5),
+        etudiant_id: deterministicUuid(4, 91),
+        statut: 'ABSENT',
+      }),
+    });
+    assert.equal(draftManual.status, 403);
+
+    // Section-wide CM (seance 1: ALGO3 CM, groupe_id: null) accepts QR start & scan for G1 student!
+    const cmQr = await api(`/api/seances/${deterministicUuid(12, 1)}/qr/start`, {
+      method: 'POST',
+      token: a2Token,
+    });
+    assert.equal(cmQr.status, 200);
+
+    const scanRes = await api('/api/presences/scan', {
+      method: 'POST',
+      token: a1Token,
+      body: JSON.stringify({
+        seanceId: deterministicUuid(12, 1),
+        token: String((cmQr.data.qr as { token: string }).token),
+      }),
+    });
+    assert.equal(scanRes.status, 200);
+    assert.equal(scanRes.data.status, 'PRESENT');
+  });
+});

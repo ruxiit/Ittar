@@ -1,19 +1,7 @@
-import bcrypt from 'bcryptjs';
 import type { PostgrestError } from '@supabase/supabase-js';
+import config from '../config/index.js';
 import { supabaseAdmin, isSupabaseConfigured } from '../config/supabase.js';
-import type {
-  Departement,
-  EmploiDuTemps,
-  Faculte,
-  Groupe,
-  Module,
-  Role,
-  Seance,
-  Utilisateur,
-} from '../src/types/domain.js';
-
-const DEMO_PASSWORD = 'Ittar2026!';
-const ANNEE_UNIVERSITAIRE = '2025-2026';
+import { ANNEE_UNIVERSITAIRE, DEMO_PASSWORD, createDemoDataset } from '../src/data/demo-dataset.js';
 
 function assertNoError(error: PostgrestError | null, context: string): void {
   if (error) {
@@ -21,21 +9,18 @@ function assertNoError(error: PostgrestError | null, context: string): void {
   }
 }
 
-function assertData<T>(data: T | null, context: string): T {
-  if (!data) {
-    throw new Error(`[seed] ${context}: no data returned`);
+async function hasTable(tableName: string): Promise<boolean> {
+  if (!supabaseAdmin) return false;
+  const { error } = await supabaseAdmin.from(tableName).select('id').limit(1);
+  if (!error) return true;
+  if (
+    error.code === 'PGRST205' ||
+    error.message.includes('Could not find the table') ||
+    error.message.includes('does not exist')
+  ) {
+    return false;
   }
-  return data;
-}
-
-interface StaffSeedInput {
-  email: string;
-  nom: string;
-  prenom: string;
-  role: Role;
-  matricule: string;
-  departement_id: string | null;
-  faculte_id: string | null;
+  return true;
 }
 
 async function seed(): Promise<void> {
@@ -47,545 +32,489 @@ async function seed(): Promise<void> {
   }
 
   console.log('[seed] Starting idempotent seed for Ittar (UBMA PUI R2)...');
+  const data = createDemoDataset(10);
+  const v2Enabled =
+    (await hasTable('sections')) &&
+    (await hasTable('module_enseignants')) &&
+    (await hasTable('seance_occurrences')) &&
+    (await hasTable('demandes_rattrapage'));
 
-  const passwordHash = await bcrypt.hash(DEMO_PASSWORD, 10);
+  if (!v2Enabled) {
+    console.warn(
+      '[seed] WARNING: v2 tables (sections, module_enseignants, seance_occurrences, demandes_rattrapage) are not yet created in Supabase.'
+    );
+    console.warn(
+      '[seed] Seeding core v1 tables + Storage + Auth now. Run backend/supabase/migration_v2.sql in Supabase SQL Editor and re-run `npm run seed` to populate v2 tables too.'
+    );
+  }
 
-  // 1. Faculty (1)
-  const { data: faculteRaw, error: facError } = await supabaseAdmin
+  // 1. Faculty
+  const { error: facError } = await supabaseAdmin
     .from('facultes')
     .upsert(
-      {
-        code: 'FSI',
-        nom: "Faculté des Sciences de l'Ingénieur",
-      },
+      data.facultes.map((f) => ({ id: f.id, code: f.code, nom: f.nom })),
       { onConflict: 'code' }
-    )
-    .select()
-    .single();
+    );
   assertNoError(facError, 'upsert facultes');
-  const faculte = assertData(faculteRaw as Faculte | null, 'upsert facultes');
 
-  // 2. Departments (2)
-  const { data: departementsRaw, error: deptError } = await supabaseAdmin
+  // 2. Departments
+  const { error: deptError } = await supabaseAdmin
     .from('departements')
     .upsert(
-      [
-        {
-          code: 'INFO',
-          nom: 'Informatique',
-          faculte_id: faculte.id,
-        },
-        {
-          code: 'MATH',
-          nom: 'Mathématiques',
-          faculte_id: faculte.id,
-        },
-      ],
+      data.departements.map((d) => ({
+        id: d.id,
+        code: d.code,
+        nom: d.nom,
+        faculte_id: d.faculte_id,
+      })),
       { onConflict: 'code' }
-    )
-    .select();
+    );
   assertNoError(deptError, 'upsert departements');
-  const departements = assertData(departementsRaw as Departement[] | null, 'upsert departements');
 
-  const deptByCode = Object.fromEntries(departements.map((d) => [d.code, d])) as Record<
-    string,
-    Departement
-  >;
-  const infoDept = deptByCode.INFO;
-  const mathDept = deptByCode.MATH;
+  // 3. Sections (v2)
+  if (v2Enabled) {
+    const { error: secError } = await supabaseAdmin
+      .from('sections')
+      .upsert(
+        data.sections.map((s) => ({
+          id: s.id,
+          departement_id: s.departement_id,
+          code: s.code,
+          nom: s.nom,
+          filiere: s.filiere,
+          niveau: s.niveau,
+          annee_universitaire: s.annee_universitaire,
+        })),
+        { onConflict: 'code' }
+      );
+    assertNoError(secError, 'upsert sections');
+  }
 
-  // 3. Groups (3)
-  const { data: groupesRaw, error: grpError } = await supabaseAdmin
+  // 4. Groups
+  const { error: grpError } = await supabaseAdmin
     .from('groupes')
     .upsert(
-      [
-        {
-          code: 'G1-INFO-L3',
-          nom: 'Groupe 1 — Informatique L3',
-          niveau: 'L3',
-          filiere: 'Informatique',
-          annee_universitaire: ANNEE_UNIVERSITAIRE,
-          effectif_max: 35,
-          departement_id: infoDept.id,
-        },
-        {
-          code: 'G2-INFO-L3',
-          nom: 'Groupe 2 — Informatique L3',
-          niveau: 'L3',
-          filiere: 'Informatique',
-          annee_universitaire: ANNEE_UNIVERSITAIRE,
-          effectif_max: 35,
-          departement_id: infoDept.id,
-        },
-        {
-          code: 'G1-MATH-L3',
-          nom: 'Groupe 1 — Mathématiques L3',
-          niveau: 'L3',
-          filiere: 'Mathématiques',
-          annee_universitaire: ANNEE_UNIVERSITAIRE,
-          effectif_max: 35,
-          departement_id: mathDept.id,
-        },
-      ],
+      data.groupes.map((g) => ({
+        id: g.id,
+        code: g.code,
+        nom: g.nom,
+        niveau: g.niveau,
+        ...(v2Enabled ? { section_id: g.section_id, section: g.section ?? null } : {}),
+        filiere: g.filiere ?? null,
+        annee_universitaire: g.annee_universitaire ?? ANNEE_UNIVERSITAIRE,
+        effectif_max: g.effectif_max,
+        departement_id: g.departement_id,
+      })),
       { onConflict: 'code' }
-    )
-    .select();
+    );
   assertNoError(grpError, 'upsert groupes');
-  const groupes = assertData(groupesRaw as Groupe[] | null, 'upsert groupes');
 
-  const groupByCode = Object.fromEntries(groupes.map((g) => [g.code, g])) as Record<
-    string,
-    Groupe
-  >;
-
-  // 4. Staff, Teachers (8), ATS (1), Chef Dept (1), Doyen (1), Rectorat (1)
-  const staffSeeds: StaffSeedInput[] = [
-    // 8 Teachers (A2_ENSEIGNANT)
-    {
-      email: 'prof.algo@ubma.dz',
-      nom: 'Benali',
-      prenom: 'Karim',
-      role: 'A2_ENSEIGNANT',
-      matricule: 'ENS-2026-001',
-      departement_id: infoDept.id,
-      faculte_id: faculte.id,
-    },
-    {
-      email: 'prof.bdd@ubma.dz',
-      nom: 'Mansouri',
-      prenom: 'Samira',
-      role: 'A2_ENSEIGNANT',
-      matricule: 'ENS-2026-002',
-      departement_id: infoDept.id,
-      faculte_id: faculte.id,
-    },
-    {
-      email: 'prof.gl@ubma.dz',
-      nom: 'Khelifi',
-      prenom: 'Nabil',
-      role: 'A2_ENSEIGNANT',
-      matricule: 'ENS-2026-003',
-      departement_id: infoDept.id,
-      faculte_id: faculte.id,
-    },
-    {
-      email: 'prof.reseaux@ubma.dz',
-      nom: 'Boudiaf',
-      prenom: 'Yasmine',
-      role: 'A2_ENSEIGNANT',
-      matricule: 'ENS-2026-004',
-      departement_id: infoDept.id,
-      faculte_id: faculte.id,
-    },
-    {
-      email: 'prof.se@ubma.dz',
-      nom: 'Ziani',
-      prenom: 'Mohamed',
-      role: 'A2_ENSEIGNANT',
-      matricule: 'ENS-2026-005',
-      departement_id: infoDept.id,
-      faculte_id: faculte.id,
-    },
-    {
-      email: 'prof.ia@ubma.dz',
-      nom: 'Haddad',
-      prenom: 'Amira',
-      role: 'A2_ENSEIGNANT',
-      matricule: 'ENS-2026-006',
-      departement_id: infoDept.id,
-      faculte_id: faculte.id,
-    },
-    {
-      email: 'prof.analyse@ubma.dz',
-      nom: 'Toumi',
-      prenom: 'Rachid',
-      role: 'A2_ENSEIGNANT',
-      matricule: 'ENS-2026-007',
-      departement_id: mathDept.id,
-      faculte_id: faculte.id,
-    },
-    {
-      email: 'prof.algebre@ubma.dz',
-      nom: 'Belkacem',
-      prenom: 'Meriem',
-      role: 'A2_ENSEIGNANT',
-      matricule: 'ENS-2026-008',
-      departement_id: mathDept.id,
-      faculte_id: faculte.id,
-    },
-    // 1 ATS (A3_ATS)
-    {
-      email: 'ats@ubma.dz',
-      nom: 'Cherif',
-      prenom: 'Sofiane',
-      role: 'A3_ATS',
-      matricule: 'ATS-2026-001',
-      departement_id: infoDept.id,
-      faculte_id: faculte.id,
-    },
-    // 1 Chef de Département (N1_CHEF_DEPT)
-    {
-      email: 'chef.dept@ubma.dz',
-      nom: 'Mebarki',
-      prenom: 'Farid',
-      role: 'N1_CHEF_DEPT',
-      matricule: 'CD-2026-001',
-      departement_id: infoDept.id,
-      faculte_id: faculte.id,
-    },
-    // 1 Doyen (N2_DOYEN)
-    {
-      email: 'doyen@ubma.dz',
-      nom: 'Rahmani',
-      prenom: 'Abdelkader',
-      role: 'N2_DOYEN',
-      matricule: 'DOY-2026-001',
-      departement_id: null,
-      faculte_id: faculte.id,
-    },
-    // 1 Rectorat (N3_RECTORAT)
-    {
-      email: 'rectorat@ubma.dz',
-      nom: 'Benabdallah',
-      prenom: 'Salim',
-      role: 'N3_RECTORAT',
-      matricule: 'REC-2026-001',
-      departement_id: null,
-      faculte_id: null,
-    },
-  ];
-
-  const staffPayload = staffSeeds.map((u) => ({
-    ...u,
-    mot_de_passe_hash: passwordHash,
-    actif: true,
+  // 5. Users (staff + teachers + students)
+  const usersPayload = data.utilisateurs.map((u) => ({
+    id: u.id,
+    email: u.email,
+    mot_de_passe_hash: u.mot_de_passe_hash ?? u.password_hash ?? '',
+    nom: u.nom ?? u.nom_complet.split(' ').slice(-1)[0] ?? 'UBMA',
+    prenom: u.prenom ?? u.nom_complet.split(' ')[0] ?? 'User',
+    role: u.role,
+    matricule: u.matricule,
+    departement_id: u.departement_id,
+    faculte_id: u.faculte_id,
+    actif: u.actif,
   }));
 
-  const { data: staffUsersRaw, error: staffError } = await supabaseAdmin
+  const { error: usersError } = await supabaseAdmin
     .from('utilisateurs')
-    .upsert(staffPayload, { onConflict: 'email' })
-    .select();
-  assertNoError(staffError, 'upsert staff & teachers');
-  const staffUsers = assertData(staffUsersRaw as Utilisateur[] | null, 'upsert staff & teachers');
+    .upsert(usersPayload, { onConflict: 'email' });
+  assertNoError(usersError, 'upsert utilisateurs');
 
-  const userByEmail = Object.fromEntries(staffUsers.map((u) => [u.email, u])) as Record<
-    string,
-    Utilisateur
-  >;
+  // 6. Student enrollments
+  const { error: inscError } = await supabaseAdmin
+    .from('inscriptions_etudiants')
+    .upsert(
+      data.etudiant_groupes.map((eg) => ({
+        id: eg.id,
+        etudiant_id: eg.etudiant_id,
+        groupe_id: eg.groupe_id,
+        annee_universitaire: eg.annee_universitaire ?? ANNEE_UNIVERSITAIRE,
+      })),
+      { onConflict: 'etudiant_id,groupe_id' }
+    );
+  assertNoError(inscError, 'upsert inscriptions_etudiants');
 
-  // 5. Students: 30 per group = 90 total
-  const groupStudentSpecs = [
-    {
-      groupCode: 'G1-INFO-L3',
-      deptId: infoDept.id,
-      firstEmail: 'etudiant.g1@ubma.dz',
-      prefix: 'etudiant.g1',
-      matriculePrefix: 'ETU-G1I',
-    },
-    {
-      groupCode: 'G2-INFO-L3',
-      deptId: infoDept.id,
-      firstEmail: 'etudiant.g2@ubma.dz',
-      prefix: 'etudiant.g2',
-      matriculePrefix: 'ETU-G2I',
-    },
-    {
-      groupCode: 'G1-MATH-L3',
-      deptId: mathDept.id,
-      firstEmail: 'etudiant.math.01@ubma.dz',
-      prefix: 'etudiant.math',
-      matriculePrefix: 'ETU-G1M',
-    },
-  ];
+  // 7. Modules
+  const { error: modError } = await supabaseAdmin
+    .from('modules')
+    .upsert(
+      data.modules.map((m) => ({
+        id: m.id,
+        code: m.code,
+        nom: m.nom ?? m.intitule ?? m.code,
+        credits: m.credits,
+        coefficient: m.coefficient,
+        semestre: m.semestre,
+        seuil_absence_pct: m.seuil_absence_pct,
+        departement_id: m.departement_id,
+        responsable_id: m.responsable_id ?? m.enseignant_id ?? null,
+        ...(v2Enabled
+          ? {
+              niveau: m.niveau ?? 'L3',
+              has_cm: m.has_cm ?? true,
+              has_td: m.has_td ?? true,
+              has_tp: m.has_tp ?? false,
+              volume_cm: m.volume_cm ?? 21,
+              volume_td: m.volume_td ?? 21,
+              volume_tp: m.volume_tp ?? 0,
+            }
+          : {}),
+      })),
+      { onConflict: 'code' }
+    );
+  assertNoError(modError, 'upsert modules');
 
-  const firstNames = [
-    'Amine', 'Sara', 'Yacine', 'Lina', 'Mehdi', 'Ines', 'Walid', 'Nour',
-    'Aymen', 'Chaima', 'Riad', 'Meriem', 'Billel', 'Manel', 'Fares', 'Rania',
-    'Anis', 'Kenza', 'Iheb', 'Asma', 'Adel', 'Imane', 'Zaki', 'Hadjer',
-    'Hamza', 'Wissam', 'Oussama', 'Nesrine', 'Tarek', 'Melissa',
-  ];
-  const lastNames = [
-    'Benaissa', 'Kaci', 'Djabri', 'Bouzid', 'Hamdani', 'Slimani', 'Ferhat',
-    'Guesmi', 'Zeroual', 'Mokhtari', 'Saadi', 'Lounis', 'Amrani', 'Bensalah',
-    'Chabane', 'Derradji', 'Guendouz', 'Khelil', 'Mazari', 'Nacer', 'Ouali',
-    'Rezki', 'Taleb', 'Yahiaoui', 'Ziane', 'Belhadj', 'Dali', 'Khoualed',
-    'Larbi', 'Moussaoui',
-  ];
+  // 8. Module <-> Enseignants (v2)
+  if (v2Enabled) {
+    const { error: meError } = await supabaseAdmin
+      .from('module_enseignants')
+      .upsert(
+        data.module_enseignants.map((me) => ({
+          id: me.id,
+          module_id: me.module_id,
+          enseignant_id: me.enseignant_id,
+        })),
+        { onConflict: 'module_id,enseignant_id' }
+      );
+    assertNoError(meError, 'upsert module_enseignants');
+  }
 
-  const studentPayload: Array<{
-    email: string;
-    mot_de_passe_hash: string;
-    nom: string;
-    prenom: string;
-    role: Role;
-    matricule: string;
-    departement_id: string;
-    faculte_id: string;
-    actif: boolean;
-  }> = [];
-  const studentGroupByEmail = new Map<string, string>();
+  // 9. Module <-> Groupes
+  const { error: mgError } = await supabaseAdmin
+    .from('module_groupes')
+    .upsert(
+      data.module_groupes.map((mg) => ({
+        id: mg.id,
+        module_id: mg.module_id,
+        groupe_id: mg.groupe_id,
+        enseignant_id: mg.enseignant_id ?? null,
+      })),
+      { onConflict: 'module_id,groupe_id' }
+    );
+  assertNoError(mgError, 'upsert module_groupes');
 
-  for (const spec of groupStudentSpecs) {
-    for (let i = 1; i <= 30; i += 1) {
-      const idx = String(i).padStart(2, '0');
-      const email = i === 1 ? spec.firstEmail : `${spec.prefix}.${idx}@ubma.dz`;
-      studentGroupByEmail.set(email, groupByCode[spec.groupCode].id);
-      studentPayload.push({
-        email,
-        mot_de_passe_hash: passwordHash,
-        nom: lastNames[(i - 1) % lastNames.length],
-        prenom: firstNames[(i - 1) % firstNames.length],
-        role: 'A1_ETUDIANT',
-        matricule: `${spec.matriculePrefix}-${idx}`,
-        departement_id: spec.deptId,
-        faculte_id: faculte.id,
-        actif: true,
-      });
+  // 10. Rooms
+  const { error: salleError } = await supabaseAdmin
+    .from('salles')
+    .upsert(
+      data.salles.map((s) => ({
+        code: s.code,
+        nom: s.nom,
+        type: s.type,
+        capacite: s.capacite,
+        batiment: s.batiment,
+        statut: s.statut ?? s.statut_r13 ?? 'DISPONIBLE',
+        equipements: s.equipements,
+      })),
+      { onConflict: 'code' }
+    );
+  assertNoError(salleError, 'upsert salles');
+
+  // 11. Emplois du temps
+  const { error: edtError } = await supabaseAdmin
+    .from('emplois_du_temps')
+    .upsert(
+      data.emplois_du_temps.map((e) => ({
+        id: e.id,
+        code: e.code,
+        semestre: e.semestre,
+        annee_universitaire: e.annee_universitaire ?? ANNEE_UNIVERSITAIRE,
+        departement_id: e.departement_id,
+        cree_par: e.cree_par ?? null,
+        statut: e.statut,
+        date_publication: e.date_publication ?? null,
+        ...(v2Enabled
+          ? {
+              periode: e.periode ?? 'AUTOMNE',
+              section_id: e.section_id ?? null,
+              publie_par: e.publie_par ?? null,
+              date_debut: e.date_debut ?? null,
+              date_fin: e.date_fin ?? null,
+            }
+          : {}),
+      })),
+      { onConflict: 'code' }
+    );
+  assertNoError(edtError, 'upsert emplois_du_temps');
+
+  // 12. Seances
+  const fallbackGroupBySection = new Map<string, string>();
+  for (const g of data.groupes) {
+    if (!fallbackGroupBySection.has(g.section_id)) {
+      fallbackGroupBySection.set(g.section_id, g.id);
     }
   }
 
-  const { data: studentUsersRaw, error: studentError } = await supabaseAdmin
-    .from('utilisateurs')
-    .upsert(studentPayload, { onConflict: 'email' })
-    .select();
-  assertNoError(studentError, 'upsert 90 students');
-  const studentUsers = assertData(studentUsersRaw as Utilisateur[] | null, 'upsert 90 students');
-
-  // Enroll all 90 students in inscriptions_etudiants
-  const inscriptionsPayload = studentUsers.map((student) => ({
-    etudiant_id: student.id,
-    groupe_id: studentGroupByEmail.get(student.email),
-    annee_universitaire: ANNEE_UNIVERSITAIRE,
+  const seancesPayload = data.seances.map((s) => ({
+    id: s.id,
+    emploi_du_temps_id: s.emploi_du_temps_id ?? s.emploi_id,
+    module_id: s.module_id,
+    groupe_id: v2Enabled ? s.groupe_id : (s.groupe_id ?? fallbackGroupBySection.get(s.section_id) ?? data.groupes[0].id),
+    enseignant_id: s.enseignant_id,
+    salle_code: s.salle_code,
+    type: s.type ?? 'CM',
+    statut: s.statut,
+    jour_semaine: s.jour_semaine,
+    creneau_horaire: s.creneau_horaire,
+    date_seance: s.date_seance,
+    ...(v2Enabled
+      ? {
+          section_id: s.section_id,
+          heure_debut: s.heure_debut ?? null,
+          heure_fin: s.heure_fin ?? null,
+          r13_verifie: s.r13_verifie ?? true,
+          qr_actif: s.qr_actif ?? false,
+        }
+      : {}),
   }));
 
-  const { error: inscError } = await supabaseAdmin
-    .from('inscriptions_etudiants')
-    .upsert(inscriptionsPayload, { onConflict: 'etudiant_id,groupe_id' });
-  assertNoError(inscError, 'upsert inscriptions_etudiants');
-
-  // 6. Modules (6 total: 4 Informatique, 2 Mathématiques) with seuil_absence_pct = 20
-  const modulesPayload = [
-    {
-      code: 'ALGO-L3',
-      nom: 'Algorithmique Avancée',
-      credits: 6,
-      coefficient: 3,
-      semestre: 'S1',
-      seuil_absence_pct: 20,
-      departement_id: infoDept.id,
-      responsable_id: userByEmail['prof.algo@ubma.dz'].id,
-    },
-    {
-      code: 'BDD-L3',
-      nom: 'Bases de Données',
-      credits: 5,
-      coefficient: 3,
-      semestre: 'S1',
-      seuil_absence_pct: 20,
-      departement_id: infoDept.id,
-      responsable_id: userByEmail['prof.bdd@ubma.dz'].id,
-    },
-    {
-      code: 'GL-L3',
-      nom: 'Génie Logiciel',
-      credits: 5,
-      coefficient: 2,
-      semestre: 'S1',
-      seuil_absence_pct: 20,
-      departement_id: infoDept.id,
-      responsable_id: userByEmail['prof.gl@ubma.dz'].id,
-    },
-    {
-      code: 'RES-L3',
-      nom: 'Réseaux et Télécommunications',
-      credits: 4,
-      coefficient: 2,
-      semestre: 'S1',
-      seuil_absence_pct: 20,
-      departement_id: infoDept.id,
-      responsable_id: userByEmail['prof.reseaux@ubma.dz'].id,
-    },
-    {
-      code: 'ANA-L3',
-      nom: 'Analyse Numérique',
-      credits: 6,
-      coefficient: 3,
-      semestre: 'S1',
-      seuil_absence_pct: 20,
-      departement_id: mathDept.id,
-      responsable_id: userByEmail['prof.analyse@ubma.dz'].id,
-    },
-    {
-      code: 'ALG-L3',
-      nom: 'Algèbre Linéaire',
-      credits: 5,
-      coefficient: 3,
-      semestre: 'S1',
-      seuil_absence_pct: 20,
-      departement_id: mathDept.id,
-      responsable_id: userByEmail['prof.algebre@ubma.dz'].id,
-    },
-  ];
-
-  const { data: modulesRaw, error: modError } = await supabaseAdmin
-    .from('modules')
-    .upsert(modulesPayload, { onConflict: 'code' })
-    .select();
-  assertNoError(modError, 'upsert modules');
-  const modules = assertData(modulesRaw as Module[] | null, 'upsert modules');
-
-  const moduleByCode = Object.fromEntries(modules.map((m) => [m.code, m])) as Record<
-    string,
-    Module
-  >;
-
-  // Link modules to groups in module_groupes
-  const moduleGroupesPayload = [
-    { module: 'ALGO-L3', group: 'G1-INFO-L3', teacher: 'prof.algo@ubma.dz' },
-    { module: 'BDD-L3', group: 'G2-INFO-L3', teacher: 'prof.bdd@ubma.dz' },
-    { module: 'GL-L3', group: 'G1-INFO-L3', teacher: 'prof.gl@ubma.dz' },
-    { module: 'GL-L3', group: 'G2-INFO-L3', teacher: 'prof.gl@ubma.dz' },
-    { module: 'RES-L3', group: 'G1-INFO-L3', teacher: 'prof.reseaux@ubma.dz' },
-    { module: 'RES-L3', group: 'G2-INFO-L3', teacher: 'prof.reseaux@ubma.dz' },
-    { module: 'ANA-L3', group: 'G1-MATH-L3', teacher: 'prof.analyse@ubma.dz' },
-    { module: 'ALG-L3', group: 'G1-MATH-L3', teacher: 'prof.algebre@ubma.dz' },
-  ].map((link) => ({
-    module_id: moduleByCode[link.module].id,
-    groupe_id: groupByCode[link.group].id,
-    enseignant_id: userByEmail[link.teacher].id,
-  }));
-
-  const { error: mgError } = await supabaseAdmin
-    .from('module_groupes')
-    .upsert(moduleGroupesPayload, { onConflict: 'module_id,groupe_id' });
-  assertNoError(mgError, 'upsert module_groupes');
-
-  // 7. Rooms (10 total: 9 DISPONIBLE, 1 MAINTENANCE = SALLE-M01)
-  const sallesPayload = [
-    { code: 'AMPHI-A', nom: 'Amphithéâtre A', type: 'AMPHI', capacite: 180, batiment: 'Bloc Central', statut: 'DISPONIBLE', equipements: ['videoprojecteur', 'sono'] },
-    { code: 'AMPHI-B', nom: 'Amphithéâtre B', type: 'AMPHI', capacite: 150, batiment: 'Bloc Central', statut: 'DISPONIBLE', equipements: ['videoprojecteur', 'sono'] },
-    { code: 'TD-101', nom: 'Salle TD 101', type: 'TD', capacite: 40, batiment: 'Bloc A', statut: 'DISPONIBLE', equipements: ['tableau_blanc'] },
-    { code: 'TD-102', nom: 'Salle TD 102', type: 'TD', capacite: 40, batiment: 'Bloc A', statut: 'DISPONIBLE', equipements: ['tableau_blanc'] },
-    { code: 'TD-103', nom: 'Salle TD 103', type: 'TD', capacite: 40, batiment: 'Bloc A', statut: 'DISPONIBLE', equipements: ['videoprojecteur'] },
-    { code: 'TD-104', nom: 'Salle TD 104', type: 'TD', capacite: 40, batiment: 'Bloc B', statut: 'DISPONIBLE', equipements: ['tableau_blanc'] },
-    { code: 'TP-INFO-01', nom: 'Laboratoire TP Info 01', type: 'TP', capacite: 35, batiment: 'Bloc Info', statut: 'DISPONIBLE', equipements: ['pc_postes', 'videoprojecteur'] },
-    { code: 'TP-INFO-02', nom: 'Laboratoire TP Info 02', type: 'TP', capacite: 35, batiment: 'Bloc Info', statut: 'DISPONIBLE', equipements: ['pc_postes', 'videoprojecteur'] },
-    { code: 'TP-MATH-01', nom: 'Salle TP Mathématiques 01', type: 'TP', capacite: 35, batiment: 'Bloc Math', statut: 'DISPONIBLE', equipements: ['pc_postes'] },
-    { code: 'SALLE-M01', nom: 'Salle Maintenance M01', type: 'TD', capacite: 35, batiment: 'Bloc B', statut: 'MAINTENANCE', equipements: ['en_travaux'] },
-  ];
-
-  const { error: salleError } = await supabaseAdmin
-    .from('salles')
-    .upsert(sallesPayload, { onConflict: 'code' });
-  assertNoError(salleError, 'upsert salles');
-
-  // 8. EmploiDuTemps (1: S1-2026, Informatique)
-  const { data: edtRaw, error: edtError } = await supabaseAdmin
-    .from('emplois_du_temps')
-    .upsert(
-      {
-        code: 'EDT-INFO-S1-2026',
-        semestre: 'S1-2026',
-        annee_universitaire: ANNEE_UNIVERSITAIRE,
-        departement_id: infoDept.id,
-        cree_par: userByEmail['chef.dept@ubma.dz'].id,
-        statut: 'PUBLIE',
-        date_publication: new Date().toISOString(),
-      },
-      { onConflict: 'code' }
-    )
-    .select()
-    .single();
-  assertNoError(edtError, 'upsert emplois_du_temps');
-  const edt = assertData(edtRaw as EmploiDuTemps | null, 'upsert emplois_du_temps');
-
-  // 9. Initial Seances (4 non-conflicting sessions)
-  const initialSeances = [
-    {
-      emploi_du_temps_id: edt.id,
-      module_id: moduleByCode['ALGO-L3'].id,
-      groupe_id: groupByCode['G1-INFO-L3'].id,
-      enseignant_id: userByEmail['prof.algo@ubma.dz'].id,
-      salle_code: 'AMPHI-A',
-      type: 'CM',
-      statut: 'PUBLIEE',
-      jour_semaine: 'DIMANCHE',
-      creneau_horaire: '08:00-09:30',
-    },
-    {
-      emploi_du_temps_id: edt.id,
-      module_id: moduleByCode['ALGO-L3'].id,
-      groupe_id: groupByCode['G2-INFO-L3'].id,
-      enseignant_id: userByEmail['prof.algo@ubma.dz'].id,
-      salle_code: 'TD-101',
-      type: 'TD',
-      statut: 'PUBLIEE',
-      jour_semaine: 'DIMANCHE',
-      creneau_horaire: '09:40-11:10',
-    },
-    {
-      emploi_du_temps_id: edt.id,
-      module_id: moduleByCode['BDD-L3'].id,
-      groupe_id: groupByCode['G1-INFO-L3'].id,
-      enseignant_id: userByEmail['prof.bdd@ubma.dz'].id,
-      salle_code: 'TP-INFO-01',
-      type: 'TP',
-      statut: 'PUBLIEE',
-      jour_semaine: 'LUNDI',
-      creneau_horaire: '08:00-09:30',
-    },
-    {
-      emploi_du_temps_id: edt.id,
-      module_id: moduleByCode['GL-L3'].id,
-      groupe_id: groupByCode['G2-INFO-L3'].id,
-      enseignant_id: userByEmail['prof.gl@ubma.dz'].id,
-      salle_code: 'TD-102',
-      type: 'TD',
-      statut: 'BROUILLON',
-      jour_semaine: 'MARDI',
-      creneau_horaire: '11:20-12:50',
-    },
-  ];
-
-  // Fetch existing non-cancelled seances to keep insertion idempotent with partial unique indexes
-  const { data: existingSeances, error: existingSeancesError } = await supabaseAdmin
+  const { error: seanceError } = await supabaseAdmin
     .from('seances')
-    .select('id, jour_semaine, creneau_horaire, groupe_id')
-    .eq('emploi_du_temps_id', edt.id)
-    .neq('statut', 'ANNULEE');
-  assertNoError(existingSeancesError, 'fetch existing seances');
+    .upsert(seancesPayload, { onConflict: 'id' });
+  assertNoError(seanceError, 'upsert seances');
 
-  const typedExistingSeances = (existingSeances || []) as Pick<
-    Seance,
-    'id' | 'jour_semaine' | 'creneau_horaire' | 'groupe_id'
-  >[];
+  // 13. Seance Occurrences & Demandes Rattrapage (v2)
+  if (v2Enabled && data.seance_occurrences.length > 0) {
+    const { error: occError } = await supabaseAdmin
+      .from('seance_occurrences')
+      .upsert(
+        data.seance_occurrences.map((o) => ({
+          id: o.id,
+          seance_id: o.seance_id,
+          date_seance: o.date_seance,
+          jour_semaine: o.jour_semaine,
+          creneau_horaire: o.creneau_horaire,
+          heure_debut: o.heure_debut ?? null,
+          heure_fin: o.heure_fin ?? null,
+          salle_code: o.salle_code,
+          enseignant_id: o.enseignant_id,
+          statut: o.statut,
+        })),
+        { onConflict: 'seance_id,date_seance' }
+      );
+    assertNoError(occError, 'upsert seance_occurrences');
+  }
 
-  const existingSlotKeys = new Set(
-    typedExistingSeances.map(
-      (s) => `${s.jour_semaine}|${s.creneau_horaire}|${s.groupe_id}`
-    )
+  if (v2Enabled && data.demandes_rattrapage.length > 0) {
+    const { error: ratError } = await supabaseAdmin
+      .from('demandes_rattrapage')
+      .upsert(data.demandes_rattrapage, { onConflict: 'id' });
+    assertNoError(ratError, 'upsert demandes_rattrapage');
+  }
+
+  // 14. QR Sessions, Presences, Justificatifs (M2)
+  const { error: qrError } = await supabaseAdmin
+    .from('sessions_qr')
+    .upsert(
+      data.sessions_qr.map((q) => ({
+        id: q.id,
+        seance_id: q.seance_id,
+        enseignant_id: q.enseignant_id,
+        nonce_secret: q.nonce_secret,
+        active: q.active,
+        demarre_a: q.demarre_a,
+        expire_a: q.expire_a,
+        cloture_a: q.cloture_a,
+      })),
+      { onConflict: 'id' }
+    );
+  assertNoError(qrError, 'upsert sessions_qr');
+
+  const { error: presError } = await supabaseAdmin
+    .from('presences')
+    .upsert(
+      data.presences.map((p) => ({
+        id: p.id,
+        seance_id: p.seance_id,
+        etudiant_id: p.etudiant_id,
+        statut: p.statut,
+        mode: p.mode ?? 'WEB',
+        horodatage: p.horodatage,
+      })),
+      { onConflict: 'id' }
+    );
+  assertNoError(presError, 'upsert presences');
+
+  const { error: justifError } = await supabaseAdmin
+    .from('justificatifs')
+    .upsert(
+      data.justificatifs
+        .filter((j) => Boolean(j.presence_id))
+        .map((j) => ({
+          id: j.id,
+          presence_id: j.presence_id!,
+          etudiant_id: j.etudiant_id,
+          motif: j.motif,
+          fichier_path: j.fichier_path ?? j.fichier_url ?? 'justifications/sample.pdf',
+          fichier_nom: 'certificat-g1-02.pdf',
+          fichier_mime: 'application/pdf',
+          statut: j.statut === 'VALIDE' ? 'ACCEPTE' : j.statut,
+          traite_par: j.traite_par,
+          commentaire_decision: j.commentaire_decision ?? j.commentaire_validation ?? null,
+          soumis_a: j.soumis_a ?? j.soumis_le ?? new Date().toISOString(),
+        })),
+      { onConflict: 'id' }
+    );
+  assertNoError(justifError, 'upsert justificatifs');
+
+  // 15. Ressources & Versions (M3)
+  const { error: resError } = await supabaseAdmin
+    .from('ressources')
+    .upsert(
+      data.ressources.map((r) => ({
+        id: r.id,
+        module_id: r.module_id,
+        enseignant_id: r.enseignant_id,
+        titre: r.titre,
+        description: r.description ?? null,
+        type_ressource: r.type_ressource ?? 'COURS',
+        version_courante: r.version_courante ?? 1,
+        visibilite: r.visibilite ?? 'PUBLIEE',
+      })),
+      { onConflict: 'id' }
+    );
+  assertNoError(resError, 'upsert ressources');
+
+  const { error: rvError } = await supabaseAdmin
+    .from('ressource_versions')
+    .upsert(
+      data.ressource_versions.map((rv) => ({
+        id: rv.id,
+        ressource_id: rv.ressource_id,
+        numero_version: rv.numero_version,
+        fichier_path: rv.fichier_path,
+        fichier_nom: rv.fichier_nom,
+        fichier_mime: rv.fichier_mime,
+        taille_octets: rv.taille_octets,
+        note_version: rv.note_version,
+        televerse_par: rv.televerse_par,
+      })),
+      { onConflict: 'id' }
+    );
+  assertNoError(rvError, 'upsert ressource_versions');
+
+  // 16. Audit Logs & Notifications
+  const { error: auditError } = await supabaseAdmin
+    .from('audit_logs')
+    .upsert(
+      data.audit_logs.map((a) => ({
+        id: a.id,
+        acteur_id: a.acteur_id,
+        acteur_role: a.acteur_role ?? null,
+        action: a.action,
+        entite_type: a.entite_type,
+        entite_id: a.entite_id,
+        details: a.details,
+        created_at: a.created_at,
+      })),
+      { onConflict: 'id' }
+    );
+  assertNoError(auditError, 'upsert audit_logs');
+
+  const { error: notifError } = await supabaseAdmin
+    .from('notifications')
+    .upsert(
+      data.notifications.map((n) => ({
+        id: n.id,
+        destinataire_id: n.destinataire_id,
+        titre: n.titre,
+        message: n.message,
+        ...(v2Enabled ? { type: n.type ?? 'SYSTEME' } : {}),
+        severite: n.severite ?? 'INFO',
+        lue: Boolean(n.lue ?? n.lu),
+        lien_action: n.lien_action ?? null,
+        metadata: n.metadata ?? {},
+        created_at: n.created_at,
+      })),
+      { onConflict: 'id' }
+    );
+  assertNoError(notifError, 'upsert notifications');
+
+  // 17. Upload Private Storage Sample Files
+  let storageUploaded = 0;
+  for (const [filePath, entry] of data.privateFiles.entries()) {
+    const bucket = filePath.startsWith('justifications/')
+      ? config.storage.justificationsBucket
+      : config.storage.resourcesBucket;
+    const { error: upErr } = await supabaseAdmin.storage
+      .from(bucket)
+      .upload(filePath, entry.buffer, {
+        contentType: entry.mimeType,
+        upsert: true,
+      });
+    if (upErr) {
+      console.warn(`[seed] Storage upload warning (${bucket}/${filePath}): ${upErr.message}`);
+    } else {
+      storageUploaded += 1;
+    }
+  }
+
+  // 18. Create / Sync Supabase Auth Accounts for all key role test users
+  const keyEmails = new Set([
+    'chef.dept@ubma.dz',
+    'chef.math@ubma.dz',
+    'doyen@ubma.dz',
+    'rectorat@ubma.dz',
+    'ats@ubma.dz',
+    'etudiant.g1@ubma.dz',
+    'etudiant.g2@ubma.dz',
+    'etudiant.g3@ubma.dz',
+    'etudiant.math.01@ubma.dz',
+    ...data.utilisateurs.filter((u) => u.role === 'A2_ENSEIGNANT').map((u) => u.email),
+  ]);
+
+  const { data: existingAuthList } = await supabaseAdmin.auth.admin.listUsers({
+    page: 1,
+    perPage: 200,
+  });
+  const existingAuthEmails = new Set(
+    (existingAuthList?.users ?? [])
+      .map((u) => u.email?.toLowerCase())
+      .filter((e): e is string => Boolean(e))
   );
 
-  const missingSeances = initialSeances.filter(
-    (s) => !existingSlotKeys.has(`${s.jour_semaine}|${s.creneau_horaire}|${s.groupe_id}`)
-  );
-
-  if (missingSeances.length > 0) {
-    const { error: seancesInsertError } = await supabaseAdmin
-      .from('seances')
-      .insert(missingSeances);
-    assertNoError(seancesInsertError, 'insert initial seances');
+  let authCreated = 0;
+  let authExisting = 0;
+  for (const user of data.utilisateurs) {
+    if (!keyEmails.has(user.email)) continue;
+    if (existingAuthEmails.has(user.email.toLowerCase())) {
+      authExisting += 1;
+      continue;
+    }
+    const { error: authErr } = await supabaseAdmin.auth.admin.createUser({
+      id: user.id,
+      email: user.email,
+      password: DEMO_PASSWORD,
+      email_confirm: true,
+      user_metadata: {
+        role: user.role,
+        nom_complet: user.nom_complet,
+        matricule: user.matricule,
+      },
+    });
+    if (authErr) {
+      console.warn(`[seed] Supabase Auth user warning (${user.email}): ${authErr.message}`);
+    } else {
+      authCreated += 1;
+    }
   }
 
   console.log('[seed] Completed successfully:');
-  console.log('  - 1 Faculty (FSI)');
-  console.log('  - 2 Departments (INFO, MATH)');
-  console.log('  - 3 Groups (G1-INFO-L3, G2-INFO-L3, G1-MATH-L3)');
-  console.log(`  - ${studentUsers.length} Students enrolled (${inscriptionsPayload.length} enrollments)`);
-  console.log(`  - ${staffUsers.length} Staff/Admin accounts (8 teachers, 1 ATS, 1 Chef Dept, 1 Doyen, 1 Rectorat)`);
-  console.log(`  - ${modules.length} Modules + ${moduleGroupesPayload.length} module_groupes links`);
-  console.log(`  - ${sallesPayload.length} Rooms (9 DISPONIBLE, 1 MAINTENANCE: SALLE-M01)`);
-  console.log(`  - 1 Emploi du temps (${edt.semestre}) + ${initialSeances.length} initial seances (${missingSeances.length} newly inserted)`);
+  console.log(`  - Schema mode: ${v2Enabled ? 'v2 (full 22 tables)' : 'v1 (18 core tables — run migration_v2.sql for v2)'}`);
+  console.log(`  - ${data.facultes.length} Faculty, ${data.departements.length} Departments, ${data.groupes.length} Groups`);
+  console.log(`  - ${data.utilisateurs.length} DB Users (${data.etudiant_groupes.length} student enrollments)`);
+  console.log(`  - ${data.modules.length} Modules, ${data.salles.length} Rooms`);
+  console.log(`  - ${data.emplois_du_temps.length} EDTs, ${data.seances.length} Seances`);
+  console.log(`  - ${data.presences.length} Presences, ${data.ressources.length} Resources (${storageUploaded} private PDFs uploaded)`);
+  console.log(`  - Supabase Auth test accounts: ${authCreated} created, ${authExisting} already present`);
 }
 
 seed().catch((err: unknown) => {

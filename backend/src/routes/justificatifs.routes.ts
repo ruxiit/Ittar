@@ -13,6 +13,7 @@ import store, {
 } from '../data/store.js';
 import { authenticateJWT, requireRole } from '../middleware/auth.middleware.js';
 import { logAudit } from '../services/audit.service.js';
+import { isStudentInSeanceSync } from '../services/timetable-scope.service.js';
 import type { Justificatif, Presence, Seance } from '../types/domain.js';
 import {
   createNotification,
@@ -313,13 +314,12 @@ router.post(
           });
         }
 
-        const studentGroupIds = new Set<string>([
-          ...(req.user!.group_ids ?? []),
-          ...(await getUserGroupIds(req.user!.id)),
-        ]);
-        if (!studentGroupIds.has(seance.groupe_id)) {
+        const studentGroupIds = Array.from(
+          new Set<string>([...(req.user!.group_ids ?? []), ...(await getUserGroupIds(req.user!.id))])
+        );
+        if (!isStudentInSeanceSync(studentGroupIds, seance, store.groupes)) {
           return res.status(403).json({
-            error: "Accès refusé : vous n'appartenez pas au groupe de cette séance",
+            error: "Accès refusé : vous n'appartenez pas au groupe ou à la section de cette séance",
           });
         }
 

@@ -9,6 +9,7 @@
     "build": "tsc",
     "start": "node dist/src/server.js",
     "typecheck": "tsc --noEmit",
+    "test": "tsx --test tests/timetable.test.ts",
     "seed": "tsx scripts/seed.ts"
   },
   "keywords": [],

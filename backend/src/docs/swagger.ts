@@ -133,18 +133,18 @@ export const swaggerSpec: JsonObject = {
       },
       SeanceInput: {
         type: 'object',
-        required: ['module_id', 'groupe_id', 'enseignant_id', 'salle_code', 'jour_semaine', 'creneau_horaire'],
+        required: ['emploi_du_temps_id', 'module_id', 'enseignant_id', 'salle_code', 'jour_semaine', 'creneau_horaire'],
         properties: {
           emploi_du_temps_id: { type: 'string', format: 'uuid' },
+          section_id: { type: 'string', format: 'uuid' },
           module_id: { type: 'string', format: 'uuid' },
-          groupe_id: { type: 'string', format: 'uuid' },
+          groupe_id: { type: 'string', format: 'uuid', nullable: true, description: 'Null pour CM de section, requis pour TD/TP' },
           enseignant_id: { type: 'string', format: 'uuid' },
           salle_code: { type: 'string', example: 'SALLE-I01' },
           type: { type: 'string', enum: ['CM', 'TD', 'TP'], example: 'TD' },
-          jour_semaine: { type: 'string', example: 'LUNDI' },
-          creneau_horaire: { type: 'string', example: '08:30-10:00' },
+          jour_semaine: { type: 'string', enum: ['SAMEDI', 'DIMANCHE', 'LUNDI', 'MARDI', 'MERCREDI', 'JEUDI'], example: 'LUNDI' },
+          creneau_horaire: { type: 'string', example: '08:00-09:30', description: 'Plage 08:00-22:00' },
           date_seance: { type: 'string', format: 'date', nullable: true },
-          ignoreR13Failure: { type: 'boolean', default: false },
         },
       },
       Seance: {
@@ -152,8 +152,9 @@ export const swaggerSpec: JsonObject = {
         properties: {
           id: { type: 'string', format: 'uuid' },
           emploi_du_temps_id: { type: 'string', format: 'uuid' },
+          section_id: { type: 'string', format: 'uuid' },
           module_id: { type: 'string', format: 'uuid' },
-          groupe_id: { type: 'string', format: 'uuid' },
+          groupe_id: { type: 'string', format: 'uuid', nullable: true },
           enseignant_id: { type: 'string', format: 'uuid' },
           salle_code: { type: 'string' },
           type: { type: 'string', enum: ['CM', 'TD', 'TP'] },
@@ -161,6 +162,7 @@ export const swaggerSpec: JsonObject = {
           creneau_horaire: { type: 'string' },
           date_seance: { type: 'string', nullable: true },
           statut: { type: 'string', enum: ['BROUILLON', 'PUBLIEE', 'ANNULEE', 'RATTRAPAGE'] },
+          r13_verifie: { type: 'boolean' },
           qr_actif: { type: 'boolean' },
         },
       },
@@ -529,10 +531,11 @@ export const swaggerSpec: JsonObject = {
     '/api/edt': {
       get: {
         tags: ['M1 - Emploi du Temps & Séances'],
-        summary: 'Lister les emplois du temps (filtrables par departement_id)',
+        summary: 'Lister les emplois du temps selon le périmètre RBAC du rôle',
         security: [{ bearerAuth: [] }],
         parameters: [
           { name: 'departement_id', in: 'query', schema: { type: 'string', format: 'uuid' } },
+          { name: 'section_id', in: 'query', schema: { type: 'string', format: 'uuid' } },
         ],
         responses: {
           '200': {
@@ -544,7 +547,7 @@ export const swaggerSpec: JsonObject = {
       },
       post: {
         tags: ['M1 - Emploi du Temps & Séances'],
-        summary: 'Créer un emploi du temps brouillon (N1_CHEF_DEPT)',
+        summary: 'Créer un emploi du temps brouillon pour une section (N1_CHEF_DEPT du département)',
         security: [{ bearerAuth: [] }],
         requestBody: {
           required: true,
@@ -552,12 +555,15 @@ export const swaggerSpec: JsonObject = {
             'application/json': {
               schema: {
                 type: 'object',
-                required: ['code', 'semestre', 'departement_id'],
+                required: ['code', 'semestre', 'section_id'],
                 properties: {
                   code: { type: 'string' },
                   semestre: { type: 'string' },
-                  departement_id: { type: 'string', format: 'uuid' },
+                  section_id: { type: 'string', format: 'uuid' },
+                  periode: { type: 'string', enum: ['AUTOMNE', 'PRINTEMPS'] },
                   annee_universitaire: { type: 'string' },
+                  date_debut: { type: 'string', format: 'date' },
+                  date_fin: { type: 'string', format: 'date' },
                 },
               },
             },
@@ -566,38 +572,90 @@ export const swaggerSpec: JsonObject = {
         responses: {
           '201': { description: 'Emploi du temps créé' },
           '401': jsonErrorResponse('Authentification requise'),
-          '403': jsonErrorResponse('Rôle insuffisant (N1_CHEF_DEPT requis)'),
+          '403': jsonErrorResponse('Rôle insuffisant ou hors département'),
+        },
+      },
+    },
+    '/api/edt/meta': {
+      get: {
+        tags: ['M1 - Emploi du Temps & Séances'],
+        summary: 'Métadonnées de planification (sections, groupes, modules, module_enseignants, salles, créneaux)',
+        security: [{ bearerAuth: [] }],
+        responses: {
+          '200': { description: 'Métadonnées filtrées et sans fuite de données personnelles' },
+          '401': jsonErrorResponse('Authentification requise'),
+        },
+      },
+    },
+    '/api/edt/stats': {
+      get: {
+        tags: ['M1 - Emploi du Temps & Séances'],
+        summary: 'Indicateurs KPI des emplois du temps (N1, N2, N3)',
+        security: [{ bearerAuth: [] }],
+        responses: {
+          '200': { description: 'Indicateurs agrégés' },
+          '403': jsonErrorResponse('Rôle insuffisant'),
+        },
+      },
+    },
+    '/api/edt/{id}/timeline': {
+      get: {
+        tags: ['M1 - Emploi du Temps & Séances'],
+        summary: 'Timeline horodatée W1 (4 étapes) d’un emploi du temps',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+        ],
+        responses: {
+          '200': { description: 'Étapes W1 horodatées' },
+          '403': jsonErrorResponse('Accès refusé'),
+          '404': jsonErrorResponse('Emploi du temps introuvable'),
         },
       },
     },
     '/api/edt/{id}/publish': {
       patch: {
         tags: ['M1 - Emploi du Temps & Séances'],
-        summary: 'Publier et verrouiller un emploi du temps (N1_CHEF_DEPT)',
+        summary: 'Publier et verrouiller un emploi du temps (N1_CHEF_DEPT, re-vérification R13 & génération occurrences)',
         security: [{ bearerAuth: [] }],
         parameters: [
           { name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
         ],
         responses: {
           '200': { description: 'Emploi du temps publié et verrouillé' },
+          '400': jsonErrorResponse('EDT vide'),
           '401': jsonErrorResponse('Authentification requise'),
-          '403': jsonErrorResponse('Rôle insuffisant'),
+          '403': jsonErrorResponse('Rôle insuffisant ou hors département'),
           '404': jsonErrorResponse('Emploi du temps introuvable'),
+          '409': jsonErrorResponse('Séances non validées par R13'),
         },
       },
     },
     '/api/edt/{id}/unlock': {
       patch: {
         tags: ['M1 - Emploi du Temps & Séances'],
-        summary: 'Déverrouiller un emploi du temps (N1_CHEF_DEPT ou N2_DOYEN)',
+        summary: 'Déverrouillage exceptionnel d’un EDT publié (N2_DOYEN uniquement avec motif obligatoire)',
         security: [{ bearerAuth: [] }],
         parameters: [
           { name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
         ],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['motif'],
+                properties: { motif: { type: 'string', minLength: 5 } },
+              },
+            },
+          },
+        },
         responses: {
           '200': { description: 'Emploi du temps déverrouillé' },
+          '400': jsonErrorResponse('Motif obligatoire manquant'),
           '401': jsonErrorResponse('Authentification requise'),
-          '403': jsonErrorResponse('Rôle insuffisant'),
+          '403': jsonErrorResponse('Rôle N2_DOYEN requis'),
           '404': jsonErrorResponse('Emploi du temps introuvable'),
         },
       },
@@ -605,7 +663,7 @@ export const swaggerSpec: JsonObject = {
     '/api/edt/{id}/export.ics': {
       get: {
         tags: ['M1 - Emploi du Temps & Séances'],
-        summary: 'Exporter un emploi du temps au format iCalendar (.ics)',
+        summary: 'Exporter un emploi du temps au format iCalendar (.ics avec RRULE hebdomadaire)',
         security: [{ bearerAuth: [] }],
         parameters: [
           { name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
@@ -616,7 +674,58 @@ export const swaggerSpec: JsonObject = {
             content: { 'text/calendar': { schema: { type: 'string' } } },
           },
           '401': jsonErrorResponse('Authentification requise'),
+          '403': jsonErrorResponse('Accès refusé'),
           '404': jsonErrorResponse('Emploi du temps introuvable'),
+        },
+      },
+    },
+    '/api/seances/availability': {
+      get: {
+        tags: ['M1 - Emploi du Temps & Séances'],
+        summary: 'Disponibilité temps réel sur un créneau (exclusivité CM, groupes, enseignants qualifiés, salles)',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'edt_id', in: 'query', required: true, schema: { type: 'string', format: 'uuid' } },
+          { name: 'jour_semaine', in: 'query', required: true, schema: { type: 'string' } },
+          { name: 'creneau_horaire', in: 'query', required: true, schema: { type: 'string' } },
+          { name: 'module_id', in: 'query', schema: { type: 'string', format: 'uuid' } },
+          { name: 'type', in: 'query', schema: { type: 'string', enum: ['CM', 'TD', 'TP'] } },
+        ],
+        responses: {
+          '200': { description: 'Disponibilité détaillée' },
+          '403': jsonErrorResponse('Rôle N1_CHEF_DEPT requis'),
+        },
+      },
+    },
+    '/api/rattrapages': {
+      get: {
+        tags: ['M1 - Emploi du Temps & Séances'],
+        summary: 'Lister les demandes de rattrapage / remplacement (W4)',
+        security: [{ bearerAuth: [] }],
+        responses: { '200': { description: 'Demandes W4 avec timeline 3 étapes' } },
+      },
+      post: {
+        tags: ['M1 - Emploi du Temps & Séances'],
+        summary: 'Signaler une absence et proposer un rattrapage ou remplacement (A2_ENSEIGNANT)',
+        security: [{ bearerAuth: [] }],
+        responses: {
+          '201': { description: 'Demande créée' },
+          '409': jsonErrorResponse('Conflit horaire ou salle en maintenance'),
+        },
+      },
+    },
+    '/api/rattrapages/{id}/decision': {
+      patch: {
+        tags: ['M1 - Emploi du Temps & Séances'],
+        summary: 'Valider ou refuser une demande de rattrapage/remplacement (N1_CHEF_DEPT)',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+        ],
+        responses: {
+          '200': { description: 'Décision enregistrée et séance créée sans déverrouiller l’EDT' },
+          '403': jsonErrorResponse('Rôle N1_CHEF_DEPT requis'),
+          '409': jsonErrorResponse('Conflit détecté'),
         },
       },
     },

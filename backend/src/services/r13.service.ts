@@ -15,8 +15,16 @@ const MODE_DEGRADE_REASON = 'R13 hors ligne ou délai > 2s dépassé';
  * Checks real-time room availability against the R13 Rooms API with a strict 2s timeout.
  * Falls back to Mode Dégradé when R13 times out (>2000ms) or returns 503/network error.
  */
-export async function checkRoomAvailability(salleCode: string): Promise<R13AvailabilityResult> {
-  const url = `${config.externalMocks.r13BaseUrl}/rooms/${encodeURIComponent(salleCode)}/availability`;
+export async function checkRoomAvailability(
+  salleCode: string,
+  jourSemaine?: string,
+  creneauHoraire?: string
+): Promise<R13AvailabilityResult> {
+  const params = new URLSearchParams();
+  if (jourSemaine) params.set('jour_semaine', jourSemaine);
+  if (creneauHoraire) params.set('creneau_horaire', creneauHoraire);
+  const qs = params.toString();
+  const url = `${config.externalMocks.r13BaseUrl}/rooms/${encodeURIComponent(salleCode)}/availability${qs ? `?${qs}` : ''}`;
 
   try {
     const response = await fetch(url, {

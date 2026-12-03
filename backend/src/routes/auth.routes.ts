@@ -2,6 +2,7 @@ import { Router, type NextFunction, type Request, type Response } from 'express'
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import config from '../../config/index.js';
+import { supabase } from '../../config/supabase.js';
 import {
   DEMO_PRESETS,
   findUserByEmail,
@@ -50,13 +51,27 @@ router.post('/login', async (req: Request, res: Response, next: NextFunction) =>
 
     const user = await findUserByEmail(email);
     const passwordHash = user?.password_hash ?? user?.mot_de_passe_hash;
-    if (!user || !passwordHash) {
+    if (!user) {
       return res.status(401).json({
         error: 'Identifiants invalides',
       });
     }
 
-    const isPasswordValid = await bcrypt.compare(String(password), passwordHash);
+    let isPasswordValid = passwordHash
+      ? await bcrypt.compare(String(password), passwordHash)
+      : false;
+
+    // Also allow authentication via Supabase Auth if configured
+    if (!isPasswordValid && supabase) {
+      const { data: authData, error: authErr } = await supabase.auth.signInWithPassword({
+        email: email.trim(),
+        password: String(password),
+      });
+      if (!authErr && authData?.user) {
+        isPasswordValid = true;
+      }
+    }
+
     if (!isPasswordValid) {
       return res.status(401).json({
         error: 'Identifiants invalides',

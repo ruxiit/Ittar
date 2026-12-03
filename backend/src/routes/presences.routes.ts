@@ -12,11 +12,17 @@ import store, {
 import { authenticateJWT, requireRole } from '../middleware/auth.middleware.js';
 import { logAudit } from '../services/audit.service.js';
 import { verifyRotatingToken } from '../services/qr.service.js';
+import {
+  isSeancePublished,
+  isStudentInSeanceSync,
+} from '../services/timetable-scope.service.js';
 import type {
+  Groupe,
   Module,
   Notification,
   Presence,
   Seance,
+  SeanceOccurrence,
   SessionQR,
 } from '../types/domain.js';
 
@@ -81,6 +87,34 @@ async function loadPresences(): Promise<Presence[]> {
     }
   }
   return store.presences;
+}
+
+async function loadGroupes(): Promise<Groupe[]> {
+  if (isSupabaseActive() && supabaseAdmin) {
+    try {
+      const { data, error } = await supabaseAdmin.from('groupes').select('*');
+      if (!error && Array.isArray(data) && data.length > 0) {
+        return data as Groupe[];
+      }
+    } catch (err) {
+      console.warn('[Presences] Supabase loadGroupes fallback to memory:', err);
+    }
+  }
+  return store.groupes;
+}
+
+async function loadOccurrences(): Promise<SeanceOccurrence[]> {
+  if (isSupabaseActive() && supabaseAdmin) {
+    try {
+      const { data, error } = await supabaseAdmin.from('seance_occurrences').select('*');
+      if (!error && Array.isArray(data)) {
+        return data as SeanceOccurrence[];
+      }
+    } catch (err) {
+      console.warn('[Presences] Supabase loadOccurrences fallback to memory:', err);
+    }
+  }
+  return store.seance_occurrences;
 }
 
 async function findSeance(seanceId: string): Promise<Seance | null> {
@@ -287,12 +321,15 @@ export async function computeModuleAbsenceStats(
   etudiantId: string,
   moduleId: string
 ): Promise<AbsenceStats> {
-  const [modulesList, seancesList, presencesList, groupIds] = await Promise.all([
-    loadModules(),
-    loadSeances(),
-    loadPresences(),
-    getUserGroupIds(etudiantId),
-  ]);
+  const [modulesList, seancesList, presencesList, groupIds, groupesList, occurrencesList] =
+    await Promise.all([
+      loadModules(),
+      loadSeances(),
+      loadPresences(),
+      getUserGroupIds(etudiantId),
+      loadGroupes(),
+      loadOccurrences(),
+    ]);
 
   const mod = modulesList.find((m) => m.id === moduleId);
   const moduleCode = mod?.code ?? 'MODULE';
@@ -300,14 +337,15 @@ export async function computeModuleAbsenceStats(
   const thresholdPct = mod?.seuil_absence_pct ?? 20;
 
   const allModuleSeances = seancesList.filter(
-    (s) => s.module_id === moduleId && s.statut !== 'ANNULEE'
+    (s) => s.module_id === moduleId && isSeancePublished(s)
   );
-  const groupScopedSeances =
+  const scopedSeances =
     groupIds.length > 0
-      ? allModuleSeances.filter((s) => groupIds.includes(s.groupe_id))
+      ? allModuleSeances.filter((s) => isStudentInSeanceSync(groupIds, s, groupesList))
       : allModuleSeances;
 
-  const moduleSeances = groupScopedSeances.length > 0 ? groupScopedSeances : allModuleSeances;
+  const moduleSeances = scopedSeances.length > 0 ? scopedSeances : allModuleSeances;
+  const scopedSeanceIds = new Set(moduleSeances.map((s) => s.id));
   const allModuleSeanceIds = new Set(allModuleSeances.map((s) => s.id));
 
   const studentModulePresences = presencesList.filter(
@@ -318,7 +356,20 @@ export async function computeModuleAbsenceStats(
   const presentCount = studentModulePresences.filter((p) => p.statut === 'PRESENT').length;
   const justifiedCount = studentModulePresences.filter((p) => p.statut === 'JUSTIFIE').length;
 
-  const totalSeances = Math.max(moduleSeances.length, studentModulePresences.length, 1);
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const elapsedOccurrences = occurrencesList.filter(
+    (o) =>
+      scopedSeanceIds.has(o.seance_id) &&
+      o.statut !== 'ANNULEE' &&
+      o.date_seance <= todayIso
+  );
+
+  const totalSeances = Math.max(
+    elapsedOccurrences.length,
+    moduleSeances.length,
+    studentModulePresences.length,
+    1
+  );
   const ratePct = Number(((absentCount / totalSeances) * 100).toFixed(2));
   const thresholdExceeded = ratePct > thresholdPct;
 
@@ -456,7 +507,8 @@ router.get('/', authenticateJWT, async (req: Request, res: Response, next: NextF
     const enriched = filtered.map((p) => {
       const seance = seanceMap.get(p.seance_id);
       const mod = seance ? moduleMap.get(seance.module_id) : undefined;
-      const groupe = seance ? groupMap.get(seance.groupe_id) : undefined;
+      const groupe = seance?.groupe_id ? groupMap.get(seance.groupe_id) : undefined;
+      const sec = seance ? store.sections.find((s) => s.id === seance.section_id) : undefined;
       const student = userMap.get(p.etudiant_id);
 
       return {
@@ -467,8 +519,10 @@ router.get('/', authenticateJWT, async (req: Request, res: Response, next: NextF
         creneau_horaire: seance?.creneau_horaire ?? null,
         salle_code: seance?.salle_code ?? null,
         seance_type: seance?.type ?? null,
+        section_id: seance?.section_id ?? null,
+        section_code: sec?.code ?? null,
         groupe_id: seance?.groupe_id ?? null,
-        groupe_code: groupe?.code ?? null,
+        groupe_code: groupe?.code ?? sec?.code ?? null,
         module_id: mod?.id ?? seance?.module_id ?? null,
         module_code: mod?.code ?? null,
         module_nom: mod?.nom ?? mod?.intitule ?? null,
@@ -530,20 +584,26 @@ router.post(
         });
       }
 
-      if (seance.statut === 'ANNULEE') {
+      if (!isSeancePublished(seance)) {
         return res.status(403).json({
-          error: 'Séance annulée : prise de présence impossible',
+          error:
+            seance.statut === 'ANNULEE'
+              ? 'Séance annulée : prise de présence impossible'
+              : 'Séance en brouillon : prise de présence impossible avant publication',
         });
       }
 
-      const studentGroupIds = new Set<string>([
-        ...(req.user!.group_ids ?? []),
-        ...(await getUserGroupIds(req.user!.id)),
+      const [fetchedGroupIds, groupesList] = await Promise.all([
+        getUserGroupIds(req.user!.id),
+        loadGroupes(),
       ]);
+      const studentGroupIds = Array.from(
+        new Set<string>([...(req.user!.group_ids ?? []), ...fetchedGroupIds])
+      );
 
-      if (!studentGroupIds.has(seance.groupe_id)) {
+      if (!isStudentInSeanceSync(studentGroupIds, seance, groupesList)) {
         return res.status(403).json({
-          error: "Accès refusé : vous n'appartenez pas au groupe de cette séance",
+          error: "Accès refusé : vous n'appartenez pas au groupe ou à la section de cette séance",
         });
       }
 
@@ -632,9 +692,12 @@ router.post(
         });
       }
 
-      if (seance.statut === 'ANNULEE') {
+      if (!isSeancePublished(seance)) {
         return res.status(403).json({
-          error: 'Séance annulée : prise de présence impossible',
+          error:
+            seance.statut === 'ANNULEE'
+              ? 'Séance annulée : prise de présence impossible'
+              : 'Séance en brouillon : prise de présence impossible avant publication',
         });
       }
 
@@ -650,10 +713,13 @@ router.post(
         });
       }
 
-      const targetStudentGroups = await getUserGroupIds(etudiantId);
-      if (!targetStudentGroups.includes(seance.groupe_id)) {
+      const [targetStudentGroups, groupesList] = await Promise.all([
+        getUserGroupIds(etudiantId),
+        loadGroupes(),
+      ]);
+      if (!isStudentInSeanceSync(targetStudentGroups, seance, groupesList)) {
         return res.status(400).json({
-          error: "L'étudiant n'est pas inscrit dans le groupe de cette séance",
+          error: "L'étudiant n'est pas inscrit dans le groupe ou la section de cette séance",
         });
       }
 
