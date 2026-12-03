@@ -7,6 +7,7 @@ import config from '../config/index.js';
 import app from '../src/app.js';
 import { deterministicUuid } from '../src/data/demo-dataset.js';
 import store, { resetStore } from '../src/data/store.js';
+import { detectConflicts } from '../src/services/conflict-engine.service.js';
 
 let server: Server;
 let baseUrl = '';
@@ -550,6 +551,130 @@ describe('M1 Timetable Rules & Conflict Engine', () => {
     });
     assert.equal(pubOk.status, 200);
     assert.ok(Number(pubOk.data.occurrencesGenerated) > 0);
+  });
+
+  it('seeds conflict-free schedules for Section A (F05, F06, F07) and Section B (N07, N08, N09)', () => {
+    const maps = {
+      edts: new Map(store.emplois_du_temps.map((e) => [e.id, e])),
+      sections: new Map(store.sections.map((s) => [s.id, s])),
+      groupes: new Map(store.groupes.map((g) => [g.id, g])),
+      modules: new Map(store.modules.map((m) => [m.id, m])),
+      utilisateurs: new Map(store.utilisateurs.map((u) => [u.id, u])),
+      salles: new Map(store.salles.map((s) => [s.code.toUpperCase(), s])),
+    };
+
+    for (const s of store.seances) {
+      const conflicts = detectConflicts(
+        store.seances,
+        {
+          emploi_du_temps_id: s.emploi_du_temps_id ?? s.emploi_id,
+          section_id: s.section_id,
+          module_id: s.module_id,
+          type: s.type ?? 'CM',
+          groupe_id: s.groupe_id,
+          enseignant_id: s.enseignant_id,
+          salle_code: s.salle_code,
+          jour_semaine: s.jour_semaine ?? 'DIMANCHE',
+          creneau_horaire: s.creneau_horaire ?? '08:00-09:30',
+        },
+        maps,
+        s.id
+      );
+      assert.deepEqual(conflicts, [], `Conflict in seeded seance ${s.id}`);
+    }
+
+    const secAGroups = store.groupes.filter((g) => g.section === 'SEC-INFO-A').map((g) => g.code);
+    const secBGroups = store.groupes.filter((g) => g.section === 'SEC-INFO-B').map((g) => g.code);
+    assert.deepEqual(secAGroups, ['F05', 'F06', 'F07']);
+    assert.deepEqual(secBGroups, ['N07', 'N08', 'N09']);
+    assert.ok(store.seances.filter((s) => s.emploi_du_temps_id === EDT_SEC_A_ID).length >= 25);
+    assert.ok(store.seances.filter((s) => s.emploi_du_temps_id === EDT_SEC_B_ID).length >= 20);
+  });
+
+  it('toggles room maintenance, disables existing seances in that room, notifies teacher & students, and blocks booking', async () => {
+    const a3Token = await loginPreset('A3');
+    const n1Token = await loginPreset('N1');
+    const a2Token = await loginPreset('A2');
+    const a1Token = await loginPreset('A1_G1');
+
+    // Put SALLE-I01 into MAINTENANCE (currently hosts published seance 2 for PROF_ALGO & F05 students)
+    const maintRes = await api('/api/edt/rooms/SALLE-I01/status', {
+      method: 'PATCH',
+      token: a3Token,
+      body: JSON.stringify({ statut: 'MAINTENANCE' }),
+    });
+    assert.equal(maintRes.status, 200);
+    assert.equal((maintRes.data.room as { statut_r13: string }).statut_r13, 'MAINTENANCE');
+    assert.ok(Number(maintRes.data.disabledSeancesCount) >= 1);
+    assert.ok((maintRes.data.disabledSeanceIds as string[]).includes(deterministicUuid(12, 2)));
+    assert.ok(Number(maintRes.data.notifiedTeachersCount) >= 1);
+    assert.ok(Number(maintRes.data.notifiedStudentsCount) >= 1);
+
+    // Affected seance 2 must now be ANNULEE with qr_actif = false
+    const seance2 = store.seances.find((s) => s.id === deterministicUuid(12, 2));
+    assert.equal(seance2?.statut, 'ANNULEE');
+    assert.equal(seance2?.qr_actif, false);
+
+    // Both teacher (A2) and student (A1_G1) receive MAINTENANCE notification
+    const a2Notifs = await api('/api/notifications', { token: a2Token });
+    const a1Notifs = await api('/api/notifications', { token: a1Token });
+    assert.ok(
+      (a2Notifs.data.notifications as Array<{ type: string; titre: string }>).some(
+        (n) => n.type === 'MAINTENANCE' && n.titre.includes('SALLE-I01')
+      )
+    );
+    assert.ok(
+      (a1Notifs.data.notifications as Array<{ type: string; titre: string }>).some(
+        (n) => n.type === 'MAINTENANCE' && n.titre.includes('SALLE-I01')
+      )
+    );
+
+    // Availability shows SALLE-I01 disabled in maintenance; booking fails with 409
+    const avail = await api(
+      `/api/seances/availability?edt_id=${EDT_SEC_B_ID}&jour_semaine=JEUDI&creneau_horaire=16:00-17:30&module_id=${MOD_ALGO3_ID}&type=TD`,
+      { token: n1Token }
+    );
+    const i01Avail = (avail.data.rooms as Array<{ code: string; maintenance: boolean; disabled: boolean }>).find(
+      (r) => r.code === 'SALLE-I01'
+    );
+    assert.equal(i01Avail?.maintenance, true);
+    assert.equal(i01Avail?.disabled, true);
+
+    const bookMaint = await api('/api/seances', {
+      method: 'POST',
+      token: n1Token,
+      body: JSON.stringify({
+        emploi_du_temps_id: EDT_SEC_B_ID,
+        module_id: MOD_ALGO3_ID,
+        groupe_id: GRP_G3_ID,
+        enseignant_id: PROF_GL_ID,
+        salle_code: 'SALLE-I01',
+        type: 'TD',
+        jour_semaine: 'JEUDI',
+        creneau_horaire: '16:00-17:30',
+      }),
+    });
+    assert.equal(bookMaint.status, 409);
+    assert.equal(bookMaint.data.resource, 'SALLE');
+
+    // Restore SALLE-I01 to DISPONIBLE -> becomes available again
+    const restoreRes = await api('/api/edt/rooms/SALLE-I01/status', {
+      method: 'PATCH',
+      token: a3Token,
+      body: JSON.stringify({ statut: 'DISPONIBLE' }),
+    });
+    assert.equal(restoreRes.status, 200);
+    assert.equal((restoreRes.data.room as { statut_r13: string }).statut_r13, 'DISPONIBLE');
+
+    const availAfter = await api(
+      `/api/seances/availability?edt_id=${EDT_SEC_B_ID}&jour_semaine=JEUDI&creneau_horaire=16:00-17:30&module_id=${MOD_ALGO3_ID}&type=TD`,
+      { token: n1Token }
+    );
+    const i01After = (availAfter.data.rooms as Array<{ code: string; maintenance: boolean; disabled: boolean }>).find(
+      (r) => r.code === 'SALLE-I01'
+    );
+    assert.equal(i01After?.maintenance, false);
+    assert.equal(i01After?.disabled, false);
   });
 });
 

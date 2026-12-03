@@ -438,7 +438,7 @@ export function SeanceWizardDrawer({
                       </span>
                     </div>
                     <div className="mt-1 truncate text-[11px] text-[#6E6E73]">
-                      {r.disabled ? r.disabledReason : r.nom}
+                      {r.maintenance ? labels.maintenance : r.disabled ? r.disabledReason : r.nom}
                     </div>
                   </button>
                 ))}

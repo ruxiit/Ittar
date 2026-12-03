@@ -130,11 +130,14 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
     },
   ];
 
-  // 4. Groups inside Sections
+  // 4. Groups inside Sections (Algerian university naming: F05..F07 for Sec A, N07..N09 for Sec B)
   const GRP_INFO_G1_ID = deterministicUuid(3, 1);
   const GRP_INFO_G2_ID = deterministicUuid(3, 2);
   const GRP_MATH_G1_ID = deterministicUuid(3, 3);
   const GRP_INFO_G3_ID = deterministicUuid(3, 4);
+  const GRP_INFO_G4_ID = deterministicUuid(3, 5);
+  const GRP_INFO_G5_ID = deterministicUuid(3, 6);
+  const GRP_INFO_G6_ID = deterministicUuid(3, 7);
   const groupes: Groupe[] = [
     {
       id: GRP_INFO_G1_ID,
@@ -161,6 +164,18 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
       effectif_max: 30,
     },
     {
+      id: GRP_INFO_G4_ID,
+      departement_id: DEPT_INFO_ID,
+      section_id: SEC_INFO_A_ID,
+      section: 'SEC-INFO-A',
+      filiere: 'Informatique',
+      code: 'F07',
+      nom: 'Groupe F07 — Section A (L3 Info)',
+      niveau: 'L3',
+      annee_universitaire: ANNEE_UNIVERSITAIRE,
+      effectif_max: 30,
+    },
+    {
       id: GRP_INFO_G3_ID,
       departement_id: DEPT_INFO_ID,
       section_id: SEC_INFO_B_ID,
@@ -168,6 +183,30 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
       filiere: 'Informatique',
       code: 'N07',
       nom: 'Groupe N07 — Section B (L3 Info)',
+      niveau: 'L3',
+      annee_universitaire: ANNEE_UNIVERSITAIRE,
+      effectif_max: 30,
+    },
+    {
+      id: GRP_INFO_G5_ID,
+      departement_id: DEPT_INFO_ID,
+      section_id: SEC_INFO_B_ID,
+      section: 'SEC-INFO-B',
+      filiere: 'Informatique',
+      code: 'N08',
+      nom: 'Groupe N08 — Section B (L3 Info)',
+      niveau: 'L3',
+      annee_universitaire: ANNEE_UNIVERSITAIRE,
+      effectif_max: 30,
+    },
+    {
+      id: GRP_INFO_G6_ID,
+      departement_id: DEPT_INFO_ID,
+      section_id: SEC_INFO_B_ID,
+      section: 'SEC-INFO-B',
+      filiere: 'Informatique',
+      code: 'N09',
+      nom: 'Groupe N09 — Section B (L3 Info)',
       niveau: 'L3',
       annee_universitaire: ANNEE_UNIVERSITAIRE,
       effectif_max: 30,
@@ -264,6 +303,9 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
     firstName: 'Yacine',
     lastName: 'Khelifi',
   });
+  seedStudentGroup(GRP_INFO_G4_ID, DEPT_INFO_ID, 'f07', 10, 106, null);
+  seedStudentGroup(GRP_INFO_G5_ID, DEPT_INFO_ID, 'n08', 10, 116, null);
+  seedStudentGroup(GRP_INFO_G6_ID, DEPT_INFO_ID, 'n09', 10, 126, null);
 
   // 8 Teachers
   const TEACHERS_SEED = [
@@ -523,7 +565,7 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
     enseignant_id: teacherIds[tIdx],
   }));
 
-  // 7. Module <-> Groupes associations (ALGO3 -> G1 only, BDD2 -> G2 only for M3 200 vs 403 demo)
+  // 7. Module <-> Groupes associations (ALGO3 -> F05 only, BDD2 -> F06 only for M3 200 vs 403 demo)
   const module_groupes: ModuleGroupe[] = [
     { id: deterministicUuid(9, 1), module_id: modules[0].id, groupe_id: GRP_INFO_G1_ID, enseignant_id: teacherIds[0] },
     { id: deterministicUuid(9, 2), module_id: modules[1].id, groupe_id: GRP_INFO_G2_ID, enseignant_id: teacherIds[1] },
@@ -535,6 +577,12 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
     { id: deterministicUuid(9, 8), module_id: modules[3].id, groupe_id: GRP_INFO_G2_ID, enseignant_id: teacherIds[3] },
     { id: deterministicUuid(9, 9), module_id: modules[4].id, groupe_id: GRP_MATH_G1_ID, enseignant_id: teacherIds[6] },
     { id: deterministicUuid(9, 10), module_id: modules[5].id, groupe_id: GRP_MATH_G1_ID, enseignant_id: teacherIds[7] },
+    { id: deterministicUuid(9, 11), module_id: modules[0].id, groupe_id: GRP_INFO_G4_ID, enseignant_id: teacherIds[5] },
+    { id: deterministicUuid(9, 12), module_id: modules[2].id, groupe_id: GRP_INFO_G4_ID, enseignant_id: teacherIds[2] },
+    { id: deterministicUuid(9, 13), module_id: modules[0].id, groupe_id: GRP_INFO_G5_ID, enseignant_id: teacherIds[5] },
+    { id: deterministicUuid(9, 14), module_id: modules[1].id, groupe_id: GRP_INFO_G5_ID, enseignant_id: teacherIds[1] },
+    { id: deterministicUuid(9, 15), module_id: modules[0].id, groupe_id: GRP_INFO_G6_ID, enseignant_id: teacherIds[0] },
+    { id: deterministicUuid(9, 16), module_id: modules[3].id, groupe_id: GRP_INFO_G6_ID, enseignant_id: teacherIds[3] },
   ];
 
   // 8. 10 Rooms (9 DISPONIBLE, SALLE-M01 in MAINTENANCE)
@@ -656,7 +704,7 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
     buildSeance(6, EDT_SEC_B_ID, SEC_INFO_B_ID, modules[2].id, GRP_INFO_G3_ID, teacherIds[2], 'SALLE-I02', 'TD', 'DIMANCHE', '11:00-12:30', '2026-11-29', 'BROUILLON', false),
     buildSeance(7, EDT_SEC_B_ID, SEC_INFO_B_ID, modules[3].id, null, teacherIds[3], 'AMPHI-B', 'CM', 'LUNDI', '11:00-12:30', '2026-11-30', 'BROUILLON', false),
     buildSeance(8, EDT_SEC_B_ID, SEC_INFO_B_ID, modules[0].id, GRP_INFO_G3_ID, teacherIds[5], 'SALLE-TP2', 'TP', 'MARDI', '14:30-16:00', '2026-12-01', 'BROUILLON', false),
-    // Section A additional realistic sessions (IDs 9..12, incl. parallel TD/TP & evening slot)
+    // Section A additional core sessions (IDs 9..12)
     buildSeance(9, EDT_SEC_A_ID, SEC_INFO_A_ID, modules[1].id, null, teacherIds[1], 'AMPHI-A', 'CM', 'SAMEDI', '08:00-09:30', '2026-11-28', 'PUBLIEE', false),
     buildSeance(10, EDT_SEC_A_ID, SEC_INFO_A_ID, modules[2].id, GRP_INFO_G1_ID, teacherIds[2], 'SALLE-I02', 'TD', 'MERCREDI', '11:00-12:30', '2026-12-02', 'PUBLIEE', false),
     buildSeance(11, EDT_SEC_A_ID, SEC_INFO_A_ID, modules[3].id, GRP_INFO_G2_ID, teacherIds[3], 'SALLE-TP2', 'TP', 'MERCREDI', '11:00-12:30', '2026-12-02', 'PUBLIEE', false),
@@ -665,6 +713,50 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
     buildSeance(13, EDT_MATH_A_ID, SEC_MATH_A_ID, modules[4].id, null, teacherIds[6], 'AMPHI-A', 'CM', 'MERCREDI', '08:00-09:30', '2026-12-02', 'PUBLIEE', false),
     buildSeance(14, EDT_MATH_A_ID, SEC_MATH_A_ID, modules[5].id, null, teacherIds[7], 'AMPHI-B', 'CM', 'JEUDI', '08:00-09:30', '2026-12-03', 'PUBLIEE', false),
     buildSeance(15, EDT_MATH_A_ID, SEC_MATH_A_ID, modules[4].id, GRP_MATH_G1_ID, teacherIds[6], 'SALLE-M02', 'TD', 'DIMANCHE', '09:30-11:00', '2026-11-29', 'PUBLIEE', false),
+    // Section A full weekly grid across F05, F06, F07 (IDs 16..34)
+    buildSeance(16, EDT_SEC_A_ID, SEC_INFO_A_ID, modules[0].id, GRP_INFO_G1_ID, teacherIds[0], 'SALLE-I01', 'TD', 'SAMEDI', '09:30-11:00', '2026-11-28', 'PUBLIEE', false),
+    buildSeance(17, EDT_SEC_A_ID, SEC_INFO_A_ID, modules[1].id, GRP_INFO_G2_ID, teacherIds[1], 'SALLE-TP1', 'TP', 'SAMEDI', '09:30-11:00', '2026-11-28', 'PUBLIEE', false),
+    buildSeance(18, EDT_SEC_A_ID, SEC_INFO_A_ID, modules[2].id, GRP_INFO_G4_ID, teacherIds[2], 'SALLE-I02', 'TD', 'SAMEDI', '09:30-11:00', '2026-11-28', 'PUBLIEE', false),
+    buildSeance(19, EDT_SEC_A_ID, SEC_INFO_A_ID, modules[0].id, GRP_INFO_G1_ID, teacherIds[0], 'SALLE-TP1', 'TP', 'SAMEDI', '11:00-12:30', '2026-11-28', 'PUBLIEE', false),
+    buildSeance(20, EDT_SEC_A_ID, SEC_INFO_A_ID, modules[1].id, GRP_INFO_G2_ID, teacherIds[1], 'SALLE-I01', 'TD', 'SAMEDI', '11:00-12:30', '2026-11-28', 'PUBLIEE', false),
+    buildSeance(21, EDT_SEC_A_ID, SEC_INFO_A_ID, modules[3].id, GRP_INFO_G4_ID, teacherIds[3], 'SALLE-TP2', 'TP', 'SAMEDI', '11:00-12:30', '2026-11-28', 'PUBLIEE', false),
+    buildSeance(22, EDT_SEC_A_ID, SEC_INFO_A_ID, modules[3].id, GRP_INFO_G1_ID, teacherIds[3], 'SALLE-I01', 'TD', 'DIMANCHE', '09:30-11:00', '2026-11-29', 'PUBLIEE', false),
+    buildSeance(23, EDT_SEC_A_ID, SEC_INFO_A_ID, modules[0].id, GRP_INFO_G2_ID, teacherIds[0], 'SALLE-I02', 'TD', 'DIMANCHE', '09:30-11:00', '2026-11-29', 'PUBLIEE', false),
+    buildSeance(24, EDT_SEC_A_ID, SEC_INFO_A_ID, modules[1].id, GRP_INFO_G4_ID, teacherIds[1], 'SALLE-TP1', 'TP', 'DIMANCHE', '09:30-11:00', '2026-11-29', 'PUBLIEE', false),
+    buildSeance(25, EDT_SEC_A_ID, SEC_INFO_A_ID, modules[1].id, GRP_INFO_G1_ID, teacherIds[1], 'SALLE-TP1', 'TP', 'DIMANCHE', '11:00-12:30', '2026-11-29', 'PUBLIEE', false),
+    buildSeance(26, EDT_SEC_A_ID, SEC_INFO_A_ID, modules[0].id, GRP_INFO_G2_ID, teacherIds[0], 'SALLE-TP2', 'TP', 'DIMANCHE', '11:00-12:30', '2026-11-29', 'PUBLIEE', false),
+    buildSeance(27, EDT_SEC_A_ID, SEC_INFO_A_ID, modules[3].id, GRP_INFO_G4_ID, teacherIds[3], 'SALLE-I01', 'TD', 'DIMANCHE', '11:00-12:30', '2026-11-29', 'PUBLIEE', false),
+    buildSeance(28, EDT_SEC_A_ID, SEC_INFO_A_ID, modules[2].id, GRP_INFO_G4_ID, teacherIds[2], 'SALLE-I02', 'TD', 'LUNDI', '08:00-09:30', '2026-11-30', 'PUBLIEE', false),
+    buildSeance(29, EDT_SEC_A_ID, SEC_INFO_A_ID, modules[3].id, GRP_INFO_G1_ID, teacherIds[3], 'SALLE-TP2', 'TP', 'LUNDI', '09:30-11:00', '2026-11-30', 'PUBLIEE', false),
+    buildSeance(30, EDT_SEC_A_ID, SEC_INFO_A_ID, modules[2].id, GRP_INFO_G2_ID, teacherIds[2], 'SALLE-I02', 'TD', 'LUNDI', '09:30-11:00', '2026-11-30', 'PUBLIEE', false),
+    buildSeance(31, EDT_SEC_A_ID, SEC_INFO_A_ID, modules[0].id, GRP_INFO_G4_ID, teacherIds[5], 'SALLE-I01', 'TD', 'LUNDI', '09:30-11:00', '2026-11-30', 'PUBLIEE', false),
+    buildSeance(32, EDT_SEC_A_ID, SEC_INFO_A_ID, modules[1].id, GRP_INFO_G1_ID, teacherIds[1], 'SALLE-I01', 'TD', 'LUNDI', '13:00-14:30', '2026-11-30', 'PUBLIEE', false),
+    buildSeance(33, EDT_SEC_A_ID, SEC_INFO_A_ID, modules[3].id, GRP_INFO_G2_ID, teacherIds[3], 'SALLE-I02', 'TD', 'LUNDI', '13:00-14:30', '2026-11-30', 'PUBLIEE', false),
+    buildSeance(34, EDT_SEC_A_ID, SEC_INFO_A_ID, modules[0].id, GRP_INFO_G4_ID, teacherIds[5], 'SALLE-TP1', 'TP', 'LUNDI', '13:00-14:30', '2026-11-30', 'PUBLIEE', false),
+    buildSeance(35, EDT_SEC_A_ID, SEC_INFO_A_ID, modules[0].id, GRP_INFO_G2_ID, teacherIds[5], 'SALLE-TP1', 'TP', 'MARDI', '11:00-12:30', '2026-12-01', 'PUBLIEE', false),
+    buildSeance(36, EDT_SEC_A_ID, SEC_INFO_A_ID, modules[1].id, GRP_INFO_G4_ID, teacherIds[1], 'SALLE-I01', 'TD', 'MARDI', '11:00-12:30', '2026-12-01', 'PUBLIEE', false),
+    // Section B full weekly grid across N07, N08, N09 (IDs 37..55)
+    buildSeance(37, EDT_SEC_B_ID, SEC_INFO_B_ID, modules[1].id, null, teacherIds[1], 'AMPHI-A', 'CM', 'SAMEDI', '13:00-14:30', '2026-11-28', 'BROUILLON', false),
+    buildSeance(38, EDT_SEC_B_ID, SEC_INFO_B_ID, modules[0].id, GRP_INFO_G3_ID, teacherIds[5], 'SALLE-I01', 'TD', 'SAMEDI', '14:30-16:00', '2026-11-28', 'BROUILLON', false),
+    buildSeance(39, EDT_SEC_B_ID, SEC_INFO_B_ID, modules[1].id, GRP_INFO_G5_ID, teacherIds[1], 'SALLE-TP1', 'TP', 'SAMEDI', '14:30-16:00', '2026-11-28', 'BROUILLON', false),
+    buildSeance(40, EDT_SEC_B_ID, SEC_INFO_B_ID, modules[3].id, GRP_INFO_G6_ID, teacherIds[3], 'SALLE-I02', 'TD', 'SAMEDI', '14:30-16:00', '2026-11-28', 'BROUILLON', false),
+    buildSeance(41, EDT_SEC_B_ID, SEC_INFO_B_ID, modules[0].id, GRP_INFO_G5_ID, teacherIds[5], 'SALLE-I03', 'TD', 'DIMANCHE', '11:00-12:30', '2026-11-29', 'BROUILLON', false),
+    buildSeance(42, EDT_SEC_B_ID, SEC_INFO_B_ID, modules[2].id, null, teacherIds[2], 'AMPHI-B', 'CM', 'DIMANCHE', '13:00-14:30', '2026-11-29', 'BROUILLON', false),
+    buildSeance(43, EDT_SEC_B_ID, SEC_INFO_B_ID, modules[3].id, GRP_INFO_G3_ID, teacherIds[3], 'SALLE-TP1', 'TP', 'DIMANCHE', '14:30-16:00', '2026-11-29', 'BROUILLON', false),
+    buildSeance(44, EDT_SEC_B_ID, SEC_INFO_B_ID, modules[2].id, GRP_INFO_G5_ID, teacherIds[2], 'SALLE-I01', 'TD', 'DIMANCHE', '14:30-16:00', '2026-11-29', 'BROUILLON', false),
+    buildSeance(45, EDT_SEC_B_ID, SEC_INFO_B_ID, modules[0].id, GRP_INFO_G6_ID, teacherIds[5], 'SALLE-TP2', 'TP', 'DIMANCHE', '14:30-16:00', '2026-11-29', 'BROUILLON', false),
+    buildSeance(46, EDT_SEC_B_ID, SEC_INFO_B_ID, modules[1].id, GRP_INFO_G3_ID, teacherIds[1], 'SALLE-I01', 'TD', 'LUNDI', '14:30-16:00', '2026-11-30', 'BROUILLON', false),
+    buildSeance(47, EDT_SEC_B_ID, SEC_INFO_B_ID, modules[3].id, GRP_INFO_G5_ID, teacherIds[3], 'SALLE-TP1', 'TP', 'LUNDI', '14:30-16:00', '2026-11-30', 'BROUILLON', false),
+    buildSeance(48, EDT_SEC_B_ID, SEC_INFO_B_ID, modules[2].id, GRP_INFO_G6_ID, teacherIds[2], 'SALLE-I02', 'TD', 'LUNDI', '14:30-16:00', '2026-11-30', 'BROUILLON', false),
+    buildSeance(49, EDT_SEC_B_ID, SEC_INFO_B_ID, modules[3].id, GRP_INFO_G3_ID, teacherIds[3], 'SALLE-I01', 'TD', 'MARDI', '08:00-09:30', '2026-12-01', 'BROUILLON', false),
+    buildSeance(50, EDT_SEC_B_ID, SEC_INFO_B_ID, modules[0].id, GRP_INFO_G5_ID, teacherIds[5], 'SALLE-TP1', 'TP', 'MARDI', '08:00-09:30', '2026-12-01', 'BROUILLON', false),
+    buildSeance(51, EDT_SEC_B_ID, SEC_INFO_B_ID, modules[1].id, GRP_INFO_G6_ID, teacherIds[1], 'SALLE-I02', 'TD', 'MARDI', '08:00-09:30', '2026-12-01', 'BROUILLON', false),
+    buildSeance(52, EDT_SEC_B_ID, SEC_INFO_B_ID, modules[3].id, GRP_INFO_G5_ID, teacherIds[3], 'SALLE-I01', 'TD', 'MARDI', '14:30-16:00', '2026-12-01', 'BROUILLON', false),
+    buildSeance(53, EDT_SEC_B_ID, SEC_INFO_B_ID, modules[1].id, GRP_INFO_G6_ID, teacherIds[1], 'SALLE-TP1', 'TP', 'MARDI', '14:30-16:00', '2026-12-01', 'BROUILLON', false),
+    buildSeance(54, EDT_SEC_B_ID, SEC_INFO_B_ID, modules[0].id, GRP_INFO_G6_ID, teacherIds[0], 'SALLE-I01', 'TD', 'MERCREDI', '09:30-11:00', '2026-12-02', 'BROUILLON', false),
+    buildSeance(55, EDT_SEC_B_ID, SEC_INFO_B_ID, modules[2].id, GRP_INFO_G5_ID, teacherIds[2], 'SALLE-I02', 'TD', 'MERCREDI', '09:30-11:00', '2026-12-02', 'BROUILLON', false),
+    buildSeance(56, EDT_SEC_B_ID, SEC_INFO_B_ID, modules[1].id, GRP_INFO_G3_ID, teacherIds[1], 'SALLE-TP1', 'TP', 'MERCREDI', '14:30-16:00', '2026-12-02', 'BROUILLON', false),
+    buildSeance(57, EDT_SEC_B_ID, SEC_INFO_B_ID, modules[3].id, GRP_INFO_G6_ID, teacherIds[3], 'SALLE-TP2', 'TP', 'MERCREDI', '14:30-16:00', '2026-12-02', 'BROUILLON', false),
   ];
 
   // Generate semester occurrences for all PUBLIEE seances

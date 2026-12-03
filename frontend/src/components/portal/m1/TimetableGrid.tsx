@@ -216,7 +216,9 @@ export function TimetableGrid({
             setExpanded({ kind: 'seance', item: s });
           }
         }}
-        className={`group relative rounded-xl border px-2.5 py-2 transition-all ${
+        className={`group relative flex flex-col justify-between rounded-xl border px-2.5 py-2 transition-all ${
+          isCm ? 'flex-1' : ''
+        } ${
           editable ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
         } ${
           isDragging
@@ -440,7 +442,7 @@ export function TimetableGrid({
                   return (
                     <td
                       key={cellKey}
-                      className="border-s border-[#F0F0F5] p-1.5"
+                      className="h-px border-s border-[#F0F0F5] p-1.5 align-top"
                     >
                       <div
                         data-grid-cell={cellKey}
@@ -480,14 +482,14 @@ export function TimetableGrid({
                         onKeyDown={(e) =>
                           handleCellKeyDown(e, dayIdx, slotIdx, day, slot, canAdd)
                         }
-                        className={`group/cell flex min-h-[84px] flex-col justify-between gap-1.5 rounded-2xl p-1 outline-none transition-colors focus:ring-2 focus:ring-[#00752E]/40 ${
+                        className={`group/cell flex h-full min-h-[84px] flex-col justify-between gap-1.5 rounded-2xl p-1 outline-none transition-colors focus:ring-2 focus:ring-[#00752E]/40 ${
                           isCellDropActive
                             ? 'bg-[#EAF6EE]/70 ring-2 ring-dashed ring-[#00752E]/60'
                             : ''
                         }`}
                       >
                         {(items.length > 0 || pendingItems.length > 0) && (
-                          <div className="space-y-1.5">
+                          <div className={`flex flex-col gap-1.5 ${hasCm ? 'flex-1' : ''}`}>
                             {items.map(renderSeanceChip)}
                             {pendingItems.map(renderPendingRattrapageCard)}
                           </div>

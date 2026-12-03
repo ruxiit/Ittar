@@ -9,8 +9,9 @@ import store, {
   recordIdempotencyKey,
   setChaosState,
 } from '../data/store.js';
-import { authenticateJWT } from '../middleware/auth.middleware.js';
-import type { Utilisateur } from '../types/domain.js';
+import { authenticateJWT, requireRole } from '../middleware/auth.middleware.js';
+import { updateRoomStatusAndHandleMaintenance } from '../services/room-status.service.js';
+import type { SalleStatut, Utilisateur } from '../types/domain.js';
 
 const router = Router();
 
@@ -189,6 +190,53 @@ router.get(
         creneau_horaire: creneauHoraire ?? null,
         available: statut === 'DISPONIBLE',
       });
+    } catch (err) {
+      return next(err);
+    }
+  }
+);
+
+/**
+ * PATCH /api/mocks/r13/rooms/:code/status
+ * Updates a room's R13 status (DISPONIBLE / MAINTENANCE / INDISPONIBLE),
+ * automatically cancelling active seances in that room and notifying teachers & students.
+ */
+router.patch(
+  '/r13/rooms/:code/status',
+  authenticateJWT,
+  requireRole(ROLES.A3_ATS, ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN),
+  async (req: Request<{ code: string }>, res: Response, next: NextFunction) => {
+    try {
+      const { code } = req.params;
+      const body = (req.body ?? {}) as { statut?: unknown; motif?: unknown };
+      const rawStatut =
+        typeof body.statut === 'string' ? body.statut.trim().toUpperCase() : '';
+
+      if (
+        rawStatut !== 'DISPONIBLE' &&
+        rawStatut !== 'MAINTENANCE' &&
+        rawStatut !== 'INDISPONIBLE'
+      ) {
+        return res.status(400).json({
+          error: "Le statut doit être 'DISPONIBLE', 'MAINTENANCE' ou 'INDISPONIBLE'.",
+        });
+      }
+
+      const motif =
+        typeof body.motif === 'string' && body.motif.trim() ? body.motif.trim() : null;
+
+      const result = await updateRoomStatusAndHandleMaintenance({
+        code,
+        nextStatus: rawStatut as SalleStatut,
+        actorId: req.user?.id ?? null,
+        motif,
+      });
+
+      if (!result.ok) {
+        return res.status(result.status).json({ error: result.error });
+      }
+
+      return res.json(result);
     } catch (err) {
       return next(err);
     }

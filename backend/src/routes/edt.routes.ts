@@ -18,6 +18,7 @@ import store, { ROLES, isSupabaseActive } from '../data/store.js';
 import { authenticateJWT, requireRole } from '../middleware/auth.middleware.js';
 import { logAudit } from '../services/audit.service.js';
 import { checkRoomAvailability } from '../services/r13.service.js';
+import { updateRoomStatusAndHandleMaintenance } from '../services/room-status.service.js';
 import { loadTimetableContext } from '../services/timetable-data.service.js';
 import {
   assertN1OwnsEdt,
@@ -33,6 +34,7 @@ import type {
   AuditLog,
   EmploiDuTemps,
   Notification,
+  SalleStatut,
   Seance,
   SeanceOccurrence,
 } from '../types/domain.js';
@@ -310,6 +312,59 @@ router.get(
             ? Math.round((usedRooms / totalAvailableRooms) * 100)
             : 0,
         pendingRattrapages,
+      });
+    } catch (err) {
+      return next(err);
+    }
+  }
+);
+
+/**
+ * PATCH /api/edt/rooms/:code/status
+ * Updates a room's availability status (DISPONIBLE <-> MAINTENANCE).
+ * Putting a room in MAINTENANCE immediately cancels affected active seances and notifies teachers & students.
+ */
+router.patch(
+  '/rooms/:code/status',
+  authenticateJWT,
+  requireRole(ROLES.A3_ATS, ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN),
+  async (req: Request<{ code: string }>, res: Response, next: NextFunction) => {
+    try {
+      const { code } = req.params;
+      const body = (req.body ?? {}) as { statut?: unknown; motif?: unknown };
+      const rawStatut =
+        typeof body.statut === 'string' ? body.statut.trim().toUpperCase() : '';
+
+      if (
+        rawStatut !== 'DISPONIBLE' &&
+        rawStatut !== 'MAINTENANCE' &&
+        rawStatut !== 'INDISPONIBLE'
+      ) {
+        return res.status(400).json({
+          error: "Le statut de la salle doit être 'DISPONIBLE', 'MAINTENANCE' ou 'INDISPONIBLE'.",
+        });
+      }
+
+      const motif =
+        typeof body.motif === 'string' && body.motif.trim() ? body.motif.trim() : null;
+
+      const result = await updateRoomStatusAndHandleMaintenance({
+        code,
+        nextStatus: rawStatut as SalleStatut,
+        actorId: req.user?.id ?? null,
+        motif,
+      });
+
+      if (!result.ok) {
+        return res.status(result.status).json({ error: result.error });
+      }
+
+      return res.json({
+        room: result.room,
+        disabledSeancesCount: result.disabledSeancesCount,
+        disabledSeanceIds: result.disabledSeanceIds,
+        notifiedTeachersCount: result.notifiedTeachersCount,
+        notifiedStudentsCount: result.notifiedStudentsCount,
       });
     } catch (err) {
       return next(err);

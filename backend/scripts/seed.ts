@@ -288,6 +288,17 @@ async function seed(): Promise<void> {
       : {}),
   }));
 
+  // Temporarily mark all existing demo-EDT seances (including old rattrapages)
+  // ANNULEE so partial unique indexes never collide and re-seeded EN_ATTENTE
+  // rattrapage demands never duplicate an already-approved rattrapage card.
+  await supabaseAdmin
+    .from('seances')
+    .update({ statut: 'ANNULEE' })
+    .in(
+      'emploi_du_temps_id',
+      data.emplois_du_temps.map((e) => e.id)
+    );
+
   const { error: seanceError } = await supabaseAdmin
     .from('seances')
     .upsert(seancesPayload, { onConflict: 'id' });

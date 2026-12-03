@@ -465,7 +465,7 @@ export function SeanceDetailModal({
                           {isCurrent && <Check className="h-3.5 w-3.5 text-[#00752E]" />}
                         </div>
                         <div className="truncate text-[10px] text-[#6E6E73]">
-                          {r.disabled ? r.disabledReason : r.nom}
+                          {r.maintenance ? labels.maintenance : r.disabled ? r.disabledReason : r.nom}
                         </div>
                       </div>
                       <span className="shrink-0 font-mono text-[10px] text-[#6E6E73]">

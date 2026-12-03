@@ -308,8 +308,31 @@ router.post(
           });
         }
 
+        const existingDemandes = await loadDemandes();
+        const pendingVirtualSeances: Seance[] = existingDemandes
+          .filter((d) => d.statut === 'EN_ATTENTE' && d.type_demande === 'RATTRAPAGE')
+          .map((d) => {
+            const dOrig = ctx.seances.find((s) => s.id === d.seance_origine_id);
+            const dEdt = ctx.maps.edts.get(d.emploi_du_temps_id);
+            return {
+              id: `pending-${d.id}`,
+              emploi_id: d.emploi_du_temps_id,
+              emploi_du_temps_id: d.emploi_du_temps_id,
+              section_id: dOrig?.section_id || dEdt?.section_id || '',
+              module_id: dOrig?.module_id ?? '',
+              groupe_id: dOrig?.groupe_id ?? null,
+              enseignant_id: d.enseignant_id,
+              salle_code: d.salle_code ?? '',
+              type: dOrig?.type ?? 'CM',
+              jour_semaine: d.jour_semaine ?? '',
+              creneau_horaire: d.creneau_horaire ?? '',
+              date_seance: d.date_proposee ?? null,
+              statut: 'RATTRAPAGE',
+            };
+          });
+
         const conflicts = detectConflicts(
-          ctx.seances,
+          [...ctx.seances, ...pendingVirtualSeances],
           {
             emploi_du_temps_id: edtId,
             section_id: orig.section_id || edt.section_id || '',

@@ -67,6 +67,12 @@ export interface M1Labels {
   sectionWide: string;
   busy: string;
   maintenance: string;
+  roomsBtn: string;
+  roomsModalTitle: string;
+  roomAvailableBadge: string;
+  roomMaintenanceBadge: string;
+  setMaintenanceBtn: string;
+  setAvailableBtn: string;
   seats: string;
   weekLabel: string;
   semesterWeeksTitle: string;
@@ -160,6 +166,12 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
     sectionWide: 'الشعبة كاملة',
     busy: 'مشغول',
     maintenance: 'صيانة',
+    roomsBtn: 'القاعات',
+    roomsModalTitle: 'حالة القاعات',
+    roomAvailableBadge: 'متاحة',
+    roomMaintenanceBadge: 'تحت الصيانة',
+    setMaintenanceBtn: 'وضع في الصيانة',
+    setAvailableBtn: 'إعادة للإتاحة',
     seats: 'مقعد',
     weekLabel: 'الأسبوع',
     semesterWeeksTitle: 'أسابيع السداسي',
@@ -275,6 +287,12 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
     sectionWide: 'Toute la section',
     busy: 'Occupé',
     maintenance: 'Maintenance',
+    roomsBtn: 'Salles',
+    roomsModalTitle: 'État des salles',
+    roomAvailableBadge: 'Disponible',
+    roomMaintenanceBadge: 'En maintenance',
+    setMaintenanceBtn: 'Mettre en maintenance',
+    setAvailableBtn: 'Rendre disponible',
     seats: 'places',
     weekLabel: 'Semaine',
     semesterWeeksTitle: 'Calendrier du semestre',
@@ -390,6 +408,12 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
     sectionWide: 'Entire Section',
     busy: 'Busy',
     maintenance: 'Maintenance',
+    roomsBtn: 'Rooms',
+    roomsModalTitle: 'Room Status',
+    roomAvailableBadge: 'Available',
+    roomMaintenanceBadge: 'Maintenance',
+    setMaintenanceBtn: 'Set maintenance',
+    setAvailableBtn: 'Mark available',
     seats: 'seats',
     weekLabel: 'Week',
     semesterWeeksTitle: 'Semester Weeks',
@@ -580,4 +604,37 @@ export function formatTimetableError(err: unknown, lang: Lang): string {
   }
 
   return rawMessage;
+}
+
+export function formatRoomStatusBanner(
+  payload: {
+    code: string;
+    statut: 'DISPONIBLE' | 'MAINTENANCE';
+    disabledSeancesCount: number;
+  },
+  lang: Lang
+): string {
+  if (payload.statut === 'MAINTENANCE') {
+    if (lang === 'ar') {
+      return payload.disabledSeancesCount > 0
+        ? `تم وضع القاعة ${payload.code} تحت الصيانة — تم تعطيل ${payload.disabledSeancesCount} حصة وإشعار الأستاذ والتلاميذ.`
+        : `تم وضع القاعة ${payload.code} تحت الصيانة وهي الآن غير متاحة.`;
+    }
+    if (lang === 'en') {
+      return payload.disabledSeancesCount > 0
+        ? `Room ${payload.code} set to maintenance — ${payload.disabledSeancesCount} session(s) cancelled and instructor/students notified.`
+        : `Room ${payload.code} is now under maintenance and unavailable.`;
+    }
+    return payload.disabledSeancesCount > 0
+      ? `Salle ${payload.code} mise en maintenance — ${payload.disabledSeancesCount} séance(s) annulée(s), enseignant et étudiants notifiés.`
+      : `Salle ${payload.code} mise en maintenance et indisponible.`;
+  }
+
+  if (lang === 'ar') {
+    return `تمت إعادة القاعة ${payload.code} إلى حالة متاحة.`;
+  }
+  if (lang === 'en') {
+    return `Room ${payload.code} is available again.`;
+  }
+  return `Salle ${payload.code} à nouveau disponible.`;
 }

@@ -13,6 +13,7 @@ import {
   ShieldAlert,
   Trash2,
   Unlock,
+  Wrench,
   X,
 } from 'lucide-react';
 import { apiDownloadBlob, apiRequest } from '@/lib/api';
@@ -24,6 +25,7 @@ import {
   EVENING_SLOTS,
   M1_LABELS,
   WORKING_DAYS,
+  formatRoomStatusBanner,
   formatTimetableError,
 } from './m1/labels';
 import type {
@@ -40,6 +42,7 @@ import { SeanceWizardDrawer } from './m1/SeanceWizardDrawer';
 import { SemesterOverview } from './m1/SemesterOverview';
 import { RattrapageModal } from './m1/RattrapageModal';
 import { RattrapageQueue } from './m1/RattrapageQueue';
+import { RoomStatusModal } from './m1/RoomStatusModal';
 
 export interface M1TimetablePanelProps {
   userRole: string;
@@ -108,6 +111,7 @@ export function M1TimetablePanel({
   const [newEdtCode, setNewEdtCode] = useState('');
   const [newEdtSectionId, setNewEdtSectionId] = useState('');
   const [newEdtSemestre, setNewEdtSemestre] = useState('S5');
+  const [roomsModalOpen, setRoomsModalOpen] = useState(false);
 
   const triggerRefresh = useCallback(() => setRefreshTick((n) => n + 1), []);
 
@@ -263,6 +267,14 @@ export function M1TimetablePanel({
   const gridSlots = useMemo(
     () => (showEvening || hasEveningSessions ? [...ALL_TIME_SLOTS] : [...DAY_SLOTS]),
     [hasEveningSessions, showEvening]
+  );
+
+  const maintenanceRoomsCount = useMemo(
+    () =>
+      (meta?.salles ?? []).filter(
+        (r) => (r.statut_r13 ?? 'DISPONIBLE').toUpperCase() !== 'DISPONIBLE'
+      ).length,
+    [meta]
   );
 
   const handlePublish = async () => {
@@ -509,6 +521,22 @@ export function M1TimetablePanel({
               <Printer className="h-3.5 w-3.5" />
               <span>{labels.printPdf}</span>
             </button>
+
+            {(isN1 || isAts || isN2) && meta && (
+              <button
+                type="button"
+                onClick={() => setRoomsModalOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-full bg-[#F5F5F7] px-3 py-1.5 text-xs font-semibold text-[#1D1D1F] hover:bg-[#EAEAEF]"
+              >
+                <Wrench className="h-3.5 w-3.5" />
+                <span>{labels.roomsBtn}</span>
+                {maintenanceRoomsCount > 0 && (
+                  <span className="rounded-full bg-[#FEF3C7] px-1.5 py-0.2 font-mono text-[10px] font-bold text-[#92400E]">
+                    {maintenanceRoomsCount}
+                  </span>
+                )}
+              </button>
+            )}
 
             {isN1 && (
               <button
@@ -1021,6 +1049,25 @@ export function M1TimetablePanel({
             </div>
           </form>
         </div>
+      )}
+
+      {/* Room Maintenance Management Modal (A3 / N1 / N2) */}
+      {meta && (
+        <RoomStatusModal
+          open={roomsModalOpen}
+          salles={meta.salles}
+          labels={labels}
+          onClose={() => setRoomsModalOpen(false)}
+          onUpdated={(payload) => {
+            setBanner({
+              variant: payload.statut === 'MAINTENANCE' ? 'warning' : 'success',
+              message: formatRoomStatusBanner(payload, lang),
+            });
+            triggerRefresh();
+            onDataChanged?.();
+          }}
+          onError={showError}
+        />
       )}
     </section>
   );
