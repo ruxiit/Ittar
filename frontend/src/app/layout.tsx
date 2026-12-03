@@ -17,6 +17,7 @@ export const metadata: Metadata = {
   title: 'إطار | Ittar — UBMA PUI R2 Pédagogie',
   description:
     'منصة إطار للتنسيق البيداغوجي الذكي، منع تعارض الجداول، الحضور بالرمز الموقّت، وحماية الموارد في جامعة باجي مختار - عنابة.',
+  manifest: '/manifest.json',
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

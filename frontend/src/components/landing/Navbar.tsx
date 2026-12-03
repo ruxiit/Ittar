@@ -61,7 +61,7 @@ export function Navbar() {
         <div className="flex shrink-0 items-center gap-2 sm:gap-2.5">
           <LanguageSwitcher compact />
           <Link
-            href="/portal"
+            href="/login"
             className={`inline-flex items-center gap-1 rounded-full bg-[#00752E] font-semibold text-white transition-all hover:bg-[#005C24] ${
               scrolled
                 ? 'px-3 py-1.5 text-xs'

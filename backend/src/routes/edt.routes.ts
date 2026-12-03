@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { supabaseAdmin } from '../../config/supabase.js';
-import store, { ROLES, isSupabaseActive } from '../data/store.js';
+import store, { ROLES, isSupabaseActive, sanitizeUser } from '../data/store.js';
 import { authenticateJWT, requireRole } from '../middleware/auth.middleware.js';
 import { logAudit } from '../services/audit.service.js';
 import type {
@@ -278,6 +278,72 @@ router.get('/', authenticateJWT, async (req: Request, res: Response, next: NextF
     return res.json({
       emplois_du_temps: enriched,
       count: enriched.length,
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+/**
+ * GET /api/edt/meta
+ * Returns sanitized reference metadata (departments, groups, modules, teachers, rooms, students).
+ */
+router.get('/meta', authenticateJWT, async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    let depts = store.departements;
+    let groupes = store.groupes;
+    let modules = store.modules;
+    let salles = store.salles;
+    let utilisateurs = store.utilisateurs;
+
+    if (isSupabaseActive() && supabaseAdmin) {
+      try {
+        const [dRes, gRes, mRes, sRes, uRes] = await Promise.all([
+          supabaseAdmin.from('departements').select('*'),
+          supabaseAdmin.from('groupes').select('*'),
+          supabaseAdmin.from('modules').select('*'),
+          supabaseAdmin.from('salles').select('*'),
+          supabaseAdmin
+            .from('utilisateurs')
+            .select('id, email, nom_complet, role, matricule, departement_id, faculte_id, actif'),
+        ]);
+        if (!dRes.error && Array.isArray(dRes.data)) depts = dRes.data as Departement[];
+        if (!gRes.error && Array.isArray(gRes.data)) groupes = gRes.data as Groupe[];
+        if (!mRes.error && Array.isArray(mRes.data)) modules = mRes.data as CourseModule[];
+        if (!sRes.error && Array.isArray(sRes.data)) salles = sRes.data as Salle[];
+        if (!uRes.error && Array.isArray(uRes.data)) utilisateurs = uRes.data as Utilisateur[];
+      } catch (err) {
+        console.warn('[EDT] Supabase /meta fallback to memory:', err);
+      }
+    }
+
+    const enseignants = utilisateurs
+      .filter((u) => u.role === ROLES.A2_ENSEIGNANT)
+      .map((u) => sanitizeUser(u));
+
+    const etudiants = utilisateurs
+      .filter((u) => u.role === ROLES.A1_ETUDIANT)
+      .slice(0, 15)
+      .map((u) => sanitizeUser(u));
+
+    const normalizedModules = modules.map((m) => ({
+      ...m,
+      nom: m.nom ?? m.intitule ?? m.code,
+      intitule: m.intitule ?? m.nom ?? m.code,
+    }));
+
+    const normalizedSalles = salles.map((s) => ({
+      ...s,
+      statut_r13: s.statut_r13 ?? s.statut ?? 'DISPONIBLE',
+    }));
+
+    return res.json({
+      departements: depts,
+      groupes,
+      modules: normalizedModules,
+      enseignants,
+      salles: normalizedSalles,
+      etudiants,
     });
   } catch (err) {
     return next(err);
@@ -643,7 +709,11 @@ router.get(
         });
       }
 
-      const seances = (await fetchSeancesByEdt(id)).filter((s) => s.statut !== 'ANNULEE');
+      const rawSeances = (await fetchSeancesByEdt(id)).filter((s) => s.statut !== 'ANNULEE');
+      const seances =
+        req.user?.role === ROLES.A2_ENSEIGNANT
+          ? rawSeances.filter((s) => s.enseignant_id === req.user?.id)
+          : rawSeances;
 
       let modulesList: CourseModule[] = store.modules;
       let groupesList: Groupe[] = store.groupes;

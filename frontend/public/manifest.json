@@ -1,0 +1,23 @@
+{
+  "name": "إطار | Ittar — UBMA PUI R2 Pédagogie",
+  "short_name": "إطار · Ittar",
+  "description": "منصة التأطير البيداغوجي الذكي لجامعة باجي مختار - عنابة",
+  "start_url": "/portal",
+  "display": "standalone",
+  "background_color": "#FFFFFF",
+  "theme_color": "#00752E",
+  "lang": "ar",
+  "dir": "rtl",
+  "icons": [
+    {
+      "src": "/brand/ittar-mark.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    },
+    {
+      "src": "/ubma-logo.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

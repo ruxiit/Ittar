@@ -263,6 +263,8 @@ router.get('/', authenticateJWT, async (req: Request, res: Response, next: NextF
     const groupeId = typeof req.query.groupe_id === 'string' ? req.query.groupe_id.trim() : '';
     const enseignantId =
       typeof req.query.enseignant_id === 'string' ? req.query.enseignant_id.trim() : '';
+    const effectiveEnseignantId =
+      req.user?.role === ROLES.A2_ENSEIGNANT ? req.user.id : enseignantId;
     const moduleId = typeof req.query.module_id === 'string' ? req.query.module_id.trim() : '';
     const jourSemaine =
       typeof req.query.jour_semaine === 'string' ? req.query.jour_semaine.trim().toUpperCase() : '';
@@ -273,7 +275,7 @@ router.get('/', authenticateJWT, async (req: Request, res: Response, next: NextF
     const filtered = allSeances.filter((s) => {
       if (edtId && getSeanceEdtId(s) !== edtId) return false;
       if (groupeId && s.groupe_id !== groupeId) return false;
-      if (enseignantId && s.enseignant_id !== enseignantId) return false;
+      if (effectiveEnseignantId && s.enseignant_id !== effectiveEnseignantId) return false;
       if (moduleId && s.module_id !== moduleId) return false;
       if (jourSemaine && (s.jour_semaine ?? '').trim().toUpperCase() !== jourSemaine) return false;
       if (statut && s.statut.toUpperCase() !== statut) return false;

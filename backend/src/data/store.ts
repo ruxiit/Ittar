@@ -90,11 +90,20 @@ const departements: Departement[] = [
   },
 ];
 
-// 3. Groups (30 students each = 90 students total)
+// 3. Groups (30 students each = 90 students total + shared All-Groups section)
 const GRP_INFO_G1_ID = deterministicUuid(3, 1);
 const GRP_INFO_G2_ID = deterministicUuid(3, 2);
 const GRP_MATH_G1_ID = deterministicUuid(3, 3);
+const GRP_INFO_ALL_ID = deterministicUuid(3, 4);
 const groupes: Groupe[] = [
+  {
+    id: GRP_INFO_ALL_ID,
+    departement_id: DEPT_INFO_ID,
+    code: 'TOUS-GROUPES',
+    nom: 'كل الأفواج · Tous les groupes (L3 Info)',
+    niveau: 'L3',
+    effectif_max: 120,
+  },
   {
     id: GRP_INFO_G1_ID,
     departement_id: DEPT_INFO_ID,
