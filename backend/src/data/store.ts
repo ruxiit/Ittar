@@ -4,6 +4,7 @@ import type {
   ChaosState,
   DecisionExclusion,
   DemoPreset,
+  RessourceCommentaire,
   Salle,
   TeacherAbsenceSignal,
   Utilisateur,
@@ -37,6 +38,30 @@ export const chaosState: ChaosState = {
 
 export const progresIdempotencyKeys = new Set<string>();
 
+/** Messages received by the simulated PROGRES test environment (one per idempotency key). */
+export interface ProgresAbsenceMessage {
+  idempotency_key: string;
+  payload: Record<string, unknown>;
+  received_at: string;
+}
+
+/** Outgoing absence cases waiting for a PROGRES retry (PROGRES offline / timeout). */
+export interface ProgresPendingSync {
+  idempotency_key: string;
+  payload: Record<string, unknown>;
+  attempts: number;
+  last_error: string | null;
+  last_attempt_at: string | null;
+  created_at: string;
+}
+
+export const progresAbsenceMessages: ProgresAbsenceMessage[] = [];
+export const progresPendingSyncs = new Map<string, ProgresPendingSync>();
+export const ressource_commentaires: RessourceCommentaire[] = [];
+export const resourceViews = new Map<string, Set<string>>();
+export const resourceDownloads = new Map<string, number>();
+export const resourceDownloaders = new Map<string, Set<string>>();
+
 export const store = {
   facultes: initial.facultes,
   departements: initial.departements,
@@ -59,11 +84,17 @@ export const store = {
   decisions_exclusion,
   ressources: initial.ressources,
   ressource_versions: initial.ressource_versions,
+  ressource_commentaires,
+  resourceViews,
+  resourceDownloads,
+  resourceDownloaders,
   privateFiles: initial.privateFiles,
   audit_logs: initial.audit_logs,
   notifications: initial.notifications,
   chaosState,
   progresIdempotencyKeys,
+  progresAbsenceMessages,
+  progresPendingSyncs,
 };
 
 /**
@@ -92,6 +123,10 @@ export function resetStore(): void {
   store.decisions_exclusion.splice(0, store.decisions_exclusion.length);
   store.ressources.splice(0, store.ressources.length, ...fresh.ressources);
   store.ressource_versions.splice(0, store.ressource_versions.length, ...fresh.ressource_versions);
+  store.ressource_commentaires.splice(0, store.ressource_commentaires.length);
+  store.resourceViews.clear();
+  store.resourceDownloads.clear();
+  store.resourceDownloaders.clear();
   store.privateFiles.clear();
   for (const [k, v] of fresh.privateFiles.entries()) {
     store.privateFiles.set(k, v);
@@ -101,6 +136,8 @@ export function resetStore(): void {
   store.chaosState.r13Offline = false;
   store.chaosState.progresOffline = false;
   store.progresIdempotencyKeys.clear();
+  store.progresAbsenceMessages.splice(0, store.progresAbsenceMessages.length);
+  store.progresPendingSyncs.clear();
 }
 
 export function isSupabaseActive(): boolean {
@@ -193,6 +230,39 @@ export async function getUserGroupIds(userId: string): Promise<string[]> {
   return store.etudiant_groupes
     .filter((eg) => eg.etudiant_id === userId)
     .map((eg) => eg.groupe_id);
+}
+
+export interface EtudiantGroupeLink {
+  etudiant_id: string;
+  groupe_id: string;
+}
+
+/**
+ * Loads every student -> group link in one query (used to scope student pickers
+ * to the group/section of a given séance).
+ */
+export async function loadInscriptionsEtudiantes(): Promise<EtudiantGroupeLink[]> {
+  if (isSupabaseActive() && supabaseAdmin) {
+    try {
+      const { data, error } = await supabaseAdmin
+        .from('inscriptions_etudiants')
+        .select('etudiant_id, groupe_id');
+
+      if (!error && Array.isArray(data) && data.length > 0) {
+        return data as EtudiantGroupeLink[];
+      }
+    } catch (err) {
+      console.warn(
+        '[Store] Supabase loadInscriptionsEtudiantes fallback to memory:',
+        getErrorMessage(err)
+      );
+    }
+  }
+
+  return store.etudiant_groupes.map((eg) => ({
+    etudiant_id: eg.etudiant_id,
+    groupe_id: eg.groupe_id,
+  }));
 }
 
 export async function getUserSectionIds(userId: string, knownGroupIds?: string[]): Promise<string[]> {

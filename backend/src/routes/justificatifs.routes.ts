@@ -13,6 +13,7 @@ import store, {
 } from '../data/store.js';
 import { authenticateJWT, requireRole } from '../middleware/auth.middleware.js';
 import { logAudit } from '../services/audit.service.js';
+import { syncFinalAbsenceCase, type ProgresSyncResult } from '../services/progres.service.js';
 import { isStudentInSeanceSync } from '../services/timetable-scope.service.js';
 import type {
   Departement,
@@ -95,7 +96,7 @@ function safeEqualStrings(a: string, b: string): boolean {
   return timingSafeEqual(bufA, bufB);
 }
 
-async function loadJustificatifs(): Promise<Justificatif[]> {
+export async function loadJustificatifs(): Promise<Justificatif[]> {
   if (isSupabaseActive() && supabaseAdmin) {
     try {
       const { data, error } = await supabaseAdmin
@@ -665,9 +666,11 @@ router.patch(
       }
 
       let linkedSeanceId = existing.seance_id ?? null;
+      let linkedPresenceRef: Presence | null = null;
       if (existing.presence_id) {
         const linkedPresence = await findPresenceById(existing.presence_id);
         if (linkedPresence) {
+          linkedPresenceRef = linkedPresence;
           linkedSeanceId = linkedSeanceId ?? linkedPresence.seance_id;
           if (normalizedDecision === 'ACCEPTE') {
             linkedPresence.statut = 'JUSTIFIE';
@@ -694,14 +697,37 @@ router.patch(
       }
 
       let absenceStats: AbsenceStats | null = null;
+      let linkedSeanceRef: Seance | null = null;
       if (linkedSeanceId) {
         const seance = await findSeanceById(linkedSeanceId);
         if (seance) {
+          linkedSeanceRef = seance;
           absenceStats = await recalculateModuleAbsenceAndAlert(
             existing.etudiant_id,
             seance.module_id
           );
         }
+      }
+
+      let progresSync: ProgresSyncResult | null = null;
+      if (normalizedDecision === 'REFUSE' && linkedPresenceRef) {
+        const mod = linkedSeanceRef
+          ? store.modules.find((m) => m.id === linkedSeanceRef.module_id)
+          : undefined;
+        progresSync = await syncFinalAbsenceCase({
+          presenceId: linkedPresenceRef.id,
+          statut: linkedPresenceRef.statut,
+          source: 'M2_JUSTIFICATIF_REFUSE',
+          etudiantId: existing.etudiant_id,
+          etudiantMatricule: student?.matricule ?? null,
+          etudiantNom: student?.nom_complet ?? null,
+          moduleId: linkedSeanceRef?.module_id ?? '',
+          moduleCode: mod?.code ?? null,
+          seanceId: linkedSeanceRef?.id ?? linkedPresenceRef.seance_id,
+          dateSeance: linkedSeanceRef?.date_seance ?? null,
+          creneauHoraire: linkedSeanceRef?.creneau_horaire ?? null,
+          motifDecision: commentaireDecision || existing.motif,
+        });
       }
 
       if (student) {
@@ -740,6 +766,7 @@ router.patch(
       return res.status(200).json({
         justificatif: enrichJustificatif(existing, ctx),
         absenceStats,
+        progresSync,
       });
     } catch (err) {
       return next(err);

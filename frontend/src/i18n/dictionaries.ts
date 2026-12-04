@@ -2,7 +2,15 @@ export type Lang = 'ar' | 'fr' | 'en';
 
 export type DemoPreset = 'N1' | 'A2' | 'A1_G1' | 'A1_G2' | 'N2';
 
-export type PortalTabId = 'timetable' | 'attendance' | 'resources' | 'progres' | 'audit';
+export type PortalTabId =
+  | 'timetable'
+  | 'attendance'
+  | 'resources'
+  | 'progres'
+  | 'audit'
+  | 'wishes'
+  | 'supervision'
+  | 'cv';
 
 export interface Dictionary {
   meta: {
@@ -559,6 +567,9 @@ export const dictionaries: Record<Lang, Dictionary> = {
         resources: 'الموارد المحمية (M3)',
         progres: 'PROGRES قراءة فقط',
         audit: 'الإقصاء والتدقيق',
+        wishes: 'بطاقة الرغبات والأعباء',
+        supervision: 'تأطير المذكرات',
+        cv: 'السيرة الأكاديمية وORCID',
       },
       roles: {
         N1: {
@@ -941,6 +952,9 @@ export const dictionaries: Record<Lang, Dictionary> = {
         resources: 'Ressources (M3)',
         progres: 'PROGRES Lecture Seule',
         audit: 'Exclusions & Audit',
+        wishes: 'Vœux & Charges',
+        supervision: 'Mémoires & Thèses',
+        cv: 'CV Académique & ORCID',
       },
       roles: {
         N1: {
@@ -1323,6 +1337,9 @@ export const dictionaries: Record<Lang, Dictionary> = {
         resources: 'Resources (M3)',
         progres: 'PROGRES Read-Only',
         audit: 'Exclusions & Audit',
+        wishes: 'Wishes & Workload',
+        supervision: 'Thesis Supervision',
+        cv: 'Academic CV & ORCID',
       },
       roles: {
         N1: {

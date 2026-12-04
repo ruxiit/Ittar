@@ -5,12 +5,16 @@ import {
   CheckCircle2,
   Clock,
   Download,
+  Eye,
   FileKey2,
   FilePlus2,
   FileText,
   Layers,
   Lock,
+  MessageSquare,
   RefreshCw,
+  Reply,
+  Send,
   ShieldAlert,
   ShieldCheck,
   ShieldX,
@@ -19,6 +23,7 @@ import {
 import { useLanguage } from '@/i18n/LanguageProvider';
 import type { Lang } from '@/i18n/dictionaries';
 import { ApiError, apiDownloadBlob, apiRequest } from '@/lib/api';
+import { accessFor, permissionsFor } from '@/lib/rbac';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 
 export interface M3ResourcesPanelProps {
@@ -48,9 +53,30 @@ interface ResourceItem {
   type_ressource: string;
   version_courante: number;
   nombre_telechargements: number;
+  nombre_vues_uniques?: number;
+  total_etudiants_inscrits?: number;
+  taux_visualisation_pct?: number;
+  nombre_commentaires?: number;
   enrolled: boolean;
   protectedDownloadEndpoint: string;
   versions: ResourceVersionItem[];
+}
+
+interface ResourceCommentItem {
+  id: string;
+  ressource_id: string;
+  parent_id: string | null;
+  auteur_id: string;
+  auteur_nom: string;
+  auteur_role: string | null;
+  is_teacher: boolean;
+  contenu: string;
+  created_at: string;
+}
+
+interface ResourceCommentsResponse {
+  count: number;
+  comments: ResourceCommentItem[];
 }
 
 interface ResourcesListResponse {
@@ -163,6 +189,7 @@ const COPY: Record<
     emptyState: string;
     loading: string;
     createTitle: string;
+  readOnlyNotice: string;
     moduleField: string;
     titleField: string;
     titlePlaceholder: string;
@@ -211,6 +238,8 @@ const COPY: Record<
     emptyState: 'لا توجد موارد متاحة لهذا المقياس حالياً.',
     loading: 'جاري تحميل الموارد المحمية...',
     createTitle: 'نشر مورد بيداغوجي جديد (الإصدار v1)',
+    readOnlyNotice:
+      'أنت في وضع القراءة فقط: لا يمكنك نشر موارد أو إضافة إصدارات جديدة. النشر متاح للأستاذ فقط.',
     moduleField: 'المقياس',
     titleField: 'عنوان المورد',
     titlePlaceholder: 'مثال: محاضرة 04 — التوافق الموزع',
@@ -258,6 +287,8 @@ const COPY: Record<
     emptyState: 'Aucune ressource trouvée pour ce filtre.',
     loading: 'Chargement des ressources protégées...',
     createTitle: 'Publier une nouvelle ressource protégée (v1)',
+    readOnlyNotice:
+      'Mode lecture seule : la publication et l’ajout de versions sont réservés à l’enseignant.',
     moduleField: 'Module',
     titleField: 'Titre',
     titlePlaceholder: 'Ex : Cours 04 — Consensus Distribué',
@@ -305,6 +336,8 @@ const COPY: Record<
     emptyState: 'No resources available for this filter.',
     loading: 'Loading protected resources...',
     createTitle: 'Publish New Protected Resource (v1)',
+    readOnlyNotice:
+      'Read-only mode: publishing and version uploads are reserved to teachers.',
     moduleField: 'Module',
     titleField: 'Title',
     titlePlaceholder: 'e.g. Lecture 04 — Distributed Consensus',
@@ -332,7 +365,10 @@ export function M3ResourcesPanel({ userId, userRole }: M3ResourcesPanelProps) {
   const stored = useMemo(() => readStoredUser(), []);
   const effectiveUserId = userId || stored.id || '';
   const effectiveRole = normalizeRole(userRole || stored.role);
-  const canCreate = effectiveRole === 'A2_ENSEIGNANT' || effectiveRole === 'N1_CHEF_DEPT';
+  // Authorship of resources belongs to teachers only (CDC v6): N1/N2/N3 have a
+  // read-only access to the resources module.
+  const canCreate = permissionsFor(effectiveRole).canManageResources;
+  const isReadOnly = accessFor(effectiveRole, 'resources') === 'read';
   const isStudent = effectiveRole === 'A1_ETUDIANT';
 
   const [resources, setResources] = useState<ResourceItem[]>([]);
@@ -376,6 +412,18 @@ export function M3ResourcesPanel({ userId, userRole }: M3ResourcesPanelProps) {
   const [versionNote, setVersionNote] = useState('');
   const [versionFile, setVersionFile] = useState<File | null>(null);
   const [uploadingVersion, setUploadingVersion] = useState(false);
+
+  // R-06: E-learning comments & replies per resource
+  const [openCommentsId, setOpenCommentsId] = useState<string | null>(null);
+  const [commentsByResource, setCommentsByResource] = useState<
+    Record<string, ResourceCommentItem[]>
+  >({});
+  const [commentsLoadingId, setCommentsLoadingId] = useState<string | null>(null);
+  const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({});
+  const [replyTargetByResource, setReplyTargetByResource] = useState<
+    Record<string, ResourceCommentItem | null>
+  >({});
+  const [postingCommentId, setPostingCommentId] = useState<string | null>(null);
 
   const fetchResources = useCallback(async () => {
     try {
@@ -532,6 +580,61 @@ export function M3ResourcesPanel({ userId, userRole }: M3ResourcesPanelProps) {
     }
   }
 
+  async function loadComments(resourceId: string) {
+    setCommentsLoadingId(resourceId);
+    try {
+      const data = await apiRequest<ResourceCommentsResponse>(
+        `/resources/${encodeURIComponent(resourceId)}/comments`
+      );
+      setCommentsByResource((prev) => ({
+        ...prev,
+        [resourceId]: Array.isArray(data?.comments) ? data.comments : [],
+      }));
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 403) {
+        setErrorBanner(err.message);
+      }
+    } finally {
+      setCommentsLoadingId(null);
+    }
+  }
+
+  function handleToggleComments(resource: ResourceItem) {
+    if (openCommentsId === resource.id) {
+      setOpenCommentsId(null);
+      return;
+    }
+    setOpenCommentsId(resource.id);
+    void loadComments(resource.id);
+  }
+
+  async function handlePostComment(e: React.FormEvent, resourceId: string) {
+    e.preventDefault();
+    const content = (commentDrafts[resourceId] ?? '').trim();
+    if (!content) return;
+
+    const replyTarget = replyTargetByResource[resourceId] ?? null;
+    setPostingCommentId(resourceId);
+    setErrorBanner(null);
+
+    try {
+      await apiRequest(`/resources/${encodeURIComponent(resourceId)}/comments`, {
+        method: 'POST',
+        body: JSON.stringify({
+          contenu: content,
+          parent_id: replyTarget ? replyTarget.id : null,
+        }),
+      });
+      setCommentDrafts((prev) => ({ ...prev, [resourceId]: '' }));
+      setReplyTargetByResource((prev) => ({ ...prev, [resourceId]: null }));
+      await Promise.all([loadComments(resourceId), fetchResources()]);
+    } catch (err) {
+      setErrorBanner(err instanceof ApiError ? err.message : c.errorGeneric);
+    } finally {
+      setPostingCommentId(null);
+    }
+  }
+
   async function handleAddVersion(e: React.FormEvent, resourceId: string) {
     e.preventDefault();
     setUploadingVersion(true);
@@ -565,7 +668,7 @@ export function M3ResourcesPanel({ userId, userRole }: M3ResourcesPanelProps) {
   }
 
   function canAppendVersion(resource: ResourceItem): boolean {
-    if (effectiveRole === 'N1_CHEF_DEPT') return true;
+    if (!canCreate) return false;
     if (effectiveRole === 'A2_ENSEIGNANT') {
       return !effectiveUserId || resource.enseignant_id === effectiveUserId;
     }
@@ -612,6 +715,13 @@ export function M3ResourcesPanel({ userId, userRole }: M3ResourcesPanelProps) {
           )}
         </div>
       </div>
+
+      {isReadOnly && (
+        <div className="mt-4 flex items-start gap-2 rounded-2xl border border-[#D97706]/25 bg-[#FEF3C7] p-3.5 text-xs font-medium text-[#92400E]">
+          <Lock className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>{c.readOnlyNotice}</span>
+        </div>
+      )}
 
       {/* 403 Forbidden Banner */}
       {forbiddenBanner && (
@@ -897,6 +1007,18 @@ export function M3ResourcesPanel({ userId, userRole }: M3ResourcesPanelProps) {
                       <span className="font-mono">
                         {c.downloadsLabel}: {res.nombre_telechargements}
                       </span>
+                      {!isStudent && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[#EAF6EE] px-2 py-0.5 font-mono text-[10px] font-semibold text-[#00752E]">
+                          <Eye className="h-3 w-3" />
+                          <span>
+                            {lang === 'ar'
+                              ? `نسبة المشاهدة: ${res.taux_visualisation_pct ?? 0}% (${res.nombre_vues_uniques ?? 0}/${res.total_etudiants_inscrits ?? 0})`
+                              : lang === 'fr'
+                                ? `Vues: ${res.taux_visualisation_pct ?? 0}% (${res.nombre_vues_uniques ?? 0}/${res.total_etudiants_inscrits ?? 0})`
+                                : `View rate: ${res.taux_visualisation_pct ?? 0}% (${res.nombre_vues_uniques ?? 0}/${res.total_etudiants_inscrits ?? 0})`}
+                          </span>
+                        </span>
+                      )}
                     </div>
                   </div>
 
@@ -940,6 +1062,28 @@ export function M3ResourcesPanel({ userId, userRole }: M3ResourcesPanelProps) {
                       >
                         <Download className="h-3.5 w-3.5" />
                         <span>{isDownloading ? c.requestingBtn : c.downloadBtn}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleToggleComments(res)}
+                        className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-2 text-xs font-medium transition-colors cursor-pointer ${
+                          openCommentsId === res.id
+                            ? 'border-[#00752E] bg-[#EAF6EE] text-[#00752E]'
+                            : 'border-[#E5E5EA] bg-white text-[#1D1D1F] hover:border-[#00752E]/40'
+                        }`}
+                      >
+                        <MessageSquare className="h-3.5 w-3.5" />
+                        <span>
+                          {lang === 'ar'
+                            ? 'التعليقات'
+                            : lang === 'fr'
+                              ? 'Commentaires'
+                              : 'Comments'}
+                        </span>
+                        <span className="rounded-full bg-[#F5F5F7] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#1D1D1F]">
+                          {res.nombre_commentaires ?? 0}
+                        </span>
                       </button>
 
                       {canAppendVersion(res) && (
@@ -1019,6 +1163,258 @@ export function M3ResourcesPanel({ userId, userRole }: M3ResourcesPanelProps) {
                       </button>
                     </div>
                   </form>
+                )}
+
+                {/* R-06: E-learning Threaded Comments & Replies */}
+                {openCommentsId === res.id && (
+                  <div className="mt-3 rounded-xl border border-[#E5E5EA] bg-white p-3.5 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 text-xs font-bold text-[#1D1D1F]">
+                        <MessageSquare className="h-3.5 w-3.5 text-[#00752E]" />
+                        <span>
+                          {lang === 'ar'
+                            ? 'النقاش والأسئلة حول الملف (e-Learning)'
+                            : lang === 'fr'
+                              ? 'Questions & Réponses sur la ressource'
+                              : 'Resource Q&A & Discussion'}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void loadComments(res.id)}
+                        className="text-[11px] font-medium text-[#6E6E73] hover:text-[#00752E] cursor-pointer"
+                      >
+                        {c.refresh}
+                      </button>
+                    </div>
+
+                    {commentsLoadingId === res.id ? (
+                      <div className="py-3 text-center text-xs text-[#6E6E73]">{c.loading}</div>
+                    ) : (() => {
+                      const allComments = commentsByResource[res.id] ?? [];
+                      const rootComments = allComments.filter((cm) => !cm.parent_id);
+                      const repliesByParent = new Map<string, ResourceCommentItem[]>();
+                      for (const cm of allComments) {
+                        if (cm.parent_id) {
+                          const list = repliesByParent.get(cm.parent_id) ?? [];
+                          list.push(cm);
+                          repliesByParent.set(cm.parent_id, list);
+                        }
+                      }
+                      const canPostComment =
+                        effectiveRole === 'A2_ENSEIGNANT' || (isStudent && res.enrolled);
+                      const replyTarget = replyTargetByResource[res.id] ?? null;
+
+                      return (
+                        <>
+                          {rootComments.length === 0 ? (
+                            <div className="rounded-lg bg-[#F5F5F7] px-3 py-2.5 text-xs text-[#6E6E73]">
+                              {lang === 'ar'
+                                ? 'لا توجد تعليقات بعد. ابدأ بطرح سؤال أو ملاحظة حول هذا الملف.'
+                                : lang === 'fr'
+                                  ? 'Aucun commentaire pour le moment. Posez une question sur ce support.'
+                                  : 'No comments yet. Start by asking a question about this file.'}
+                            </div>
+                          ) : (
+                            <div className="space-y-2.5">
+                              {rootComments.map((root) => {
+                                const replies = repliesByParent.get(root.id) ?? [];
+                                return (
+                                  <div
+                                    key={root.id}
+                                    className="rounded-xl border border-[#E5E5EA] bg-[#FBFBFD] p-3 space-y-2"
+                                  >
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <div className="flex items-center gap-1.5 text-xs">
+                                        <span className="font-bold text-[#1D1D1F]">
+                                          {root.auteur_nom}
+                                        </span>
+                                        <span
+                                          className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold ${
+                                            root.is_teacher
+                                              ? 'bg-[#EAF6EE] text-[#00752E]'
+                                              : 'bg-[#F5F5F7] text-[#6E6E73]'
+                                          }`}
+                                        >
+                                          {root.is_teacher
+                                            ? lang === 'ar'
+                                              ? 'أستاذ'
+                                              : lang === 'fr'
+                                                ? 'Enseignant'
+                                                : 'Teacher'
+                                            : lang === 'ar'
+                                              ? 'طالب'
+                                              : lang === 'fr'
+                                                ? 'Étudiant'
+                                                : 'Student'}
+                                        </span>
+                                      </div>
+                                      <span className="font-mono text-[10px] text-[#6E6E73]">
+                                        {formatShortDate(root.created_at, lang)}
+                                      </span>
+                                    </div>
+
+                                    <p className="text-xs leading-relaxed text-[#1D1D1F]">
+                                      {root.contenu}
+                                    </p>
+
+                                    {canPostComment && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setReplyTargetByResource((prev) => ({
+                                            ...prev,
+                                            [res.id]:
+                                              replyTarget?.id === root.id ? null : root,
+                                          }))
+                                        }
+                                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#00752E] hover:underline cursor-pointer"
+                                      >
+                                        <Reply className="h-3 w-3" />
+                                        <span>
+                                          {lang === 'ar'
+                                            ? 'رد'
+                                            : lang === 'fr'
+                                              ? 'Répondre'
+                                              : 'Reply'}
+                                        </span>
+                                      </button>
+                                    )}
+
+                                    {replies.length > 0 && (
+                                      <div className="mt-2 space-y-2 border-s-2 border-[#00752E]/30 ps-3">
+                                        {replies.map((rep) => (
+                                          <div
+                                            key={rep.id}
+                                            className="rounded-lg border border-[#E5E5EA] bg-white p-2.5 space-y-1"
+                                          >
+                                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                              <div className="flex items-center gap-1.5 text-[11px]">
+                                                <span className="font-bold text-[#1D1D1F]">
+                                                  {rep.auteur_nom}
+                                                </span>
+                                                <span
+                                                  className={`rounded-full px-1.5 py-0.5 font-mono text-[9px] font-semibold ${
+                                                    rep.is_teacher
+                                                      ? 'bg-[#EAF6EE] text-[#00752E]'
+                                                      : 'bg-[#F5F5F7] text-[#6E6E73]'
+                                                  }`}
+                                                >
+                                                  {rep.is_teacher
+                                                    ? lang === 'ar'
+                                                      ? 'أستاذ'
+                                                      : lang === 'fr'
+                                                        ? 'Enseignant'
+                                                        : 'Teacher'
+                                                    : lang === 'ar'
+                                                      ? 'طالب'
+                                                      : lang === 'fr'
+                                                        ? 'Étudiant'
+                                                        : 'Student'}
+                                                </span>
+                                              </div>
+                                              <span className="font-mono text-[10px] text-[#6E6E73]">
+                                                {formatShortDate(rep.created_at, lang)}
+                                              </span>
+                                            </div>
+                                            <p className="text-xs leading-relaxed text-[#1D1D1F]">
+                                              {rep.contenu}
+                                            </p>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+
+                          {canPostComment ? (
+                            <form
+                              onSubmit={(e) => void handlePostComment(e, res.id)}
+                              className="space-y-2 pt-1"
+                            >
+                              {replyTarget && (
+                                <div className="flex items-center justify-between rounded-lg bg-[#EAF6EE] px-2.5 py-1.5 text-[11px] text-[#00752E]">
+                                  <span className="truncate">
+                                    {lang === 'ar'
+                                      ? `الرد على ${replyTarget.auteur_nom}: "${replyTarget.contenu.slice(0, 60)}"`
+                                      : lang === 'fr'
+                                        ? `Réponse à ${replyTarget.auteur_nom} : "${replyTarget.contenu.slice(0, 60)}"`
+                                        : `Replying to ${replyTarget.auteur_nom}: "${replyTarget.contenu.slice(0, 60)}"`}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setReplyTargetByResource((prev) => ({
+                                        ...prev,
+                                        [res.id]: null,
+                                      }))
+                                    }
+                                    className="ms-2 font-bold cursor-pointer"
+                                  >
+                                    ×
+                                  </button>
+                                </div>
+                              )}
+                              <div className="flex gap-2">
+                                <input
+                                  type="text"
+                                  value={commentDrafts[res.id] ?? ''}
+                                  onChange={(e) =>
+                                    setCommentDrafts((prev) => ({
+                                      ...prev,
+                                      [res.id]: e.target.value,
+                                    }))
+                                  }
+                                  placeholder={
+                                    replyTarget
+                                      ? lang === 'ar'
+                                        ? 'اكتب ردك هنا...'
+                                        : lang === 'fr'
+                                          ? 'Écrire votre réponse...'
+                                          : 'Write your reply...'
+                                      : lang === 'ar'
+                                        ? 'اكتب تعليقاً أو سؤالاً حول هذا الملف...'
+                                        : lang === 'fr'
+                                          ? 'Poser une question ou commenter ce support...'
+                                          : 'Ask a question or comment on this file...'
+                                  }
+                                  className="min-w-0 flex-1 rounded-xl border border-[#E5E5EA] bg-[#FBFBFD] px-3 py-2 text-xs text-[#1D1D1F] placeholder:text-[#6E6E73] focus:border-[#00752E] focus:outline-none"
+                                />
+                                <button
+                                  type="submit"
+                                  disabled={
+                                    postingCommentId === res.id ||
+                                    !(commentDrafts[res.id] ?? '').trim()
+                                  }
+                                  className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-[#00752E] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#005C24] cursor-pointer disabled:opacity-50"
+                                >
+                                  <Send className="h-3.5 w-3.5" />
+                                  <span>
+                                    {lang === 'ar'
+                                      ? 'إرسال'
+                                      : lang === 'fr'
+                                        ? 'Envoyer'
+                                        : 'Send'}
+                                  </span>
+                                </button>
+                              </div>
+                            </form>
+                          ) : isStudent && !res.enrolled ? (
+                            <div className="rounded-lg bg-[#FDECEB] px-3 py-2 text-[11px] font-medium text-[#AC1300]">
+                              {lang === 'ar'
+                                ? 'التعليق متاح فقط للطلبة المسجلين في هذا المقياس.'
+                                : lang === 'fr'
+                                  ? 'Seuls les étudiants inscrits à ce module peuvent commenter.'
+                                  : 'Only students enrolled in this module can comment.'}
+                            </div>
+                          ) : null}
+                        </>
+                      );
+                    })()}
+                  </div>
                 )}
               </article>
             );

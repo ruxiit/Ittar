@@ -1,7 +1,38 @@
 import { spawn } from 'node:child_process';
+import net from 'node:net';
 
 const isWindows = process.platform === 'win32';
 const npmCmd = isWindows ? 'npm.cmd' : 'npm';
+
+const DEFAULT_BACKEND_PORT = 5000;
+const DEFAULT_FRONTEND_PORT = 3000;
+const PORT_SCAN_LIMIT = 50;
+
+/**
+ * Resolves true when nothing is listening on the given port.
+ * Both IPv4 and IPv6 are probed because Node/Express may bind either one.
+ */
+function isPortFree(port) {
+  const probe = (host) =>
+    new Promise((resolve) => {
+      const server = net.createServer();
+      server.unref();
+      server.once('error', () => resolve(false));
+      server.once('listening', () => server.close(() => resolve(true)));
+      server.listen({ port, host, exclusive: true });
+    });
+
+  return Promise.all([probe('::'), probe('0.0.0.0')]).then((results) =>
+    results.every(Boolean)
+  );
+}
+
+async function findFreePort(start) {
+  for (let port = start; port < start + PORT_SCAN_LIMIT; port += 1) {
+    if (await isPortFree(port)) return port;
+  }
+  throw new Error(`No free port found in range ${start}-${start + PORT_SCAN_LIMIT - 1}`);
+}
 
 function prefixStream(stream, label, target) {
   let buffer = '';
@@ -22,10 +53,11 @@ function prefixStream(stream, label, target) {
   });
 }
 
-function startService(name, args) {
+function startService(name, args, env = {}) {
   const child = spawn(npmCmd, args, {
     stdio: ['inherit', 'pipe', 'pipe'],
     shell: isWindows,
+    env: { ...process.env, ...env },
   });
 
   if (child.stdout) prefixStream(child.stdout, name, process.stdout);
@@ -34,8 +66,20 @@ function startService(name, args) {
   return child;
 }
 
-const backend = startService('backend', ['--prefix', 'backend', 'run', 'dev']);
-const frontend = startService('frontend', ['--prefix', 'frontend', 'run', 'dev']);
+const backendPort = await findFreePort(DEFAULT_BACKEND_PORT);
+const frontendPort = await findFreePort(DEFAULT_FRONTEND_PORT);
+
+console.log(`[dev] Backend  : http://localhost:${backendPort}`);
+console.log(`[dev] Frontend : http://localhost:${frontendPort}`);
+console.log(`[dev] Swagger  : http://localhost:${backendPort}/api-docs`);
+
+const backend = startService('backend', ['--prefix', 'backend', 'run', 'dev'], {
+  PORT: String(backendPort),
+});
+const frontend = startService('frontend', ['--prefix', 'frontend', 'run', 'dev'], {
+  PORT: String(frontendPort),
+  NEXT_PUBLIC_API_BASE_URL: `http://localhost:${backendPort}/api`,
+});
 
 let shuttingDown = false;
 
