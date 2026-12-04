@@ -231,9 +231,11 @@ router.post(
           error: "Accès refusé : vous ne pouvez demander un rattrapage que pour vos propres séances",
         });
       }
-      if (orig.statut !== 'PUBLIEE' && orig.statut !== 'RATTRAPAGE') {
+      if (orig.archivee || (orig.statut !== 'PUBLIEE' && orig.statut !== 'RATTRAPAGE')) {
         return res.status(400).json({
-          error: 'La séance doit être publiée avant de demander un rattrapage ou remplacement',
+          error: orig.archivee
+            ? 'Cette séance appartient à une version archivée de l’emploi du temps'
+            : 'La séance doit être publiée avant de demander un rattrapage ou remplacement',
         });
       }
 

@@ -77,9 +77,12 @@ export async function updateRoomStatusAndHandleMaintenance(params: {
 
   if (params.nextStatus === 'MAINTENANCE' || params.nextStatus === 'INDISPONIBLE') {
     const ctx = await loadTimetableContext();
-    const affectedSeances = ctx.seances.filter(
-      (s) => s.statut !== 'ANNULEE' && (s.salle_code ?? '').trim().toUpperCase() === normCode
-    );
+    const affectedSeances = ctx.seances.filter((s) => {
+      if (s.statut === 'ANNULEE' || s.archivee) return false;
+      const edt = ctx.maps.edts.get(s.emploi_du_temps_id ?? s.emploi_id ?? '');
+      if (edt?.statut === 'ARCHIVE') return false;
+      return (s.salle_code ?? '').trim().toUpperCase() === normCode;
+    });
 
     if (affectedSeances.length > 0) {
       const reason =
@@ -234,7 +237,12 @@ export async function updateRoomStatusAndHandleMaintenance(params: {
   } else if (params.nextStatus === 'DISPONIBLE') {
     const ctx = await loadTimetableContext();
     const affectedIds = ctx.seances
-      .filter((s) => s.statut !== 'ANNULEE' && (s.salle_code ?? '').trim().toUpperCase() === normCode)
+      .filter((s) => {
+        if (s.statut === 'ANNULEE' || s.archivee) return false;
+        const edt = ctx.maps.edts.get(s.emploi_du_temps_id ?? s.emploi_id ?? '');
+        if (edt?.statut === 'ARCHIVE') return false;
+        return (s.salle_code ?? '').trim().toUpperCase() === normCode;
+      })
       .map((s) => s.id);
 
     if (affectedIds.length > 0) {

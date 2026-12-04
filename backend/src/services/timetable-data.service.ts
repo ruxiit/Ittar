@@ -115,6 +115,7 @@ export async function loadTimetableContext(): Promise<FullTimetableContext> {
           ...e,
           section_id: e.section_id ?? fb?.section_id,
           periode: e.periode ?? fb?.periode ?? 'AUTOMNE',
+          replaces_edt_id: e.replaces_edt_id ?? fb?.replaces_edt_id ?? null,
           date_debut: e.date_debut ?? fb?.date_debut ?? null,
           date_fin: e.date_fin ?? fb?.date_fin ?? null,
         };
@@ -128,6 +129,7 @@ export async function loadTimetableContext(): Promise<FullTimetableContext> {
           ...s,
           section_id: s.section_id ?? fb?.section_id ?? '',
           groupe_id: s.groupe_id !== undefined ? s.groupe_id : (fb?.groupe_id ?? null),
+          archivee: s.archivee ?? fb?.archivee ?? false,
         };
       });
     }

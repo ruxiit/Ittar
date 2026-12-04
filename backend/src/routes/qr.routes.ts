@@ -111,8 +111,9 @@ router.post(
 
       if (!isSeancePublished(seance)) {
         return res.status(403).json({
-          error:
-            seance.statut === 'ANNULEE'
+          error: seance.archivee
+            ? 'Impossible de démarrer un QR Code : cette séance appartient à une version archivée'
+            : seance.statut === 'ANNULEE'
               ? 'Impossible de démarrer un QR Code sur une séance annulée'
               : "Impossible de démarrer un QR Code : la séance est en brouillon (EDT non publié)",
         });

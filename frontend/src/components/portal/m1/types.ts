@@ -9,6 +9,7 @@ export interface EdtItem {
   annee_universitaire?: string;
   departement_id: string | null;
   section_id?: string | null;
+  replaces_edt_id?: string | null;
   statut: string;
   est_verrouille: boolean;
   departement_nom: string | null;

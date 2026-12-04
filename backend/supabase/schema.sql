@@ -280,6 +280,7 @@ CREATE TABLE IF NOT EXISTS emplois_du_temps (
   section_id UUID REFERENCES sections(id) ON DELETE CASCADE,
   cree_par UUID REFERENCES utilisateurs(id) ON DELETE SET NULL,
   publie_par UUID REFERENCES utilisateurs(id) ON DELETE SET NULL,
+  replaces_edt_id UUID REFERENCES emplois_du_temps(id) ON DELETE SET NULL,
   statut VARCHAR(30) NOT NULL DEFAULT 'BROUILLON' CHECK (statut IN ('BROUILLON', 'PUBLIE', 'ARCHIVE')),
   date_debut DATE,
   date_fin DATE,
@@ -292,6 +293,7 @@ ALTER TABLE emplois_du_temps ADD COLUMN IF NOT EXISTS section_id UUID REFERENCES
 ALTER TABLE emplois_du_temps ADD COLUMN IF NOT EXISTS publie_par UUID REFERENCES utilisateurs(id) ON DELETE SET NULL;
 ALTER TABLE emplois_du_temps ADD COLUMN IF NOT EXISTS date_debut DATE;
 ALTER TABLE emplois_du_temps ADD COLUMN IF NOT EXISTS date_fin DATE;
+ALTER TABLE emplois_du_temps ADD COLUMN IF NOT EXISTS replaces_edt_id UUID REFERENCES emplois_du_temps(id) ON DELETE SET NULL;
 
 -- (10) seances (weekly template per section; groupe_id NULL for section-wide CM)
 CREATE TABLE IF NOT EXISTS seances (
@@ -311,6 +313,7 @@ CREATE TABLE IF NOT EXISTS seances (
   date_seance DATE,
   r13_verifie BOOLEAN NOT NULL DEFAULT TRUE,
   qr_actif BOOLEAN NOT NULL DEFAULT FALSE,
+  archivee BOOLEAN NOT NULL DEFAULT FALSE,
   motif_annulation TEXT,
   seance_origine_id UUID REFERENCES seances(id) ON DELETE SET NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -322,6 +325,7 @@ ALTER TABLE seances ADD COLUMN IF NOT EXISTS heure_debut VARCHAR(10);
 ALTER TABLE seances ADD COLUMN IF NOT EXISTS heure_fin VARCHAR(10);
 ALTER TABLE seances ADD COLUMN IF NOT EXISTS r13_verifie BOOLEAN NOT NULL DEFAULT TRUE;
 ALTER TABLE seances ADD COLUMN IF NOT EXISTS qr_actif BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE seances ADD COLUMN IF NOT EXISTS archivee BOOLEAN NOT NULL DEFAULT FALSE;
 
 -- (10b) seance_occurrences (dated semester instances for attendance & semester view)
 CREATE TABLE IF NOT EXISTS seance_occurrences (
@@ -494,25 +498,36 @@ CREATE TABLE IF NOT EXISTS notifications (
 );
 ALTER TABLE notifications ADD COLUMN IF NOT EXISTS type VARCHAR(50) DEFAULT 'SYSTEME';
 
--- 5. Mandatory Partial Composite Unique Indexes on seances (prevent scheduling conflicts)
+-- 5. Mandatory Partial Composite Unique Indexes on seances & emplois_du_temps
+DROP INDEX IF EXISTS uq_edt_section_semestre_brouillon;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_edt_section_semestre_brouillon
+  ON emplois_du_temps (section_id, LOWER(semestre), annee_universitaire)
+  WHERE statut = 'BROUILLON' AND section_id IS NOT NULL;
+
+DROP INDEX IF EXISTS uq_edt_section_semestre_publie;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_edt_section_semestre_publie
+  ON emplois_du_temps (section_id, LOWER(semestre), annee_universitaire)
+  WHERE statut = 'PUBLIE' AND section_id IS NOT NULL;
+
 DROP INDEX IF EXISTS uq_seance_salle_slot;
 CREATE UNIQUE INDEX IF NOT EXISTS uq_seance_salle_slot
   ON seances (jour_semaine, creneau_horaire, salle_code)
-  WHERE statut != 'ANNULEE';
+  WHERE statut IN ('PUBLIEE', 'RATTRAPAGE') AND archivee = FALSE;
 
 DROP INDEX IF EXISTS uq_seance_enseignant_slot;
 CREATE UNIQUE INDEX IF NOT EXISTS uq_seance_enseignant_slot
   ON seances (jour_semaine, creneau_horaire, enseignant_id)
-  WHERE statut != 'ANNULEE';
+  WHERE statut IN ('PUBLIEE', 'RATTRAPAGE') AND archivee = FALSE;
 
 DROP INDEX IF EXISTS uq_seance_groupe_slot;
 CREATE UNIQUE INDEX IF NOT EXISTS uq_seance_groupe_slot
   ON seances (jour_semaine, creneau_horaire, groupe_id)
-  WHERE statut != 'ANNULEE' AND groupe_id IS NOT NULL;
+  WHERE statut IN ('PUBLIEE', 'RATTRAPAGE') AND archivee = FALSE AND groupe_id IS NOT NULL;
 
+DROP INDEX IF EXISTS uq_seance_section_cm_slot;
 CREATE UNIQUE INDEX IF NOT EXISTS uq_seance_section_cm_slot
   ON seances (jour_semaine, creneau_horaire, section_id)
-  WHERE statut != 'ANNULEE' AND type = 'CM' AND section_id IS NOT NULL;
+  WHERE statut IN ('PUBLIEE', 'RATTRAPAGE') AND archivee = FALSE AND type = 'CM' AND section_id IS NOT NULL;
 
 -- 6. Mandatory & Useful Performance Indexes
 CREATE INDEX IF NOT EXISTS idx_audit_logs_entite

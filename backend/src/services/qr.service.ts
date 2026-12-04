@@ -18,6 +18,74 @@ export interface TokenVerificationResult {
 const windowSeconds = config.auth.qrWindowSeconds;
 const graceSeconds = config.auth.qrGraceSeconds;
 
+interface GraceSecretEntry {
+  secret: string;
+  expiresAtMs: number;
+}
+
+const sessionGraceSecrets = new Map<string, GraceSecretEntry[]>();
+
+/**
+ * Registers a superseded nonce secret in a short grace buffer (default 5s) so simultaneous
+ * classroom scans never fail when the QR rotates immediately after another student scans.
+ */
+export function registerGraceSecret(
+  sessionId: string,
+  oldSecret: string,
+  nowMs: number = Date.now(),
+  graceMs: number = graceSeconds * 1000
+): void {
+  if (!sessionId || !oldSecret) return;
+  const existing = (sessionGraceSecrets.get(sessionId) ?? []).filter(
+    (entry) => entry.expiresAtMs > nowMs
+  );
+  existing.push({ secret: oldSecret, expiresAtMs: nowMs + graceMs });
+  // Keep at most 10 recent rotated secrets per active session
+  sessionGraceSecrets.set(sessionId, existing.slice(-10));
+}
+
+export function clearGraceSecrets(sessionId: string): void {
+  sessionGraceSecrets.delete(sessionId);
+}
+
+/**
+ * Verifies a scanned token against the current session secret (20s window + 5s step grace)
+ * AND any recently rotated secret still within the post-scan grace window.
+ */
+export function verifySessionTokenWithGrace(
+  token: string,
+  seanceId: string,
+  sessionId: string,
+  currentSecret: string,
+  nowMs: number = Date.now()
+): TokenVerificationResult {
+  const primary = verifyRotatingToken(token, seanceId, currentSecret, nowMs);
+  if (primary.valid) {
+    return primary;
+  }
+
+  const graceEntries = sessionGraceSecrets.get(sessionId);
+  if (graceEntries && graceEntries.length > 0) {
+    const activeEntries = graceEntries.filter((entry) => entry.expiresAtMs >= nowMs);
+    if (activeEntries.length !== graceEntries.length) {
+      if (activeEntries.length === 0) {
+        sessionGraceSecrets.delete(sessionId);
+      } else {
+        sessionGraceSecrets.set(sessionId, activeEntries);
+      }
+    }
+
+    for (const entry of activeEntries) {
+      const check = verifyRotatingToken(token, seanceId, entry.secret, nowMs);
+      if (check.valid) {
+        return { valid: true };
+      }
+    }
+  }
+
+  return primary;
+}
+
 /**
  * Generates a cryptographically random hex nonce secret for a QR session.
  */

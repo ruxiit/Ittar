@@ -127,6 +127,7 @@ export function M1TimetablePanel({
   const [newEdtCode, setNewEdtCode] = useState('');
   const [newEdtSectionId, setNewEdtSectionId] = useState('');
   const [newEdtSemestre, setNewEdtSemestre] = useState('S5');
+  const [deleteDraftOpen, setDeleteDraftOpen] = useState(false);
   const [roomsModalOpen, setRoomsModalOpen] = useState(false);
   const [tableSelectedSeance, setTableSelectedSeance] = useState<SeanceItem | null>(null);
 
@@ -222,6 +223,34 @@ export function M1TimetablePanel({
     selectedEdt && (selectedEdt.est_verrouille || selectedEdt.statut === 'PUBLIE')
   );
   const studioEditable = isN1 && !isLocked && Boolean(selectedEdt);
+
+  const existingRevisionDraft = useMemo(() => {
+    if (!selectedEdt || selectedEdt.statut !== 'PUBLIE') return null;
+    return (
+      edts.find(
+        (e) =>
+          e.statut === 'BROUILLON' &&
+          (e.replaces_edt_id === selectedEdt.id ||
+            (Boolean(selectedEdt.section_id) &&
+              e.section_id === selectedEdt.section_id &&
+              (e.semestre ?? '').trim().toLowerCase() ===
+                (selectedEdt.semestre ?? '').trim().toLowerCase()))
+      ) ?? null
+    );
+  }, [edts, selectedEdt]);
+
+  const newEdtConflict = useMemo(() => {
+    const sem = newEdtSemestre.trim().toLowerCase();
+    if (!newEdtSectionId || !sem) return null;
+    return (
+      edts.find(
+        (e) =>
+          e.statut !== 'ARCHIVE' &&
+          e.section_id === newEdtSectionId &&
+          (e.semestre ?? '').trim().toLowerCase() === sem
+      ) ?? null
+    );
+  }, [edts, newEdtSectionId, newEdtSemestre]);
 
   const sectionGroups = useMemo(() => {
     if (!meta) return [];
@@ -352,10 +381,70 @@ export function M1TimetablePanel({
     setTogglingLock(true);
     setBanner(null);
     try {
-      await apiRequest(`/edt/${encodeURIComponent(selectedEdt.id)}/publish`, {
+      const res = await apiRequest<{
+        isUpdate?: boolean;
+        notifiedTeachersCount?: number;
+        notifiedStudentsCount?: number;
+      }>(`/edt/${encodeURIComponent(selectedEdt.id)}/publish`, {
         method: 'PATCH',
       });
-      setBanner({ variant: 'success', message: labels.lockedBadge });
+      setBanner({
+        variant: 'success',
+        message: res.isUpdate ? labels.updatePublishedSuccess : labels.lockedBadge,
+      });
+      triggerRefresh();
+      onDataChanged?.();
+    } catch (err) {
+      showError(err);
+    } finally {
+      setTogglingLock(false);
+    }
+  };
+
+  const handleReviseEdt = async () => {
+    if (!selectedEdt || !isN1 || selectedEdt.statut !== 'PUBLIE') return;
+    setTogglingLock(true);
+    setBanner(null);
+    try {
+      const res = await apiRequest<{ edt: EdtItem; alreadyExisted?: boolean }>(
+        `/edt/${encodeURIComponent(selectedEdt.id)}/revise`,
+        { method: 'POST' }
+      );
+      setEdts((prev) =>
+        prev.some((e) => e.id === res.edt.id)
+          ? prev
+          : [{ ...selectedEdt, ...res.edt, est_verrouille: false }, ...prev]
+      );
+      setSelectedEdtId(res.edt.id);
+      if (!res.alreadyExisted) {
+        setBanner({ variant: 'success', message: labels.draftCreatedSuccess });
+      }
+      triggerRefresh();
+      onDataChanged?.();
+    } catch (err) {
+      showError(err);
+    } finally {
+      setTogglingLock(false);
+    }
+  };
+
+  const handleDeleteDraft = async () => {
+    if (!selectedEdt || !isN1 || isLocked || selectedEdt.statut !== 'BROUILLON') return;
+    setTogglingLock(true);
+    setBanner(null);
+    try {
+      const res = await apiRequest<{ restoredEdtId?: string | null }>(
+        `/edt/${encodeURIComponent(selectedEdt.id)}`,
+        { method: 'DELETE' }
+      );
+      setDeleteDraftOpen(false);
+      if (res.restoredEdtId) {
+        setSelectedEdtId(res.restoredEdtId);
+      } else {
+        const nextEdt = edts.find((e) => e.id !== selectedEdt.id);
+        setSelectedEdtId(nextEdt?.id ?? '');
+      }
+      setBanner({ variant: 'success', message: labels.draftDeletedSuccess });
       triggerRefresh();
       onDataChanged?.();
     } catch (err) {
@@ -633,6 +722,32 @@ export function M1TimetablePanel({
               </button>
             )}
 
+            {isN1 && selectedEdt && !isLocked && selectedEdt.statut === 'BROUILLON' && (
+              <button
+                type="button"
+                disabled={togglingLock}
+                onClick={() => setDeleteDraftOpen(true)}
+                className="inline-flex items-center gap-1 rounded-full bg-[#FDECEB] px-3 py-1.5 text-xs font-semibold text-[#991B1B] hover:bg-[#FAD4D1] disabled:opacity-50"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>{labels.deleteDraftBtn}</span>
+              </button>
+            )}
+
+            {isN1 && selectedEdt && isLocked && (
+              <button
+                type="button"
+                disabled={togglingLock}
+                onClick={() => void handleReviseEdt()}
+                className="inline-flex items-center gap-1.5 rounded-full bg-[#E0F2FE] px-3.5 py-1.5 text-xs font-semibold text-[#0369A1] hover:bg-[#BAE6FD] disabled:opacity-50"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+                <span>
+                  {existingRevisionDraft ? labels.openExistingDraftBtn : labels.editAsDraftBtn}
+                </span>
+              </button>
+            )}
+
             {isN1 && selectedEdt && !isLocked && (
               <button
                 type="button"
@@ -641,7 +756,9 @@ export function M1TimetablePanel({
                 className="inline-flex items-center gap-1.5 rounded-full bg-[#00752E] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#005C24] disabled:opacity-50"
               >
                 <Lock className="h-3.5 w-3.5" />
-                <span>{labels.publishLock}</span>
+                <span>
+                  {selectedEdt.replaces_edt_id ? labels.publishUpdateBtn : labels.publishLock}
+                </span>
               </button>
             )}
 
@@ -866,6 +983,12 @@ export function M1TimetablePanel({
       {r13Offline && isN1 && (
         <div className="rounded-2xl bg-[#FEF3C7] px-4 py-2 text-xs font-medium text-[#92400E] print:hidden">
           {labels.r13DegradedWarning}
+        </div>
+      )}
+
+      {isN1 && selectedEdt && !isLocked && selectedEdt.replaces_edt_id && (
+        <div className="rounded-2xl border border-[#BAE6FD] bg-[#F0F9FF] px-4 py-2 text-xs font-medium text-[#0369A1] print:hidden">
+          {labels.revisionDraftBanner}
         </div>
       )}
 
@@ -1155,11 +1278,21 @@ export function M1TimetablePanel({
               onChange={(e) => setNewEdtSectionId(e.target.value)}
               className="w-full rounded-xl border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-2 text-xs font-semibold text-[#1D1D1F]"
             >
-              {meta.sections.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.nom}
-                </option>
-              ))}
+              {meta.sections.map((s) => {
+                const hasEdt = edts.some(
+                  (ed) =>
+                    ed.statut !== 'ARCHIVE' &&
+                    ed.section_id === s.id &&
+                    (ed.semestre ?? '').trim().toLowerCase() ===
+                      newEdtSemestre.trim().toLowerCase()
+                );
+                return (
+                  <option key={s.id} value={s.id}>
+                    {s.nom}
+                    {hasEdt ? ' ✓' : ''}
+                  </option>
+                );
+              })}
             </select>
             <input
               type="text"
@@ -1169,6 +1302,11 @@ export function M1TimetablePanel({
               placeholder="S5"
               className="w-full rounded-xl border border-[#E5E5EA] bg-[#FBFBFD] px-3 py-2 font-mono text-xs text-[#1D1D1F]"
             />
+            {newEdtConflict && (
+              <p className="rounded-xl bg-[#FEF3C7] px-3 py-2 text-[11px] font-medium text-[#92400E]">
+                {labels.sectionHasEdtHint} ({newEdtConflict.code})
+              </p>
+            )}
             <div className="flex justify-end gap-2 pt-1">
               <button
                 type="button"
@@ -1179,12 +1317,44 @@ export function M1TimetablePanel({
               </button>
               <button
                 type="submit"
-                className="rounded-full bg-[#00752E] px-4 py-1.5 text-xs font-semibold text-white"
+                disabled={Boolean(newEdtConflict)}
+                className="rounded-full bg-[#00752E] px-4 py-1.5 text-xs font-semibold text-white disabled:opacity-45"
               >
                 {labels.createBtn}
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Delete Draft Confirmation Modal (N1) */}
+      {deleteDraftOpen && selectedEdt && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/25 p-4 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md space-y-4 rounded-3xl border border-[#E5E5EA] bg-white p-5 shadow-2xl">
+            <h3 className="text-base font-bold text-[#1D1D1F]">{labels.deleteDraftModalTitle}</h3>
+            <p className="text-xs leading-relaxed text-[#6E6E73]">{labels.deleteDraftModalBody}</p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setDeleteDraftOpen(false)}
+                className="rounded-full bg-[#F5F5F7] px-4 py-1.5 text-xs font-semibold text-[#6E6E73]"
+              >
+                {labels.close}
+              </button>
+              <button
+                type="button"
+                disabled={togglingLock}
+                onClick={() => void handleDeleteDraft()}
+                className="rounded-full bg-[#DC220B] px-4 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+              >
+                {labels.confirmDeleteBtn}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

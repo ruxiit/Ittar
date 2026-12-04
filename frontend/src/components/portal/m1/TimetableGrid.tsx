@@ -335,13 +335,18 @@ export function TimetableGrid({
           </div>
         ) : (
           <div className="hidden w-full min-w-0 flex-col gap-0.5 text-[8.5px] leading-tight print:flex">
-            <div className="flex items-center gap-1">
+            <div className="flex items-center justify-between gap-1">
               <span className={`shrink-0 rounded px-1 py-[1px] text-[7px] font-bold leading-none ${style.pill}`}>
                 {typeLabel}
               </span>
-              <span className="min-w-0 flex-1 truncate font-bold text-[#1D1D1F]">
-                {s.module_code ? `${s.module_code} · ${s.module_nom ?? ''}` : s.module_nom}
-              </span>
+              {s.module_code && s.module_nom && (
+                <span className="shrink-0 font-mono text-[7px] font-semibold text-[#52525B]">
+                  {s.module_code}
+                </span>
+              )}
+            </div>
+            <div className="whitespace-normal break-words font-bold leading-[1.2] text-[#1D1D1F]">
+              {s.module_nom ?? s.module_code}
             </div>
             <div className="flex items-center justify-between gap-1 text-[7.5px] text-[#52525B]">
               <span className="truncate">{s.enseignant_nom}</span>

@@ -158,6 +158,7 @@ export interface EmploiDuTemps {
   section_id?: string;
   cree_par?: string | null;
   publie_par?: string | null;
+  replaces_edt_id?: string | null;
   module_id?: string;
   groupe_id?: string;
   enseignant_id?: string;
@@ -193,6 +194,7 @@ export interface Seance {
   statut: string;
   r13_verifie?: boolean;
   qr_actif?: boolean;
+  archivee?: boolean;
   motif_annulation?: string | null;
   seance_origine_id?: string | null;
   created_at?: string;

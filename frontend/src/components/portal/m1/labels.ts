@@ -40,7 +40,19 @@ export interface M1Labels {
   exportIcs: string;
   printPdf: string;
   publishLock: string;
+  publishUpdateBtn: string;
   unlockEdt: string;
+  editAsDraftBtn: string;
+  openExistingDraftBtn: string;
+  deleteDraftBtn: string;
+  deleteDraftModalTitle: string;
+  deleteDraftModalBody: string;
+  confirmDeleteBtn: string;
+  revisionDraftBanner: string;
+  draftCreatedSuccess: string;
+  draftDeletedSuccess: string;
+  updatePublishedSuccess: string;
+  sectionHasEdtHint: string;
   addSeance: string;
   createEdt: string;
   newEdtTitle: string;
@@ -149,7 +161,23 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
     exportIcs: 'تصدير .ics',
     printPdf: 'طباعة PDF',
     publishLock: 'نشر وقفل',
+    publishUpdateBtn: 'نشر التحديث',
     unlockEdt: 'فتح القفل',
+    editAsDraftBtn: 'تعديل كمسودة',
+    openExistingDraftBtn: 'فتح مسودة التعديل',
+    deleteDraftBtn: 'حذف المسودة',
+    deleteDraftModalTitle: 'تأكيد حذف المسودة',
+    deleteDraftModalBody:
+      'سيتم حذف هذه المسودة وجميع حصصها نهائياً. إذا كانت مسودة تعديل لجدول منشور، فسيبقى الجدول المنشور الأصلي سارياً دون تغيير.',
+    confirmDeleteBtn: 'تأكيد الحذف',
+    revisionDraftBanner:
+      'مسودة تعديل لجدول منشور : جميع التغييرات محفوظة في المسودة ولن تصل للأساتذة والطلبة إلا بعد نشر التحديث.',
+    draftCreatedSuccess:
+      'تم فتح مسودة تعديل للجدول المنشور. يمكنك تعديل الحصص بحرية ثم نشر التحديث.',
+    draftDeletedSuccess: 'تم حذف المسودة بنجاح.',
+    updatePublishedSuccess:
+      'تم نشر التحديث بنجاح وإرسال الإشعارات للأساتذة والطلبة المعنيين.',
+    sectionHasEdtHint: 'هذه الشعبة تملك جدولاً بالفعل لهذا السداسي.',
     addSeance: 'إضافة حصة',
     createEdt: 'جدول جديد',
     newEdtTitle: 'إنشاء جدول لشعبة',
@@ -288,7 +316,23 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
     exportIcs: 'Exporter .ics',
     printPdf: 'PDF',
     publishLock: 'Publier & Verrouiller',
+    publishUpdateBtn: 'Publier la mise à jour',
     unlockEdt: 'Déverrouiller',
+    editAsDraftBtn: 'Modifier en brouillon',
+    openExistingDraftBtn: 'Ouvrir le brouillon',
+    deleteDraftBtn: 'Supprimer le brouillon',
+    deleteDraftModalTitle: 'Supprimer le brouillon ?',
+    deleteDraftModalBody:
+      'Ce brouillon et toutes ses séances seront supprimés définitivement. Si ce brouillon révise un planning publié, l’original reste actif.',
+    confirmDeleteBtn: 'Supprimer',
+    revisionDraftBanner:
+      'Brouillon de mise à jour : vos modifications sont enregistrées ici et ne seront visibles par les enseignants et étudiants qu’après publication.',
+    draftCreatedSuccess:
+      'Brouillon de révision créé. Modifiez les séances librement puis publiez la mise à jour.',
+    draftDeletedSuccess: 'Brouillon supprimé avec succès.',
+    updatePublishedSuccess:
+      'Mise à jour publiée et notifications envoyées aux enseignants et étudiants concernés.',
+    sectionHasEdtHint: 'Cette section possède déjà un emploi du temps pour ce semestre.',
     addSeance: 'Ajouter une séance',
     createEdt: 'Nouveau planning',
     newEdtTitle: 'Nouvel emploi du temps (Section)',
@@ -426,7 +470,23 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
     exportIcs: 'Export .ics',
     printPdf: 'PDF',
     publishLock: 'Publish & Lock',
+    publishUpdateBtn: 'Publish update',
     unlockEdt: 'Unlock',
+    editAsDraftBtn: 'Edit as draft',
+    openExistingDraftBtn: 'Open revision draft',
+    deleteDraftBtn: 'Delete draft',
+    deleteDraftModalTitle: 'Delete draft timetable?',
+    deleteDraftModalBody:
+      'This draft and all its sessions will be permanently deleted. If it revises a published timetable, the original remains active.',
+    confirmDeleteBtn: 'Delete',
+    revisionDraftBanner:
+      'Revision draft: changes are saved here and will only become visible to teachers and students once you publish the update.',
+    draftCreatedSuccess:
+      'Revision draft created. Edit sessions freely and publish the update when ready.',
+    draftDeletedSuccess: 'Draft deleted successfully.',
+    updatePublishedSuccess:
+      'Update published and notifications sent to affected teachers and students.',
+    sectionHasEdtHint: 'This section already has a timetable for this semester.',
     addSeance: 'Add session',
     createEdt: 'New timetable',
     newEdtTitle: 'New Section Timetable',
@@ -657,6 +717,16 @@ export function formatTimetableError(err: unknown, lang: Lang): string {
       lang
     );
     if (single) return single;
+  }
+
+  if (fallbackReasonCode === 'EDT_ALREADY_EXISTS') {
+    if (lang === 'ar') {
+      return 'هذه الشعبة تملك جدولاً بالفعل لهذا السداسي. يمكنك حذف المسودة أو تعديل الجدول المنشور كمسودة.';
+    }
+    if (lang === 'en') {
+      return 'This section already has a timetable for this semester. Delete the draft or edit the published timetable as a draft.';
+    }
+    return 'Cette section possède déjà un emploi du temps pour ce semestre. Supprimez le brouillon ou modifiez le planning publié en brouillon.';
   }
 
   if (fallbackReasonCode === 'MAINTENANCE' || /maintenance\s*\(r13\)/i.test(rawMessage)) {

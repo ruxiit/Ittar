@@ -337,7 +337,7 @@ export async function computeModuleAbsenceStats(
   const thresholdPct = mod?.seuil_absence_pct ?? 20;
 
   const allModuleSeances = seancesList.filter(
-    (s) => s.module_id === moduleId && isSeancePublished(s)
+    (s) => s.module_id === moduleId && (s.statut === 'PUBLIEE' || s.statut === 'RATTRAPAGE')
   );
   const scopedSeances =
     groupIds.length > 0
@@ -345,6 +345,7 @@ export async function computeModuleAbsenceStats(
       : allModuleSeances;
 
   const moduleSeances = scopedSeances.length > 0 ? scopedSeances : allModuleSeances;
+  const activeModuleSeances = moduleSeances.filter((s) => !s.archivee);
   const scopedSeanceIds = new Set(moduleSeances.map((s) => s.id));
   const allModuleSeanceIds = new Set(allModuleSeances.map((s) => s.id));
 
@@ -366,7 +367,7 @@ export async function computeModuleAbsenceStats(
 
   const totalSeances = Math.max(
     elapsedOccurrences.length,
-    moduleSeances.length,
+    activeModuleSeances.length,
     studentModulePresences.length,
     1
   );
@@ -586,8 +587,9 @@ router.post(
 
       if (!isSeancePublished(seance)) {
         return res.status(403).json({
-          error:
-            seance.statut === 'ANNULEE'
+          error: seance.archivee
+            ? 'Séance archivée : prise de présence impossible'
+            : seance.statut === 'ANNULEE'
               ? 'Séance annulée : prise de présence impossible'
               : 'Séance en brouillon : prise de présence impossible avant publication',
         });
@@ -694,8 +696,9 @@ router.post(
 
       if (!isSeancePublished(seance)) {
         return res.status(403).json({
-          error:
-            seance.statut === 'ANNULEE'
+          error: seance.archivee
+            ? 'Séance archivée : prise de présence impossible'
+            : seance.statut === 'ANNULEE'
               ? 'Séance annulée : prise de présence impossible'
               : 'Séance en brouillon : prise de présence impossible avant publication',
         });

@@ -22,7 +22,7 @@ export function isEdtLocked(edt: EmploiDuTemps): boolean {
 }
 
 export function isSeancePublished(seance: Seance): boolean {
-  return seance.statut === 'PUBLIEE' || seance.statut === 'RATTRAPAGE';
+  return (seance.statut === 'PUBLIEE' || seance.statut === 'RATTRAPAGE') && !seance.archivee;
 }
 
 export function getUserSectionIdsSync(
@@ -64,16 +64,19 @@ export function filterVisibleEdts(
       return edts.filter((edt) => isEdtPublished(edt));
     case ROLES.N1_CHEF_DEPT:
       return edts.filter(
-        (edt) => !user.departement_id || edt.departement_id === user.departement_id
+        (edt) =>
+          edt.statut !== 'ARCHIVE' &&
+          (!user.departement_id || edt.departement_id === user.departement_id)
       );
     case ROLES.N2_DOYEN:
       return edts.filter((edt) => {
+        if (edt.statut === 'ARCHIVE') return false;
         if (!user.faculte_id) return true;
         const dept = edt.departement_id ? deptMap.get(edt.departement_id) : undefined;
         return dept ? dept.faculte_id === user.faculte_id : false;
       });
     case ROLES.N3_RECTORAT:
-      return edts;
+      return edts.filter((edt) => edt.statut !== 'ARCHIVE');
     default:
       return [];
   }
@@ -95,6 +98,7 @@ export function filterVisibleSeances(
   const userSectionSet = getUserSectionIdsSync(user, groupes);
 
   return seances.filter((s) => {
+    if (s.archivee) return false;
     const edtId = getSeanceEdtId(s);
     if (edtId && !visibleEdtIds.has(edtId)) {
       // Teacher A2 might teach across published EDTs even outside own department

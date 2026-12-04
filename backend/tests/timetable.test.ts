@@ -168,7 +168,7 @@ describe('M1 Timetable Rules & Conflict Engine', () => {
       token,
       body: JSON.stringify({
         code: 'EDT-INFO-SECA-TEST',
-        semestre: 'S5',
+        semestre: 'S6',
         section_id: deterministicUuid(20, 1),
         periode: 'PRINTEMPS',
       }),
@@ -1401,5 +1401,190 @@ describe('RBAC Matrix across all 6 Roles + W4 + M2 Integration', () => {
         n.titre.includes("Remplacement d'enseignant")
       )
     );
+  });
+
+  it('prevents duplicate section+semester EDTs, allows deleting drafts, and supports revising + publishing updates with targeted notifications', async () => {
+    const n1Token = await loginPreset('N1');
+    const a1G1Token = await loginPreset('A1_G1');
+    const a1G2Token = await loginPreset('A1_G2');
+    const profAlgoToken = await loginPreset('A2');
+
+    const SEC_A_ID = deterministicUuid(20, 1);
+    const SEC_B_ID = deterministicUuid(20, 2);
+
+    // 1. Creating a new EDT for Section A S5 (already PUBLIE) or Section B S5 (already BROUILLON) -> 409
+    const dupSecA = await api('/api/edt', {
+      method: 'POST',
+      token: n1Token,
+      body: JSON.stringify({
+        code: 'EDT-DUP-SECA-S5',
+        semestre: 'S5',
+        section_id: SEC_A_ID,
+      }),
+    });
+    assert.equal(dupSecA.status, 409);
+    assert.equal(dupSecA.data.reasonCode, 'EDT_ALREADY_EXISTS');
+
+    const dupSecB = await api('/api/edt', {
+      method: 'POST',
+      token: n1Token,
+      body: JSON.stringify({
+        code: 'EDT-DUP-SECB-S5',
+        semestre: 'S5',
+        section_id: SEC_B_ID,
+      }),
+    });
+    assert.equal(dupSecB.status, 409);
+    assert.equal(dupSecB.data.reasonCode, 'EDT_ALREADY_EXISTS');
+
+    // Creating S6 for Section B succeeds (different semester), and N1 can delete this draft!
+    const createS6 = await api('/api/edt', {
+      method: 'POST',
+      token: n1Token,
+      body: JSON.stringify({
+        code: 'EDT-INFO-SECB-S6',
+        semestre: 'S6',
+        periode: 'PRINTEMPS',
+        section_id: SEC_B_ID,
+      }),
+    });
+    assert.equal(createS6.status, 201);
+    const s6DraftId = String((createS6.data.edt as { id: string }).id);
+
+    // Cannot delete a PUBLIE EDT (409)
+    const delPub = await api(`/api/edt/${EDT_SEC_A_ID}`, {
+      method: 'DELETE',
+      token: n1Token,
+    });
+    assert.equal(delPub.status, 409);
+
+    // Can delete a BROUILLON EDT (200), after which S6 can be created again
+    const delDraft = await api(`/api/edt/${s6DraftId}`, {
+      method: 'DELETE',
+      token: n1Token,
+    });
+    assert.equal(delDraft.status, 200);
+    assert.equal(delDraft.data.deleted, true);
+
+    // 2. Revise published EDT_SEC_A_ID into a BROUILLON draft (must clone ALL active seances, never empty)
+    const publishedSeancesRes = await api(`/api/seances?edt_id=${EDT_SEC_A_ID}`, { token: n1Token });
+    const publishedActiveCount = (publishedSeancesRes.data.seances as Array<{ statut: string }>).filter(
+      (s) => s.statut !== 'ANNULEE'
+    ).length;
+    assert.ok(publishedActiveCount > 0);
+
+    const reviseRes = await api(`/api/edt/${EDT_SEC_A_ID}/revise`, {
+      method: 'POST',
+      token: n1Token,
+    });
+    assert.equal(reviseRes.status, 201);
+    const draftEdt = reviseRes.data.edt as { id: string; statut: string; replaces_edt_id: string };
+    assert.equal(draftEdt.statut, 'BROUILLON');
+    assert.equal(draftEdt.replaces_edt_id, EDT_SEC_A_ID);
+    assert.equal(Number(reviseRes.data.clonedSeancesCount), publishedActiveCount);
+
+    // Calling /revise again returns the existing draft instead of duplicating
+    const reviseAgain = await api(`/api/edt/${EDT_SEC_A_ID}/revise`, {
+      method: 'POST',
+      token: n1Token,
+    });
+    assert.equal(reviseAgain.status, 200);
+    assert.equal(reviseAgain.data.alreadyExisted, true);
+    assert.equal((reviseAgain.data.edt as { id: string }).id, draftEdt.id);
+
+    // Find a TD seance in the revision draft for GRP_G1_ID (PROF_ALGO_ID) and move its slot
+    const draftSeancesRes = await api(`/api/seances?edt_id=${draftEdt.id}`, { token: n1Token });
+    assert.equal(draftSeancesRes.status, 200);
+    const draftSeances = draftSeancesRes.data.seances as Array<{
+      id: string;
+      groupe_id: string | null;
+      enseignant_id: string;
+      type: string;
+      jour_semaine: string;
+      creneau_horaire: string;
+    }>;
+
+    // Pick G1 TD taught by PROF_ALGO_ID (cloned from seance 2 or 16)
+    const targetG1Seance = draftSeances.find(
+      (s) => s.groupe_id === GRP_G1_ID && s.enseignant_id === PROF_ALGO_ID && s.type === 'TD'
+    );
+    assert.ok(targetG1Seance, 'Expected cloned G1 TD seance for PROF_ALGO_ID');
+
+    // Move only that G1 TD seance to JEUDI 19:00-20:30 (leaves PROF_BDD_ID and G2 untouched)
+    const patchRes = await api(`/api/seances/${targetG1Seance.id}`, {
+      method: 'PATCH',
+      token: n1Token,
+      body: JSON.stringify({
+        jour_semaine: 'JEUDI',
+        creneau_horaire: '19:00-20:30',
+      }),
+    });
+    assert.equal(patchRes.status, 200);
+
+    // Before publishing the revision, student A1_G1 still sees the original published EDT_SEC_A_ID
+    const prePubEdts = await api('/api/edt', { token: a1G1Token });
+    assert.equal((prePubEdts.data.emplois_du_temps as Array<{ id: string }>).length, 1);
+    assert.equal((prePubEdts.data.emplois_du_temps as Array<{ id: string }>)[0].id, EDT_SEC_A_ID);
+
+    // Count notifications before publish
+    const bddLogin = await api('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email: 'prof.bdd@ubma.dz', password: 'Ittar2026!' }),
+    });
+    assert.equal(bddLogin.status, 200);
+    const profBddToken = String(bddLogin.data.token);
+
+    const beforeAlgoCount = ((await api('/api/notifications', { token: profAlgoToken })).data
+      .notifications as unknown[]).length;
+    const beforeBddCount = ((await api('/api/notifications', { token: profBddToken })).data
+      .notifications as unknown[]).length;
+    const beforeG1Count = ((await api('/api/notifications', { token: a1G1Token })).data
+      .notifications as unknown[]).length;
+    const beforeG2Count = ((await api('/api/notifications', { token: a1G2Token })).data
+      .notifications as unknown[]).length;
+
+    // 3. Publish the update!
+    const pubUpdate = await api(`/api/edt/${draftEdt.id}/publish`, {
+      method: 'PATCH',
+      token: n1Token,
+    });
+    assert.equal(pubUpdate.status, 200);
+    assert.equal(pubUpdate.data.isUpdate, true);
+    assert.equal(pubUpdate.data.archivedEdtId, EDT_SEC_A_ID);
+    assert.equal(pubUpdate.data.notifiedTeachersCount, 1);
+
+    // Old EDT is ARCHIVE, new EDT is PUBLIE
+    const oldEdt = store.emplois_du_temps.find((e) => e.id === EDT_SEC_A_ID);
+    assert.equal(oldEdt?.statut, 'ARCHIVE');
+    const newEdt = store.emplois_du_temps.find((e) => e.id === draftEdt.id);
+    assert.equal(newEdt?.statut, 'PUBLIE');
+
+    // Students now see ONLY the new published EDT (not the archived one)
+    const postPubEdts = await api('/api/edt', { token: a1G1Token });
+    assert.equal((postPubEdts.data.emplois_du_temps as Array<{ id: string }>).length, 1);
+    assert.equal((postPubEdts.data.emplois_du_temps as Array<{ id: string }>)[0].id, draftEdt.id);
+
+    // Targeted notifications check:
+    // - PROF_ALGO (whose seance moved) WAS notified
+    const afterAlgoNotifs = (await api('/api/notifications', { token: profAlgoToken })).data
+      .notifications as Array<{ type?: string }>;
+    assert.equal(afterAlgoNotifs.length, beforeAlgoCount + 1);
+    assert.ok(afterAlgoNotifs.some((n) => n.type === 'EDT_MIS_A_JOUR'));
+
+    // - PROF_BDD (whose seances were untouched) was NOT notified
+    const afterBddNotifs = (await api('/api/notifications', { token: profBddToken })).data
+      .notifications as unknown[];
+    assert.equal(afterBddNotifs.length, beforeBddCount);
+
+    // - A1_G1 student (whose TD moved) WAS notified
+    const afterG1Notifs = (await api('/api/notifications', { token: a1G1Token })).data
+      .notifications as Array<{ type?: string }>;
+    assert.equal(afterG1Notifs.length, beforeG1Count + 1);
+    assert.ok(afterG1Notifs.some((n) => n.type === 'EDT_MIS_A_JOUR'));
+
+    // - A1_G2 student (unaffected group) was NOT notified
+    const afterG2Notifs = (await api('/api/notifications', { token: a1G2Token })).data
+      .notifications as unknown[];
+    assert.equal(afterG2Notifs.length, beforeG2Count);
   });
 });
