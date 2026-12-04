@@ -288,6 +288,26 @@ describe('CDC Ver 2.0 — M0, M1..M6 & RG Rules Verification', () => {
       assert.equal(b.subarray(0, 4).toString('utf8'), '%PDF', `Invalid PDF at ${p}`);
     }
 
+    // M5 RBAC isolation checks (CDC Page 3/4)
+    const a1ForbiddenVol = await fetch(`${baseUrl}/api/editions/volume-horaire.pdf`, {
+      headers: { Authorization: `Bearer ${a1G1Token}` },
+    });
+    assert.equal(a1ForbiddenVol.status, 403);
+    const a2CrossTeacher = await fetch(
+      `${baseUrl}/api/editions/volume-horaire.pdf?enseignant_id=${deterministicUuid(6, 2)}`,
+      { headers: { Authorization: `Bearer ${a2Token}` } }
+    );
+    assert.equal(a2CrossTeacher.status, 403);
+    const n1MathToken = await loginPreset('N1_MATH');
+    const mathMeta = await api('/api/edt/meta', { token: n1MathToken });
+    assert.equal(mathMeta.status, 200);
+    assert.ok(
+      (mathMeta.data.enseignants as Array<{ id: string }>).some(
+        (t) => t.id === deterministicUuid(6, 6)
+      ),
+      'Cross-department permanent teacher (prof.gl) should appear in MATH department meta'
+    );
+
     // M6: N2 faculty comparative dashboard returns both INFO and MATH
     const dashN2 = await api('/api/dashboards/overview', { token: n2Token });
     assert.equal(dashN2.status, 200);

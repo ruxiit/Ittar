@@ -1,8 +1,7 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
-  AlertTriangle,
   BellRing,
   CheckCircle2,
   ClipboardList,
@@ -116,6 +115,7 @@ export function M0WishesPanel({ userRole, onDataChanged }: Props) {
       relance_j2_envoyee: boolean;
     } | null;
     currentTeacherStatut: 'PERMANENT' | 'VACATAIRE';
+    params?: { ponderation_td: number; ponderation_tp: number };
     modules: ModuleItem[];
     stats: {
       totalTeachers: number;
@@ -166,53 +166,62 @@ export function M0WishesPanel({ userRole, onDataChanged }: Props) {
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-
-  const loadData = useCallback(async () => {
-    try {
-      const res = await apiRequest<NonNullable<typeof data>>('/wishes', { skipCache: true });
-      setData(res);
-      if (res.campaign) {
-        setBesoinsDraft(res.campaign.besoins ?? []);
-      }
-      if (res.modules.length > 0 && choices.length === 0) {
-        setChoices([
-          {
-            module_id: res.modules[0].id,
-            specialite: res.modules[0].specialite ?? '',
-            niveau: res.modules[0].niveau ?? 'L3',
-            type: 'CM',
-            creneaux_preferes: SLOTS_OPTIONS[0],
-            creneaux_indisponibles: SLOTS_OPTIONS[7],
-            remarque: '',
-          },
-          {
-            module_id: res.modules[0].id,
-            specialite: res.modules[0].specialite ?? '',
-            niveau: res.modules[0].niveau ?? 'L3',
-            type: 'TD',
-            creneaux_preferes: SLOTS_OPTIONS[2],
-            creneaux_indisponibles: '',
-            remarque: '',
-          },
-          {
-            module_id: (res.modules[1] ?? res.modules[0]).id,
-            specialite: (res.modules[1] ?? res.modules[0]).specialite ?? '',
-            niveau: 'L3',
-            type: 'TP',
-            creneaux_preferes: SLOTS_OPTIONS[4],
-            creneaux_indisponibles: '',
-            remarque: '',
-          },
-        ]);
-      }
-    } catch (e) {
-      setErr(e instanceof ApiError ? e.message : 'Erreur de chargement M0');
-    }
-  }, [choices.length]);
+  const [refreshTick, setRefreshTick] = useState(0);
 
   useEffect(() => {
-    void loadData();
-  }, [loadData]);
+    let active = true;
+    async function fetchInitial() {
+      try {
+        const res = await apiRequest<NonNullable<typeof data>>('/wishes', { skipCache: true });
+        if (!active) return;
+        setData(res);
+        if (res.campaign) {
+          setBesoinsDraft(res.campaign.besoins ?? []);
+        }
+        if (res.modules.length > 0) {
+          setChoices((prev) =>
+            prev.length > 0
+              ? prev
+              : [
+                  {
+                    module_id: res.modules[0].id,
+                    specialite: res.modules[0].specialite ?? '',
+                    niveau: res.modules[0].niveau ?? 'L3',
+                    type: 'CM',
+                    creneaux_preferes: SLOTS_OPTIONS[0],
+                    creneaux_indisponibles: SLOTS_OPTIONS[7],
+                    remarque: '',
+                  },
+                  {
+                    module_id: res.modules[0].id,
+                    specialite: res.modules[0].specialite ?? '',
+                    niveau: res.modules[0].niveau ?? 'L3',
+                    type: 'TD',
+                    creneaux_preferes: SLOTS_OPTIONS[2],
+                    creneaux_indisponibles: '',
+                    remarque: '',
+                  },
+                  {
+                    module_id: (res.modules[1] ?? res.modules[0]).id,
+                    specialite: (res.modules[1] ?? res.modules[0]).specialite ?? '',
+                    niveau: 'L3',
+                    type: 'TP',
+                    creneaux_preferes: SLOTS_OPTIONS[4],
+                    creneaux_indisponibles: '',
+                    remarque: '',
+                  },
+                ]
+          );
+        }
+      } catch (e) {
+        if (active) setErr(e instanceof ApiError ? e.message : 'Erreur de chargement M0');
+      }
+    }
+    void fetchInitial();
+    return () => {
+      active = false;
+    };
+  }, [refreshTick]);
 
   async function runAction(fn: () => Promise<void>) {
     setErr(null);
@@ -220,7 +229,7 @@ export function M0WishesPanel({ userRole, onDataChanged }: Props) {
     setBusy(true);
     try {
       await fn();
-      await loadData();
+      setRefreshTick((n) => n + 1);
       onDataChanged?.();
     } catch (e) {
       setErr(e instanceof ApiError ? e.message : 'Erreur opération');
@@ -665,7 +674,7 @@ export function M0WishesPanel({ userRole, onDataChanged }: Props) {
                 V-04 / V-05 / V-06 — Proposition automatique, Vacataires & Validation
               </h3>
               <p className="text-xs text-[#6E6E73]">
-                Formule RG-15 : (CM + TD × {stats ? 'pond.TD' : '1'} + TP × pond.TP) × 1,5h
+                Formule RG-15 : (CM + TD × {data?.params?.ponderation_td ?? 1} + TP × {data?.params?.ponderation_tp ?? 0.75}) × 1,5h
               </p>
             </div>
 

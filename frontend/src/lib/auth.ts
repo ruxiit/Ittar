@@ -53,7 +53,9 @@ export function normalizeAuthUser(raw: Partial<AuthSessionUser> | null | undefin
   };
 }
 
-export function roleToDemoPreset(user: Pick<AuthSessionUser, 'role' | 'group_ids'>): DemoPreset {
+export function roleToDemoPreset(
+  user: Pick<AuthSessionUser, 'role' | 'group_ids' | 'departement_id'>
+): DemoPreset {
   switch (user.role) {
     case 'A2_ENSEIGNANT':
       return 'A2';
@@ -61,11 +63,16 @@ export function roleToDemoPreset(user: Pick<AuthSessionUser, 'role' | 'group_ids
       const g2Id = '00000003-0000-4000-8000-000000000002';
       return user.group_ids.includes(g2Id) ? 'A1_G2' : 'A1_G1';
     }
-    case 'N2_DOYEN':
-    case 'N3_RECTORAT':
-      return 'N2';
     case 'A3_ATS':
-    case 'N1_CHEF_DEPT':
+      return 'A3';
+    case 'N2_DOYEN':
+      return 'N2';
+    case 'N3_RECTORAT':
+      return 'N3';
+    case 'N1_CHEF_DEPT': {
+      const mathDeptId = '00000002-0000-4000-8000-000000000002';
+      return user.departement_id === mathDeptId ? 'N1_MATH' : 'N1';
+    }
     default:
       return 'N1';
   }

@@ -338,7 +338,7 @@ export function computeSlotAvailability(params: {
   edt: EmploiDuTemps;
   jourSemaine: string;
   creneauHoraire: string;
-  type?: 'CM' | 'TD' | 'TP';
+  type?: 'CM' | 'TD' | 'TP' | 'EMD';
   moduleId?: string;
   groupeId?: string | null;
   excludeSeanceId?: string;

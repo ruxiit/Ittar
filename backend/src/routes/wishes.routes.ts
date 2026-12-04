@@ -25,11 +25,13 @@ function resolveCampaignForUser(
   user: NonNullable<Request['user']>,
   requestedDeptId?: string
 ): CampagneVoeux | undefined {
-  const deptId =
-    user.role === ROLES.N1_CHEF_DEPT && user.departement_id
-      ? user.departement_id
-      : requestedDeptId || user.departement_id || store.departements[0]?.id;
-
+  if (user.role === ROLES.N1_CHEF_DEPT && user.departement_id) {
+    return store.campagnes_voeux.find((c) => c.departement_id === user.departement_id);
+  }
+  const deptId = requestedDeptId || user.departement_id || store.departements[0]?.id;
+  if (requestedDeptId) {
+    return store.campagnes_voeux.find((c) => c.departement_id === deptId);
+  }
   return (
     store.campagnes_voeux.find((c) => c.departement_id === deptId) ??
     store.campagnes_voeux[0]
@@ -639,6 +641,11 @@ router.post(
       if (!teacher || !mod) {
         return res.status(400).json({ error: 'Enseignant ou module invalide' });
       }
+      if (mod.departement_id && mod.departement_id !== campaign.departement_id) {
+        return res.status(403).json({
+          error: 'Accès refusé : ce module appartient à un autre département',
+        });
+      }
 
       if (campaign.statut === 'VALIDEE' && (!motif || motif.length < 3)) {
         return res.status(400).json({
@@ -715,6 +722,15 @@ router.delete(
 
       const target = store.affectations[idx];
       const campaign = store.campagnes_voeux.find((c) => c.id === target.campagne_id);
+      if (
+        req.user!.departement_id &&
+        campaign &&
+        campaign.departement_id !== req.user!.departement_id
+      ) {
+        return res.status(403).json({
+          error: 'Accès refusé : cette affectation appartient à un autre département',
+        });
+      }
       const motif = typeof req.body?.motif === 'string' ? req.body.motif.trim() : '';
 
       if (campaign?.statut === 'VALIDEE' && motif.length < 3) {

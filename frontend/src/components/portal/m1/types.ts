@@ -1,4 +1,4 @@
-export type SeanceType = 'CM' | 'TD' | 'TP';
+export type SeanceType = 'CM' | 'TD' | 'TP' | 'EMD';
 export type ViewMode = 'week' | 'semester' | 'table';
 
 export interface EdtItem {

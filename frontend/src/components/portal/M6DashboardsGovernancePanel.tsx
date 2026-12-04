@@ -1,11 +1,10 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   BarChart3,
   Building2,
   Calendar,
-  Clock,
   Download,
   FileText,
   Sliders,
@@ -103,51 +102,91 @@ export function M6DashboardsGovernancePanel({ userRole, onDataChanged }: Props) 
   } | null>(null);
   const [pdfTeacherId, setPdfTeacherId] = useState('');
   const [pdfSalleCode, setPdfSalleCode] = useState('AMPHI-A');
+  const [pdfFiliere, setPdfFiliere] = useState('');
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
-
-  const loadAll = useCallback(async () => {
-    try {
-      const promises: Array<Promise<unknown>> = [
-        apiRequest('/governance/calendar', { skipCache: true }),
-        apiRequest('/governance/debts', { skipCache: true }),
-        apiRequest('/edt/meta', { skipCache: true }),
-      ];
-      if (isGovernance) {
-        promises.push(apiRequest('/dashboards/overview', { skipCache: true }));
-      }
-      if (isN1 || isGovernance) {
-        promises.push(apiRequest('/governance/settings', { skipCache: true }));
-        promises.push(apiRequest('/governance/grids', { skipCache: true }));
-      }
-      if (isN2 || isN1 || isN3) {
-        promises.push(apiRequest('/governance/room-allocations', { skipCache: true }));
-      }
-
-      const [calRes, debtRes, metaRes, dashRes, setRes, gridRes, roomRes] =
-        await Promise.all(promises);
-
-      setCalendar((calRes as { calendar: typeof calendar }).calendar);
-      setDebts((debtRes as { debts: typeof debts }).debts ?? []);
-      const m = metaRes as NonNullable<typeof meta>;
-      setMeta(m);
-      if (m.enseignants?.[0]?.id && !pdfTeacherId) setPdfTeacherId(m.enseignants[0].id);
-      if (dashRes) setDashboard(dashRes as NonNullable<typeof dashboard>);
-      if (setRes) setSettings(setRes as NonNullable<typeof settings>);
-      if (gridRes) setGrids((gridRes as { grids: typeof grids }).grids ?? []);
-      if (roomRes) {
-        const rr = roomRes as NonNullable<typeof roomAllocs>;
-        setRoomAllocs(rr);
-        if (!allocDeptId && rr.departements[0]?.id) setAllocDeptId(rr.departements[0].id);
-      }
-    } catch (e) {
-      setErr(e instanceof ApiError ? e.message : 'Erreur chargement');
-    }
-  }, [allocDeptId, isGovernance, isN1, isN2, isN3, pdfTeacherId]);
+  const [refreshTick, setRefreshTick] = useState(0);
 
   useEffect(() => {
-    void loadAll();
-  }, [loadAll]);
+    let active = true;
+    async function fetchAll() {
+      try {
+        const [calRes, debtRes, metaRes, dashRes, setRes, gridRes, roomRes] = await Promise.all([
+          apiRequest<{ calendar: typeof calendar }>('/governance/calendar', { skipCache: true }),
+          apiRequest<{ debts: typeof debts }>('/governance/debts', { skipCache: true }),
+          apiRequest<NonNullable<typeof meta>>('/edt/meta', { skipCache: true }),
+          isGovernance
+            ? apiRequest<NonNullable<typeof dashboard>>('/dashboards/overview', { skipCache: true })
+            : Promise.resolve(null),
+          isN1 || isGovernance
+            ? apiRequest<NonNullable<typeof settings>>('/governance/settings', { skipCache: true })
+            : Promise.resolve(null),
+          isN1 || isGovernance
+            ? apiRequest<{ grids: typeof grids }>('/governance/grids', { skipCache: true })
+            : Promise.resolve(null),
+          isN2 || isN1 || isN3
+            ? apiRequest<NonNullable<typeof roomAllocs>>('/governance/room-allocations', { skipCache: true })
+            : Promise.resolve(null),
+        ]);
+
+        if (!active) return;
+        setCalendar(calRes.calendar);
+        setDebts(debtRes.debts ?? []);
+        setMeta(metaRes);
+        if (metaRes.enseignants?.[0]?.id) {
+          setPdfTeacherId((prev) => prev || metaRes.enseignants[0].id);
+        }
+        if (metaRes.salles?.[0]?.code) {
+          setPdfSalleCode((prev) => prev || metaRes.salles[0].code);
+        }
+        if (dashRes) setDashboard(dashRes);
+        if (setRes) setSettings(setRes);
+        if (gridRes) setGrids(gridRes.grids ?? []);
+        if (roomRes) {
+          setRoomAllocs(roomRes);
+          if (roomRes.departements[0]?.id) {
+            setAllocDeptId((prev) => prev || roomRes.departements[0].id);
+          }
+        }
+      } catch (e) {
+        if (active) setErr(e instanceof ApiError ? e.message : 'Erreur chargement');
+      }
+    }
+    void fetchAll();
+    return () => {
+      active = false;
+    };
+  }, [isGovernance, isN1, isN2, isN3, refreshTick]);
+
+  async function downloadPdfSafe(path: string, filename: string) {
+    setErr(null);
+    try {
+      await apiDownloadBlob(path, filename);
+    } catch (e) {
+      setErr(e instanceof ApiError ? e.message : 'Erreur lors de la génération PDF');
+    }
+  }
+
+  async function saveGrid(grid: {
+    type: 'NORMALE' | 'RAMADAN';
+    pause_debut: string;
+    pause_duree_min: number;
+    creneaux: Array<{ numero: number; debut: string; fin: string; label: string }>;
+  }) {
+    setErr(null);
+    setMsg(null);
+    try {
+      await apiRequest('/governance/grids', {
+        method: 'PUT',
+        body: JSON.stringify(grid),
+      });
+      setMsg(`Grille ${grid.type} enregistrée (E-00 / RG-02).`);
+      setRefreshTick((n) => n + 1);
+      onDataChanged?.();
+    } catch (e) {
+      setErr(e instanceof ApiError ? e.message : 'Erreur de validation de grille');
+    }
+  }
 
   async function saveSettings() {
     if (!settings) return;
@@ -169,7 +208,7 @@ export function M6DashboardsGovernancePanel({ userRole, onDataChanged }: Props) 
         }),
       });
       setMsg(lang === 'ar' ? 'تم حفظ إعدادات القسم وإعادة الحساب' : 'Paramètres enregistrés et compteurs recalculés (P-00 / RG-15).');
-      await loadAll();
+      setRefreshTick((n) => n + 1);
       onDataChanged?.();
     } catch (e) {
       setErr(e instanceof ApiError ? e.message : 'Erreur');
@@ -249,10 +288,27 @@ export function M6DashboardsGovernancePanel({ userRole, onDataChanged }: Props) 
             </h3>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {Array.from(new Set((meta?.sections ?? []).map((s) => s.filiere).filter(Boolean))).length > 0 && (
+              <select
+                value={pdfFiliere}
+                onChange={(e) => setPdfFiliere(e.target.value)}
+                className="rounded-full border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-1.5 text-xs"
+              >
+                <option value="">Toutes spécialités</option>
+                {Array.from(new Set((meta?.sections ?? []).map((s) => s.filiere).filter(Boolean))).map((fil) => (
+                  <option key={fil} value={fil}>
+                    {fil}
+                  </option>
+                ))}
+              </select>
+            )}
             <button
               type="button"
               onClick={() =>
-                void apiDownloadBlob('/editions/edt-specialite.pdf', 'edt-specialite.pdf')
+                void downloadPdfSafe(
+                  `/editions/edt-specialite.pdf${pdfFiliere ? `?specialite=${encodeURIComponent(pdfFiliere)}` : ''}`,
+                  'edt-specialite.pdf'
+                )
               }
               className="inline-flex items-center gap-1.5 rounded-full bg-[#00752E] px-3 py-1.5 text-xs font-semibold text-white cursor-pointer"
             >
@@ -262,7 +318,10 @@ export function M6DashboardsGovernancePanel({ userRole, onDataChanged }: Props) 
             <button
               type="button"
               onClick={() =>
-                void apiDownloadBlob('/editions/emd-specialite.pdf', 'planning-emd.pdf')
+                void downloadPdfSafe(
+                  `/editions/emd-specialite.pdf${pdfFiliere ? `?specialite=${encodeURIComponent(pdfFiliere)}` : ''}`,
+                  'planning-emd.pdf'
+                )
               }
               className="inline-flex items-center gap-1.5 rounded-full bg-[#0284C7] px-3 py-1.5 text-xs font-semibold text-white cursor-pointer"
             >
@@ -284,7 +343,7 @@ export function M6DashboardsGovernancePanel({ userRole, onDataChanged }: Props) 
             <button
               type="button"
               onClick={() =>
-                void apiDownloadBlob(
+                void downloadPdfSafe(
                   `/editions/edt-enseignant.pdf?enseignant_id=${encodeURIComponent(pdfTeacherId)}`,
                   'edt-enseignant.pdf'
                 )
@@ -297,7 +356,7 @@ export function M6DashboardsGovernancePanel({ userRole, onDataChanged }: Props) 
             <button
               type="button"
               onClick={() =>
-                void apiDownloadBlob(
+                void downloadPdfSafe(
                   `/editions/volume-horaire.pdf?enseignant_id=${encodeURIComponent(pdfTeacherId)}`,
                   'volume-horaire.pdf'
                 )
@@ -322,7 +381,7 @@ export function M6DashboardsGovernancePanel({ userRole, onDataChanged }: Props) 
             <button
               type="button"
               onClick={() =>
-                void apiDownloadBlob(
+                void downloadPdfSafe(
                   `/editions/occupation-salle.pdf?salle_code=${encodeURIComponent(pdfSalleCode)}`,
                   `occupation-${pdfSalleCode}.pdf`
                 )
@@ -442,22 +501,133 @@ export function M6DashboardsGovernancePanel({ userRole, onDataChanged }: Props) 
             ))}
           </div>
 
-          {/* Ramadan & Normal Grid preview */}
+          {/* RG-18 Reference Loads per Grade */}
+          <div className="rounded-2xl border border-[#E5E5EA] bg-[#FBFBFD] p-3 text-xs space-y-2">
+            <div className="font-bold text-[#1D1D1F]">Charges de référence par grade (RG-18, h/semaine)</div>
+            <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
+              {Object.entries(settings.params.charges_reference).map(([grade, hours]) => (
+                <label key={grade} className="space-y-1">
+                  <span className="font-mono font-semibold text-[#6E6E73]">{grade}</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={30}
+                    step="0.5"
+                    value={hours}
+                    onChange={(e) =>
+                      setSettings({
+                        ...settings,
+                        params: {
+                          ...settings.params,
+                          charges_reference: {
+                            ...settings.params.charges_reference,
+                            [grade]: Math.max(1, Number(e.target.value)),
+                          },
+                        },
+                      })
+                    }
+                    className="w-full rounded-lg border border-[#E5E5EA] bg-white px-2 py-1 font-mono"
+                  />
+                </label>
+              ))}
+            </div>
+          </div>
+
+          {/* Ramadan & Normal Grid Editor (E-00 / RG-02) */}
           {grids.length > 0 && (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               {grids.map((g) => (
-                <div key={g.type} className="rounded-2xl border border-[#E5E5EA] bg-[#FBFBFD] p-3 text-xs">
-                  <div className="flex items-center justify-between font-bold mb-1">
-                    <span>Grille {g.type}</span>
-                    <span className="font-mono text-[#6E6E73]">
-                      Pause {g.pause_debut} ({g.pause_duree_min}m)
-                    </span>
+                <div key={g.type} className="rounded-2xl border border-[#E5E5EA] bg-[#FBFBFD] p-3 text-xs space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 font-bold">
+                    <span>Grille {g.type} (E-00)</span>
+                    <button
+                      type="button"
+                      onClick={() => void saveGrid(g)}
+                      className="rounded-full bg-[#1D1D1F] px-2.5 py-1 text-[11px] font-semibold text-white cursor-pointer hover:bg-[#3A3A3C]"
+                    >
+                      Enregistrer {g.type}
+                    </button>
                   </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {g.creneaux.map((c) => (
-                      <span key={c.numero} className="rounded bg-white px-2 py-0.5 font-mono border border-[#E5E5EA]">
-                        {c.label}
-                      </span>
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="space-y-0.5">
+                      <span className="text-[11px] text-[#6E6E73]">Pause début</span>
+                      <input
+                        type="time"
+                        value={g.pause_debut}
+                        onChange={(e) =>
+                          setGrids((prev) =>
+                            prev.map((x) => (x.type === g.type ? { ...x, pause_debut: e.target.value } : x))
+                          )
+                        }
+                        className="w-full rounded-lg border border-[#E5E5EA] bg-white px-2 py-1 font-mono text-[11px]"
+                      />
+                    </label>
+                    <label className="space-y-0.5">
+                      <span className="text-[11px] text-[#6E6E73]">Durée pause (min)</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={120}
+                        value={g.pause_duree_min}
+                        onChange={(e) =>
+                          setGrids((prev) =>
+                            prev.map((x) =>
+                              x.type === g.type ? { ...x, pause_duree_min: Number(e.target.value) } : x
+                            )
+                          )
+                        }
+                        className="w-full rounded-lg border border-[#E5E5EA] bg-white px-2 py-1 font-mono text-[11px]"
+                      />
+                    </label>
+                  </div>
+                  <div className="space-y-1">
+                    {g.creneaux.map((c, idx) => (
+                      <div key={c.numero} className="flex items-center gap-1.5 font-mono text-[11px]">
+                        <span className="w-6 text-[#6E6E73]">C{c.numero}</span>
+                        <input
+                          type="time"
+                          value={c.debut}
+                          onChange={(e) =>
+                            setGrids((prev) =>
+                              prev.map((x) =>
+                                x.type === g.type
+                                  ? {
+                                      ...x,
+                                      creneaux: x.creneaux.map((slot, sIdx) =>
+                                        sIdx === idx
+                                          ? { ...slot, debut: e.target.value, label: `${e.target.value}-${slot.fin}` }
+                                          : slot
+                                      ),
+                                    }
+                                  : x
+                              )
+                            )
+                          }
+                          className="rounded border border-[#E5E5EA] bg-white px-1.5 py-0.5"
+                        />
+                        <span>→</span>
+                        <input
+                          type="time"
+                          value={c.fin}
+                          onChange={(e) =>
+                            setGrids((prev) =>
+                              prev.map((x) =>
+                                x.type === g.type
+                                  ? {
+                                      ...x,
+                                      creneaux: x.creneaux.map((slot, sIdx) =>
+                                        sIdx === idx
+                                          ? { ...slot, fin: e.target.value, label: `${slot.debut}-${e.target.value}` }
+                                          : slot
+                                      ),
+                                    }
+                                  : x
+                              )
+                            )
+                          }
+                          className="rounded border border-[#E5E5EA] bg-white px-1.5 py-0.5"
+                        />
+                      </div>
                     ))}
                   </div>
                 </div>
@@ -499,18 +669,25 @@ export function M6DashboardsGovernancePanel({ userRole, onDataChanged }: Props) 
                   key={room.code}
                   type="button"
                   onClick={async () => {
-                    const current = roomAllocs.allocations
-                      .filter((a) => a.departement_id === allocDeptId)
-                      .map((a) => a.salle_code);
-                    const next = allocated
-                      ? current.filter((c) => c !== room.code)
-                      : [...current, room.code];
-                    await apiRequest('/governance/room-allocations', {
-                      method: 'PUT',
-                      body: JSON.stringify({ departement_id: allocDeptId, salle_codes: next }),
-                    });
-                    setMsg(`Attribution mise à jour pour ${room.code}`);
-                    await loadAll();
+                    setErr(null);
+                    setMsg(null);
+                    try {
+                      const current = roomAllocs.allocations
+                        .filter((a) => a.departement_id === allocDeptId)
+                        .map((a) => a.salle_code);
+                      const next = allocated
+                        ? current.filter((c) => c !== room.code)
+                        : [...current, room.code];
+                      await apiRequest('/governance/room-allocations', {
+                        method: 'PUT',
+                        body: JSON.stringify({ departement_id: allocDeptId, salle_codes: next }),
+                      });
+                      setMsg(`Attribution mise à jour pour ${room.code}`);
+                      setRefreshTick((n) => n + 1);
+                      onDataChanged?.();
+                    } catch (e) {
+                      setErr(e instanceof ApiError ? e.message : 'Erreur attribution salle');
+                    }
                   }}
                   className={`rounded-full border px-3 py-1.5 text-xs font-mono cursor-pointer ${
                     allocated
@@ -540,11 +717,19 @@ export function M6DashboardsGovernancePanel({ userRole, onDataChanged }: Props) 
               <button
                 type="button"
                 onClick={async () => {
-                  await apiRequest('/governance/calendar', {
-                    method: 'PUT',
-                    body: JSON.stringify(calendar),
-                  });
-                  setMsg('Calendrier universitaire enregistré pour tous les départements (C-01).');
+                  setErr(null);
+                  setMsg(null);
+                  try {
+                    await apiRequest('/governance/calendar', {
+                      method: 'PUT',
+                      body: JSON.stringify(calendar),
+                    });
+                    setMsg('Calendrier universitaire enregistré pour tous les départements (C-01).');
+                    setRefreshTick((n) => n + 1);
+                    onDataChanged?.();
+                  } catch (e) {
+                    setErr(e instanceof ApiError ? e.message : 'Erreur enregistrement calendrier');
+                  }
                 }}
                 className="rounded-full bg-[#DC220B] px-3 py-1.5 text-xs font-semibold text-white cursor-pointer"
               >
@@ -552,24 +737,97 @@ export function M6DashboardsGovernancePanel({ userRole, onDataChanged }: Props) 
               </button>
             )}
           </div>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 text-xs">
-            <div className="rounded-xl bg-[#FBFBFD] p-2.5 border border-[#E5E5EA]">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 text-xs">
+            <div className="rounded-xl bg-[#FBFBFD] p-2.5 border border-[#E5E5EA] space-y-1">
               <div className="text-[#6E6E73]">Semestre 1</div>
-              <div className="font-mono font-bold">{calendar.semestre_1_debut} → {calendar.semestre_1_fin}</div>
+              {isN3 ? (
+                <div className="flex flex-col gap-1 font-mono">
+                  <input
+                    type="date"
+                    value={calendar.semestre_1_debut}
+                    onChange={(e) => setCalendar({ ...calendar, semestre_1_debut: e.target.value })}
+                    className="rounded border border-[#E5E5EA] bg-white px-2 py-0.5"
+                  />
+                  <input
+                    type="date"
+                    value={calendar.semestre_1_fin}
+                    onChange={(e) => setCalendar({ ...calendar, semestre_1_fin: e.target.value })}
+                    className="rounded border border-[#E5E5EA] bg-white px-2 py-0.5"
+                  />
+                </div>
+              ) : (
+                <div className="font-mono font-bold">{calendar.semestre_1_debut} → {calendar.semestre_1_fin}</div>
+              )}
             </div>
-            <div className="rounded-xl bg-[#FBFBFD] p-2.5 border border-[#E5E5EA]">
+            <div className="rounded-xl bg-[#FBFBFD] p-2.5 border border-[#E5E5EA] space-y-1">
               <div className="text-[#6E6E73]">Période Ramadan</div>
-              <div className="font-mono font-bold">{calendar.ramadan_debut} → {calendar.ramadan_fin}</div>
+              {isN3 ? (
+                <div className="flex flex-col gap-1 font-mono">
+                  <input
+                    type="date"
+                    value={calendar.ramadan_debut ?? ''}
+                    onChange={(e) => setCalendar({ ...calendar, ramadan_debut: e.target.value })}
+                    className="rounded border border-[#E5E5EA] bg-white px-2 py-0.5"
+                  />
+                  <input
+                    type="date"
+                    value={calendar.ramadan_fin ?? ''}
+                    onChange={(e) => setCalendar({ ...calendar, ramadan_fin: e.target.value })}
+                    className="rounded border border-[#E5E5EA] bg-white px-2 py-0.5"
+                  />
+                </div>
+              ) : (
+                <div className="font-mono font-bold">{calendar.ramadan_debut} → {calendar.ramadan_fin}</div>
+              )}
             </div>
-            <div className="rounded-xl bg-[#FBFBFD] p-2.5 border border-[#E5E5EA]">
+            <div className="rounded-xl bg-[#FBFBFD] p-2.5 border border-[#E5E5EA] space-y-1">
               <div className="text-[#6E6E73]">Période EMD</div>
-              <div className="font-mono font-bold">{calendar.periode_emd_debut} → {calendar.periode_emd_fin}</div>
+              {isN3 ? (
+                <div className="flex flex-col gap-1 font-mono">
+                  <input
+                    type="date"
+                    value={calendar.periode_emd_debut ?? ''}
+                    onChange={(e) => setCalendar({ ...calendar, periode_emd_debut: e.target.value })}
+                    className="rounded border border-[#E5E5EA] bg-white px-2 py-0.5"
+                  />
+                  <input
+                    type="date"
+                    value={calendar.periode_emd_fin ?? ''}
+                    onChange={(e) => setCalendar({ ...calendar, periode_emd_fin: e.target.value })}
+                    className="rounded border border-[#E5E5EA] bg-white px-2 py-0.5"
+                  />
+                </div>
+              ) : (
+                <div className="font-mono font-bold">{calendar.periode_emd_debut} → {calendar.periode_emd_fin}</div>
+              )}
             </div>
-            <div className="rounded-xl bg-[#FBFBFD] p-2.5 border border-[#E5E5EA]">
+            <div className="rounded-xl bg-[#FBFBFD] p-2.5 border border-[#E5E5EA] space-y-1">
               <div className="text-[#6E6E73]">Jours fériés (RG-20)</div>
-              <div className="font-mono font-bold">
-                {calendar.jours_feries.map((h) => h.date).join(', ')}
-              </div>
+              {isN3 ? (
+                <input
+                  type="text"
+                  value={calendar.jours_feries.map((h) => h.date).join(', ')}
+                  onChange={(e) =>
+                    setCalendar({
+                      ...calendar,
+                      jours_feries: e.target.value
+                        .split(',')
+                        .map((s) => s.trim())
+                        .filter(Boolean)
+                        .map((date, i) => ({
+                          date,
+                          label: calendar.jours_feries[i]?.label ?? 'Jour férié',
+                        })),
+                    })
+                  }
+                  placeholder="YYYY-MM-DD, YYYY-MM-DD"
+                  className="w-full rounded border border-[#E5E5EA] bg-white px-2 py-1 font-mono"
+                />
+              ) : (
+                <div className="font-mono font-bold">
+                  {calendar.jours_feries.map((h) => h.date).join(', ')}
+                </div>
+              )}
             </div>
           </div>
         </section>
@@ -606,12 +864,18 @@ export function M6DashboardsGovernancePanel({ userRole, onDataChanged }: Props) 
                           key={ds.id}
                           type="button"
                           onClick={async () => {
-                            await apiRequest(`/governance/debts/${d.id}/choose`, {
-                              method: 'PATCH',
-                              body: JSON.stringify({ seance_choisie_id: ds.id }),
-                            });
-                            setMsg(`Séance choisie enregistrée (${ds.jour_semaine} ${ds.creneau_horaire}).`);
-                            await loadAll();
+                            setErr(null);
+                            try {
+                              await apiRequest(`/governance/debts/${d.id}/choose`, {
+                                method: 'PATCH',
+                                body: JSON.stringify({ seance_choisie_id: ds.id }),
+                              });
+                              setMsg(`Séance choisie enregistrée (${ds.jour_semaine} ${ds.creneau_horaire}).`);
+                              setRefreshTick((n) => n + 1);
+                              onDataChanged?.();
+                            } catch (e) {
+                              setErr(e instanceof ApiError ? e.message : 'Erreur enregistrement choix');
+                            }
                           }}
                           className={`rounded-full border px-3 py-1 text-[11px] font-mono cursor-pointer ${
                             chosen

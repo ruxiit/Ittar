@@ -17,26 +17,35 @@ export type CanonicalRole =
 
 export const PRESET_TO_ROLE: Record<DemoPreset, CanonicalRole> = {
   N1: 'N1_CHEF_DEPT',
+  N1_MATH: 'N1_CHEF_DEPT',
   A2: 'A2_ENSEIGNANT',
   A1_G1: 'A1_ETUDIANT',
   A1_G2: 'A1_ETUDIANT',
+  A3: 'A3_ATS',
   N2: 'N2_DOYEN',
+  N3: 'N3_RECTORAT',
 };
 
 const PRESET_TO_FALLBACK_ID: Record<DemoPreset, string> = {
   N1: '00000007-0000-4000-8000-000000000002',
+  N1_MATH: '00000007-0000-4000-8000-000000000005',
   A2: '00000006-0000-4000-8000-000000000001',
   A1_G1: '00000004-0000-4000-8000-000000000001',
   A1_G2: '00000004-0000-4000-8000-000000000031',
+  A3: '00000007-0000-4000-8000-000000000001',
   N2: '00000007-0000-4000-8000-000000000003',
+  N3: '00000007-0000-4000-8000-000000000004',
 };
 
 const PRESET_TO_FALLBACK_GROUPS: Record<DemoPreset, string[]> = {
   N1: [],
+  N1_MATH: [],
   A2: [],
   A1_G1: ['00000003-0000-4000-8000-000000000001'],
   A1_G2: ['00000003-0000-4000-8000-000000000002'],
+  A3: [],
   N2: [],
+  N3: [],
 };
 
 export interface DemoUser {
@@ -74,9 +83,10 @@ interface DemoControlBarProps {
   chaos: ChaosState;
   onUserChange: (user: DemoUser) => void;
   onChaosChange: (next: ChaosState) => void;
+  onClockAdvanced?: () => void;
 }
 
-const PRESETS: DemoPreset[] = ['N1', 'A2', 'A1_G1', 'A1_G2', 'N2'];
+const PRESETS: DemoPreset[] = ['N1', 'N1_MATH', 'A2', 'A1_G1', 'A1_G2', 'A3', 'N2', 'N3'];
 
 export function buildFallbackDemoUser(
   preset: DemoPreset,
@@ -161,6 +171,7 @@ export function DemoControlBar({
   chaos,
   onUserChange,
   onChaosChange,
+  onClockAdvanced,
 }: DemoControlBarProps) {
   const { t } = useLanguage();
   const [switchingPreset, setSwitchingPreset] = useState<DemoPreset | null>(null);
@@ -305,7 +316,22 @@ export function DemoControlBar({
                       headers: { 'Content-Type': 'application/json' },
                       body: JSON.stringify({ minutes: 15 }),
                     });
+                    const token =
+                      typeof window !== 'undefined'
+                        ? window.localStorage.getItem('ittar_token')
+                        : null;
+                    if (token && !token.startsWith('local-demo-jwt-')) {
+                      await fetch(`${getApiBaseUrl()}/rattrapages/teacher-absences/scan`, {
+                        method: 'POST',
+                        headers: {
+                          'Content-Type': 'application/json',
+                          Authorization: `Bearer ${token}`,
+                        },
+                        body: JSON.stringify({}),
+                      });
+                    }
                     clearApiCache();
+                    onClockAdvanced?.();
                   } catch {
                     // ignore
                   }

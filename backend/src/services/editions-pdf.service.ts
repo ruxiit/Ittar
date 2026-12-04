@@ -41,6 +41,39 @@ function createPdfDoc(title: string, subtitle: string): {
   return { doc, getBuffer, pageWidth };
 }
 
+function getActiveEdtIds(): Set<string> {
+  return new Set(
+    store.emplois_du_temps
+      .filter((e) => e.statut !== 'ARCHIVE' && !(e.statut === 'BROUILLON' && e.replaces_edt_id))
+      .map((e) => e.id)
+  );
+}
+
+function getActiveEditionSeances() {
+  const activeEdts = getActiveEdtIds();
+  return store.seances.filter((s) => {
+    if (s.archivee || s.statut === 'ANNULEE') return false;
+    const edtId = s.emploi_du_temps_id ?? s.emploi_id;
+    return !edtId || activeEdts.has(edtId);
+  });
+}
+
+export function computeRoomOccupancyStats(salleCode: string) {
+  const code = salleCode.trim().toUpperCase();
+  const salle = store.salles.find((s) => s.code.toUpperCase() === code) ?? null;
+  const gridSlots = TIME_SLOTS.slice(0, 6);
+  const totalSlots = WORKING_DAYS.length * gridSlots.length;
+  const active = getActiveEditionSeances().filter(
+    (s) => s.salle_code.toUpperCase() === code
+  );
+  const uniqueSlots = new Set(
+    active.map((s) => `${(s.jour_semaine ?? '').toUpperCase()}|${s.creneau_horaire ?? ''}`)
+  );
+  const occupiedCount = uniqueSlots.size;
+  const occupancyPct = totalSlots > 0 ? Math.round((occupiedCount / totalSlots) * 100) : 0;
+  return { code, salle, gridSlots, totalSlots, active, occupiedCount, occupancyPct };
+}
+
 /**
  * D-01: Emploi du temps par spécialité (PDF)
  */
@@ -50,12 +83,8 @@ export async function generateEdtSpecialitePdf(specialite: string, departementId
     (s) => (!departementId || s.departement_id === departementId) && (!specialite || s.filiere === specialite)
   );
   const sectionIds = new Set(sections.map((s) => s.id));
-  const seances = store.seances.filter(
-    (s) =>
-      !s.archivee &&
-      s.statut !== 'ANNULEE' &&
-      s.type !== 'EMD' &&
-      sectionIds.has(s.section_id)
+  const seances = getActiveEditionSeances().filter(
+    (s) => s.type !== 'EMD' && sectionIds.has(s.section_id)
   );
 
   const { doc, getBuffer, pageWidth } = createPdfDoc(
@@ -113,8 +142,8 @@ export async function generateEmdSpecialitePdf(specialite: string, departementId
     (s) => (!departementId || s.departement_id === departementId) && (!specialite || s.filiere === specialite)
   );
   const sectionIds = new Set(sections.map((s) => s.id));
-  const emds = store.seances.filter(
-    (s) => !s.archivee && s.statut !== 'ANNULEE' && s.type === 'EMD' && sectionIds.has(s.section_id)
+  const emds = getActiveEditionSeances().filter(
+    (s) => s.type === 'EMD' && sectionIds.has(s.section_id)
   );
 
   const { doc, getBuffer, pageWidth } = createPdfDoc(
@@ -171,8 +200,8 @@ export async function generateEmdSpecialitePdf(specialite: string, departementId
 export async function generateEdtEnseignantPdf(enseignantId: string): Promise<Buffer> {
   const teacher = store.utilisateurs.find((u) => u.id === enseignantId);
   const dept = store.departements.find((d) => d.id === teacher?.departement_id);
-  const seances = store.seances.filter(
-    (s) => !s.archivee && s.statut !== 'ANNULEE' && s.enseignant_id === enseignantId
+  const seances = getActiveEditionSeances().filter(
+    (s) => s.enseignant_id === enseignantId
   );
 
   const { doc, getBuffer, pageWidth } = createPdfDoc(
@@ -222,15 +251,8 @@ export async function generateEdtEnseignantPdf(enseignantId: string): Promise<Bu
  * D-04: Plan d'occupation d'une salle (PDF)
  */
 export async function generateOccupationSallePdf(salleCode: string): Promise<Buffer> {
-  const code = salleCode.trim().toUpperCase();
-  const salle = store.salles.find((s) => s.code.toUpperCase() === code);
-  const gridSlots = TIME_SLOTS.slice(0, 6);
-  const totalSlots = WORKING_DAYS.length * gridSlots.length;
-  const active = store.seances.filter(
-    (s) => !s.archivee && s.statut !== 'ANNULEE' && s.salle_code.toUpperCase() === code
-  );
-  const occupiedCount = active.length;
-  const occupancyPct = totalSlots > 0 ? Math.round((occupiedCount / totalSlots) * 100) : 0;
+  const { code, salle, gridSlots, totalSlots, active, occupiedCount, occupancyPct } =
+    computeRoomOccupancyStats(salleCode);
 
   const { doc, getBuffer, pageWidth } = createPdfDoc(
     `PLAN D'OCCUPATION DE SALLE — ${code}`,
@@ -280,8 +302,8 @@ export async function generateVolumeHoraireEnseignantPdf(enseignantId: string): 
   const dept = store.departements.find((d) => d.id === deptId);
   const params = getDeptParams(deptId);
 
-  const seances = store.seances.filter(
-    (s) => !s.archivee && s.statut !== 'ANNULEE' && s.type !== 'EMD' && s.enseignant_id === enseignantId
+  const seances = getActiveEditionSeances().filter(
+    (s) => s.type !== 'EMD' && s.enseignant_id === enseignantId
   );
   const nbCm = seances.filter((s) => s.type === 'CM').length;
   const nbTd = seances.filter((s) => s.type === 'TD').length;

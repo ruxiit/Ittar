@@ -430,11 +430,21 @@ router.get('/debts', authenticateJWT, (req: Request, res: Response) => {
   const modMap = new Map(store.modules.map((m) => [m.id, m]));
   const grpMap = new Map(store.groupes.map((g) => [g.id, g]));
   const userMap = new Map(store.utilisateurs.map((u) => [u.id, u]));
+  const deptMap = new Map(store.departements.map((d) => [d.id, d]));
 
-  const relevant =
-    user.role === ROLES.A1_ETUDIANT
-      ? store.inscriptions_dettes.filter((d) => d.etudiant_id === user.id)
-      : store.inscriptions_dettes;
+  const relevant = store.inscriptions_dettes.filter((d) => {
+    if (user.role === ROLES.A1_ETUDIANT) return d.etudiant_id === user.id;
+    const mod = modMap.get(d.module_id);
+    const student = userMap.get(d.etudiant_id);
+    const deptId = mod?.departement_id ?? student?.departement_id;
+    if (user.role === ROLES.N1_CHEF_DEPT && user.departement_id) {
+      return deptId === user.departement_id;
+    }
+    if (user.role === ROLES.N2_DOYEN && user.faculte_id && deptId) {
+      return deptMap.get(deptId)?.faculte_id === user.faculte_id;
+    }
+    return true;
+  });
 
   const enriched = relevant.map((debt) => {
     const student = userMap.get(debt.etudiant_id);

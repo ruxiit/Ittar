@@ -148,7 +148,7 @@ export interface M1Labels {
   colStatus: string;
   colActions: string;
   days: Record<string, string>;
-  sessionTypes: Record<'CM' | 'TD' | 'TP', string>;
+  sessionTypes: Record<'CM' | 'TD' | 'TP' | 'EMD', string>;
   statuses: Record<string, string>;
   w1Steps: Record<string, string>;
   w4Steps: Record<string, string>;
@@ -296,6 +296,7 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
       CM: 'Cour',
       TD: 'TD',
       TP: 'TP',
+      EMD: 'EMD',
     },
     statuses: {
       BROUILLON: 'مسودة',
@@ -458,6 +459,7 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
       CM: 'Cour',
       TD: 'TD',
       TP: 'TP',
+      EMD: 'EMD',
     },
     statuses: {
       BROUILLON: 'Brouillon',
@@ -620,6 +622,7 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
       CM: 'Cour',
       TD: 'TD',
       TP: 'TP',
+      EMD: 'EMD',
     },
     statuses: {
       BROUILLON: 'Draft',

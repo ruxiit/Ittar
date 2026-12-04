@@ -120,6 +120,7 @@ export function SeanceDetailModal({
     const seanceType = (draft.type ?? 'CM').toUpperCase();
     return meta.modules.filter((m) => {
       if (edt?.departement_id && m.departement_id !== edt.departement_id) return false;
+      if (seanceType === 'EMD') return true;
       if (seanceType === 'CM') return m.has_cm !== false;
       if (seanceType === 'TD') return m.has_td !== false;
       return m.has_tp === true;
@@ -249,7 +250,7 @@ export function SeanceDetailModal({
                       draft.type
                     )}`}
                   >
-                    {labels.sessionTypes[(draft.type ?? 'CM').toUpperCase() as 'CM' | 'TD' | 'TP'] ?? draft.type}
+                    {labels.sessionTypes[(draft.type ?? 'CM').toUpperCase() as 'CM' | 'TD' | 'TP' | 'EMD'] ?? draft.type}
                   </span>
                   <StatusBadge
                     variant={

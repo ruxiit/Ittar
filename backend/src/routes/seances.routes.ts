@@ -97,7 +97,10 @@ router.get(
           : '';
       const moduleId = typeof req.query.module_id === 'string' ? req.query.module_id.trim() : undefined;
       const rawType = typeof req.query.type === 'string' ? req.query.type.trim().toUpperCase() : undefined;
-      const type = rawType === 'CM' || rawType === 'TD' || rawType === 'TP' ? rawType : undefined;
+      const type =
+        rawType === 'CM' || rawType === 'TD' || rawType === 'TP' || rawType === 'EMD'
+          ? rawType
+          : undefined;
       const groupeId = typeof req.query.groupe_id === 'string' ? req.query.groupe_id.trim() : undefined;
       const excludeSeanceId =
         typeof req.query.exclude_seance_id === 'string'

@@ -74,6 +74,12 @@ function getTypeStyle(type: string): { card: string; pill: string } {
       pill: 'bg-[#D97706] text-white',
     };
   }
+  if (upper === 'EMD') {
+    return {
+      card: 'bg-[#FEF2F2] border-[#DC220B]/25',
+      pill: 'bg-[#DC220B] text-white',
+    };
+  }
   return {
     card: 'bg-[#F0F7FF] border-[#0284C7]/25',
     pill: 'bg-[#0284C7] text-white',
@@ -270,9 +276,9 @@ export function TimetableGrid({
   };
 
   const renderSeanceChip = (s: SeanceItem) => {
-    const typeKey = (s.type ?? 'CM').toUpperCase() as 'CM' | 'TD' | 'TP';
+    const typeKey = (s.type ?? 'CM').toUpperCase() as 'CM' | 'TD' | 'TP' | 'EMD';
     const style = getTypeStyle(typeKey);
-    const isCm = typeKey === 'CM' || !s.groupe_id;
+    const isCm = typeKey === 'CM' || typeKey === 'EMD' || !s.groupe_id;
     const typeLabel = labels.sessionTypes[typeKey] ?? s.type;
     const groupLabel = !isCm ? (s.groupe_code ?? s.groupe_nom ?? '') : '';
     const isDragging = draggingId === s.id;

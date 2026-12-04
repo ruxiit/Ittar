@@ -251,7 +251,9 @@ router.get('/meta', authenticateJWT, async (req: Request, res: Response, next: N
       .filter(
         (u) =>
           u.role === ROLES.A2_ENSEIGNANT &&
-          (!deptFilter || u.departement_id === deptFilter)
+          (!deptFilter ||
+            u.departement_id === deptFilter ||
+            u.departement_secondaire_id === deptFilter)
       )
       .map((u) => ({
         id: u.id,

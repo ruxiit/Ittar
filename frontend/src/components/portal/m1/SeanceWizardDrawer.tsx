@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { Check, Loader2, X } from 'lucide-react';
-import { apiRequest } from '@/lib/api';
+import { ApiError, apiRequest } from '@/lib/api';
 import type { M1Labels } from './labels';
 import { ALL_TIME_SLOTS, WORKING_DAYS } from './labels';
 import type {
@@ -49,6 +49,16 @@ export function SeanceWizardDrawer({
   const [availability, setAvailability] = useState<SlotAvailabilityResponse | null>(null);
   const [loadedKey, setLoadedKey] = useState<string>('');
   const [saving, setSaving] = useState(false);
+  const [resolutions, setResolutions] = useState<
+    Array<{
+      id: string;
+      jour_semaine: string;
+      creneau_horaire: string;
+      salle_code: string;
+      label: string;
+    }>
+  >([]);
+  const [conflictMsg, setConflictMsg] = useState<string | null>(null);
 
   const availKey = `${edt.id}|${day}|${slot}|${moduleId}|${type ?? ''}|${groupeId ?? ''}`;
   const loadingAvail = open && loadedKey !== availKey;
@@ -93,6 +103,7 @@ export function SeanceWizardDrawer({
     );
     if (!type) return deptModules;
     return deptModules.filter((m) => {
+      if (type === 'EMD') return true;
       if (type === 'CM') return m.has_cm !== false;
       if (type === 'TD') return m.has_td !== false;
       return m.has_tp === true;
@@ -121,6 +132,8 @@ export function SeanceWizardDrawer({
     setModuleId('');
     setGroupeId(null);
     setTeacherId('');
+    setResolutions([]);
+    setConflictMsg(null);
     setStep('type');
   };
 
@@ -129,13 +142,15 @@ export function SeanceWizardDrawer({
     setModuleId('');
     setGroupeId(null);
     setTeacherId('');
+    setResolutions([]);
+    setConflictMsg(null);
     setStep('module');
   };
 
   const handleSelectModule = (nextModuleId: string) => {
     setModuleId(nextModuleId);
     setTeacherId('');
-    if (type === 'CM') {
+    if (type === 'CM' || type === 'EMD') {
       setGroupeId(null);
       setStep('teacher');
     } else {
@@ -155,11 +170,13 @@ export function SeanceWizardDrawer({
     setStep('room');
   };
 
-  const handleSelectRoom = async (roomCode: string) => {
+  const submitSeance = async (targetDay: string, targetSlot: string, roomCode: string) => {
     if (!type || !moduleId || !teacherId || saving) return;
-    if (type !== 'CM' && !groupeId) return;
+    if (type !== 'CM' && type !== 'EMD' && !groupeId) return;
 
     setSaving(true);
+    setConflictMsg(null);
+    setResolutions([]);
     try {
       const res = await apiRequest<{ modeDegrade?: boolean; warning?: string | null }>(
         '/seances',
@@ -169,28 +186,45 @@ export function SeanceWizardDrawer({
             emploi_du_temps_id: edt.id,
             section_id: edt.section_id,
             module_id: moduleId,
-            groupe_id: type === 'CM' ? null : groupeId,
+            groupe_id: type === 'CM' || type === 'EMD' ? null : groupeId,
             enseignant_id: teacherId,
             salle_code: roomCode,
             type,
-            jour_semaine: day,
-            creneau_horaire: slot,
+            jour_semaine: targetDay,
+            creneau_horaire: targetSlot,
           }),
         }
       );
       onCreated(res);
       onClose();
     } catch (err) {
-      onError(err);
+      if (err instanceof ApiError && err.status === 409 && Array.isArray(err.data?.resolutions)) {
+        setConflictMsg(err.message);
+        setResolutions(
+          err.data.resolutions as Array<{
+            id: string;
+            jour_semaine: string;
+            creneau_horaire: string;
+            salle_code: string;
+            label: string;
+          }>
+        );
+      } else {
+        onError(err);
+      }
     } finally {
       setSaving(false);
     }
   };
 
+  const handleSelectRoom = async (roomCode: string) => {
+    await submitSeance(day, slot, roomCode);
+  };
+
   const stepsOrder: Array<{ id: WizardStep; label: string; done: boolean }> = [
     { id: 'type', label: labels.stepType, done: Boolean(type) },
     { id: 'module', label: labels.stepModule, done: Boolean(moduleId) },
-    ...(type !== 'CM'
+    ...(type !== 'CM' && type !== 'EMD'
       ? [{ id: 'target' as WizardStep, label: labels.stepTarget, done: Boolean(groupeId) }]
       : []),
     { id: 'teacher', label: labels.stepTeacher, done: Boolean(teacherId) },
@@ -290,7 +324,7 @@ export function SeanceWizardDrawer({
             <div className="flex flex-wrap items-center gap-1.5 rounded-2xl bg-[#FBFBFD] px-3 py-2 text-[11px] font-medium text-[#1D1D1F]">
               {type && <span className="rounded-md bg-[#1D1D1F] px-2 py-0.5 font-mono text-white">{labels.sessionTypes[type]}</span>}
               {selectedModule && <span>{selectedModule.code}</span>}
-              {type === 'CM' && <span className="text-[#6E6E73]">· {currentSection?.code}</span>}
+              {(type === 'CM' || type === 'EMD') && <span className="text-[#6E6E73]">· {currentSection?.code}</span>}
               {selectedGroup && <span className="text-[#6E6E73]">· {selectedGroup.code}</span>}
               {selectedTeacher && <span className="text-[#6E6E73]">· {selectedTeacher.nom_complet}</span>}
             </div>
@@ -300,14 +334,14 @@ export function SeanceWizardDrawer({
           <div className="max-h-72 overflow-y-auto pr-0.5">
             {step === 'type' && (
               <div className="space-y-2">
-                <div className="grid grid-cols-3 gap-2.5">
-                  {(['CM', 'TD', 'TP'] as SeanceType[]).map((t) => {
+                <div className="grid grid-cols-4 gap-2">
+                  {(['CM', 'TD', 'TP', 'EMD'] as SeanceType[]).map((t) => {
                     const allowed =
-                      t === 'CM'
+                      t === 'CM' || t === 'EMD'
                         ? availability?.cmAllowed !== false
                         : availability?.tdTpAllowed !== false;
                     const reason =
-                      t === 'CM'
+                      t === 'CM' || t === 'EMD'
                         ? availability?.cmBlockedReason
                         : availability?.tdTpBlockedReason;
                     return (
@@ -332,7 +366,7 @@ export function SeanceWizardDrawer({
                     );
                   })}
                 </div>
-                {type === 'CM' && (
+                {(type === 'CM' || type === 'EMD') && (
                   <p className="text-[11px] text-[#6E6E73]">{labels.cmExclusiveHint}</p>
                 )}
               </div>
@@ -430,7 +464,31 @@ export function SeanceWizardDrawer({
             )}
 
             {step === 'room' && (
-              <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-3">
+                {conflictMsg && (
+                  <div className="rounded-2xl border border-[#DC220B]/25 bg-[#FDECEB] p-3 text-xs text-[#991B1B] space-y-2">
+                    <div className="font-semibold">{conflictMsg}</div>
+                    {resolutions.length > 0 && (
+                      <div className="space-y-1">
+                        <div className="font-bold text-[#1D1D1F]">Propositions E-04 (1 clic) :</div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {resolutions.map((prop) => (
+                            <button
+                              key={prop.id}
+                              type="button"
+                              disabled={saving}
+                              onClick={() => void submitSeance(prop.jour_semaine, prop.creneau_horaire, prop.salle_code)}
+                              className="rounded-full bg-[#00752E] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#005C24] cursor-pointer"
+                            >
+                              {prop.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+                <div className="grid grid-cols-2 gap-2">
                 {(availability?.rooms ?? []).map((r) => (
                   <button
                     key={r.code}
@@ -456,6 +514,7 @@ export function SeanceWizardDrawer({
                     </div>
                   </button>
                 ))}
+                </div>
               </div>
             )}
           </div>

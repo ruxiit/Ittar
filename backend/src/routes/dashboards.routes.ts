@@ -1,7 +1,7 @@
 import { Router, type Request, type Response } from 'express';
-import { TIME_SLOTS, WORKING_DAYS } from '../config/timetable.constants.js';
 import store, { ROLES } from '../data/store.js';
 import { authenticateJWT, requireRole } from '../middleware/auth.middleware.js';
+import { computeRoomOccupancyStats } from '../services/editions-pdf.service.js';
 import {
   computeCampaignCoverageAndWorkloads,
   getDepartmentTeachers,
@@ -15,10 +15,6 @@ function computeDepartmentDashboard(departementId: string) {
   const params = getDeptParams(departementId);
   const deptModules = store.modules.filter((m) => m.departement_id === departementId);
   const deptGroups = store.groupes.filter((g) => g.departement_id === departementId);
-  const deptSeances = store.seances.filter((s) => {
-    const mod = store.modules.find((m) => m.id === s.module_id);
-    return !s.archivee && s.statut !== 'ANNULEE' && mod?.departement_id === departementId;
-  });
   const modIds = new Set(deptModules.map((m) => m.id));
   const seanceById = new Map(store.seances.map((s) => [s.id, s]));
 
@@ -32,7 +28,7 @@ function computeDepartmentDashboard(departementId: string) {
 
   for (const p of store.presences) {
     const s = seanceById.get(p.seance_id);
-    if (!s || !modIds.has(s.module_id)) continue;
+    if (!s || s.archivee || s.statut === 'ANNULEE' || !modIds.has(s.module_id)) continue;
     const mod = deptModules.find((m) => m.id === s.module_id);
     if (mod?.absences_comptees === false) continue;
     if (s.type === 'CM' && !params.compter_absences_cm) continue;
@@ -120,7 +116,7 @@ function computeDepartmentDashboard(departementId: string) {
         surchargeCount: 0,
       };
 
-  // TB-04: Room occupancy for allocated rooms (identical to D-04!)
+  // TB-04: Room occupancy for allocated rooms (identical calculation to D-04)
   const allocatedCodes = Array.from(
     new Set(
       store.attributions_salles
@@ -128,15 +124,13 @@ function computeDepartmentDashboard(departementId: string) {
         .map((a) => a.salle_code)
     )
   );
-  const gridSlotsPerWeek = WORKING_DAYS.length * Math.min(6, TIME_SLOTS.length);
   const roomOccupancy = allocatedCodes.map((code) => {
-    const occupied = deptSeances.filter((s) => s.salle_code.toUpperCase() === code.toUpperCase()).length;
-    const ratePct = gridSlotsPerWeek > 0 ? Math.round((occupied / gridSlotsPerWeek) * 100) : 0;
+    const stats = computeRoomOccupancyStats(code);
     return {
-      salle_code: code,
-      occupied_slots: occupied,
-      total_slots: gridSlotsPerWeek,
-      occupancy_pct: ratePct,
+      salle_code: stats.code,
+      occupied_slots: stats.occupiedCount,
+      total_slots: stats.totalSlots,
+      occupancy_pct: stats.occupancyPct,
     };
   });
 

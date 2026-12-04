@@ -1,6 +1,6 @@
 export type Lang = 'ar' | 'fr' | 'en';
 
-export type DemoPreset = 'N1' | 'A2' | 'A1_G1' | 'A1_G2' | 'N2';
+export type DemoPreset = 'N1' | 'N1_MATH' | 'A2' | 'A1_G1' | 'A1_G2' | 'A3' | 'N2' | 'N3';
 
 export type PortalTabId =
   | 'timetable'
@@ -582,6 +582,14 @@ export const dictionaries: Record<Lang, Dictionary> = {
           department: 'قسم الإعلام الآلي · L3',
           summary: 'إدارة الجداول ومنع التعارض، مراقبة PROGRES وسجل التدقيق الشامل.',
         },
+        N1_MATH: {
+          code: 'N1_MATH',
+          label: 'رئيس قسم الرياضيات',
+          title: 'رئيس قسم الرياضيات (عزل الأقسام)',
+          userName: 'د. سليم قشي',
+          department: 'قسم الرياضيات · L3',
+          summary: 'إدارة جداول وأعباء قسم الرياضيات بشكل معزول عن الإعلام الآلي.',
+        },
         A2: {
           code: 'A2',
           label: 'أستاذ (A2)',
@@ -608,13 +616,29 @@ export const dictionaries: Record<Lang, Dictionary> = {
           group: 'G2',
           summary: 'جدول G2، متابعة رصيد الغيابات (عتبة التنبيه)، والوصول لموارد G2.',
         },
+        A3: {
+          code: 'A3',
+          label: 'إدارة (A3)',
+          title: 'عون مصلحة التدريس ATS',
+          userName: 'نادية بلقاسم',
+          department: 'مصلحة التدريس · UBMA',
+          summary: 'الاطلاع على الجداول والموارد وشهادات الإقصاء.',
+        },
         N2: {
           code: 'N2',
-          label: 'مدقق / متابعة (N2)',
-          title: 'خلية المتابعة البيداغوجية والتدقيق',
+          label: 'العميد (N2)',
+          title: 'عميد الكلية / المتابعة البيداغوجية',
           userName: 'أ. نادية زروقي',
-          department: 'خلية الجودة · UBMA',
-          summary: 'مراقبة قراءة PROGRES، قرارات الإقصاء بالغياب، وسجل الأحداث الثلاثي.',
+          department: 'عمادة الكلية · UBMA',
+          summary: 'توزيع القاعات، لوحة مقارنة الأقسام، وتأكيد قرارات الإقصاء.',
+        },
+        N3: {
+          code: 'N3',
+          label: 'رئاسة الجامعة (N3)',
+          title: 'رئاسة الجامعة — الرقابة المركزية',
+          userName: 'أ.د. عبد الحق بن عمر',
+          department: 'رئاسة الجامعة · UBMA',
+          summary: 'التقويم الجامعي الموحد ومؤشرات الكليات الثماني.',
         },
       },
       m1View: {
@@ -968,6 +992,14 @@ export const dictionaries: Record<Lang, Dictionary> = {
           department: 'Informatique · L3',
           summary: 'Pilotage des emplois du temps, garde 409, PROGRES et audit complet.',
         },
+        N1_MATH: {
+          code: 'N1_MATH',
+          label: 'Chef Math (N1)',
+          title: 'Chef de Département Mathématiques (Isolation)',
+          userName: 'Dr. Salim Gachi',
+          department: 'Mathématiques · L3',
+          summary: 'Gestion isolée du département Mathématiques (voeux, EDT, absences).',
+        },
         A2: {
           code: 'A2',
           label: 'Enseignant (A2)',
@@ -994,13 +1026,29 @@ export const dictionaries: Record<Lang, Dictionary> = {
           group: 'G2',
           summary: 'Emploi du temps G2, suivi du seuil d’absence et ressources G2.',
         },
+        A3: {
+          code: 'A3',
+          label: 'Scolarité (A3)',
+          title: 'Personnel ATS — Scolarité',
+          userName: 'Nadia Belkacem',
+          department: 'Scolarité · UBMA',
+          summary: 'Consultation des emplois du temps et éditions logistiques.',
+        },
         N2: {
           code: 'N2',
-          label: 'Auditeur (N2)',
-          title: 'Cellule de Suivi & Audit Pédagogique',
+          label: 'Doyen (N2)',
+          title: 'Doyen / Vice-Doyen de la Faculté',
           userName: 'Mme Nadia Zerrouki',
-          department: 'Assurance Qualité · UBMA',
-          summary: 'Contrôle PROGRES en lecture seule, exclusions et journal tricolore.',
+          department: 'Décanat · UBMA',
+          summary: 'Attribution des salles, tableau de bord facultaire et exclusions.',
+        },
+        N3: {
+          code: 'N3',
+          label: 'Rectorat (N3)',
+          title: 'Rectorat — Supervision Centrale',
+          userName: 'Pr. Abdelhak Benomar',
+          department: 'Rectorat · UBMA',
+          summary: 'Calendrier universitaire global et indicateurs des 8 facultés.',
         },
       },
       m1View: {
@@ -1354,6 +1402,14 @@ export const dictionaries: Record<Lang, Dictionary> = {
           department: 'Computer Science · L3',
           summary: 'Timetable governance, 409 conflict guard, PROGRES mirror, and full audit.',
         },
+        N1_MATH: {
+          code: 'N1_MATH',
+          label: 'Math Chair (N1)',
+          title: 'Mathematics Dept. Chair (Isolated)',
+          userName: 'Dr. Salim Gachi',
+          department: 'Mathematics · L3',
+          summary: 'Isolated Math department schedules, wishes, and attendance.',
+        },
         A2: {
           code: 'A2',
           label: 'Instructor (A2)',
@@ -1380,13 +1436,29 @@ export const dictionaries: Record<Lang, Dictionary> = {
           group: 'G2',
           summary: 'G2 schedule, absence threshold tracking, and G2-authorized resources.',
         },
+        A3: {
+          code: 'A3',
+          label: 'ATS Staff (A3)',
+          title: 'Administrative Registry Staff',
+          userName: 'Nadia Belkacem',
+          department: 'Registry · UBMA',
+          summary: 'Read-only timetable, room occupancy, and official records.',
+        },
         N2: {
           code: 'N2',
-          label: 'Auditor (N2)',
-          title: 'Academic Compliance & Audit Officer',
+          label: 'Dean (N2)',
+          title: 'Faculty Dean / Vice-Dean',
           userName: 'Ms. Nadia Zerrouki',
-          department: 'Quality Assurance · UBMA',
-          summary: 'Read-only PROGRES verification, exclusion thresholds, and audit log.',
+          department: 'Deanery · UBMA',
+          summary: 'Room allocations, cross-department comparison, and exclusions.',
+        },
+        N3: {
+          code: 'N3',
+          label: 'Rectorate (N3)',
+          title: 'University Rectorate',
+          userName: 'Pr. Abdelhak Benomar',
+          department: 'Rectorate · UBMA',
+          summary: 'University academic calendar and multi-faculty indicators.',
         },
       },
       m1View: {

@@ -620,20 +620,27 @@ router.patch(
         });
       }
 
-      const rawComment = body.motif_decision ?? body.commentaire_decision;
-      const commentaireDecision = typeof rawComment === 'string' ? rawComment.trim() : '';
-
-      if (normalizedDecision === 'REFUSE' && !commentaireDecision) {
-        return res.status(400).json({
-          error: 'Un motif de refus est obligatoire lors du rejet d’un justificatif',
-        });
-      }
-
       const existing = await findJustificatifById(id);
       if (!existing) {
         return res.status(404).json({
           error: `Justificatif '${id}' introuvable`,
         });
+      }
+
+      const rawComment = body.motif_decision ?? body.commentaire_decision;
+      let commentaireDecision = typeof rawComment === 'string' ? rawComment.trim() : '';
+
+      if (normalizedDecision === 'REFUSE' && !commentaireDecision) {
+        // Allow idempotent re-submission of an already refused justificatif while enforcing motif on initial refusal
+        if (normalizeStatutForDisplay(existing.statut) === 'REFUSE') {
+          commentaireDecision =
+            existing.commentaire_decision ?? existing.commentaire_validation ?? '';
+        }
+        if (!commentaireDecision) {
+          return res.status(400).json({
+            error: 'Un motif de refus est obligatoire lors du rejet d’un justificatif',
+          });
+        }
       }
 
       const student = await findUserById(existing.etudiant_id);

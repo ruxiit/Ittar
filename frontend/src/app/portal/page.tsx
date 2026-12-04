@@ -40,7 +40,7 @@ import {
   M6CvOrcidPanel,
 } from '@/components/portal/BonusModulesPanel';
 
-const VALID_PRESETS: DemoPreset[] = ['N1', 'A2', 'A1_G1', 'A1_G2', 'N2'];
+const VALID_PRESETS: DemoPreset[] = ['N1', 'N1_MATH', 'A2', 'A1_G1', 'A1_G2', 'A3', 'N2', 'N3'];
 
 function isValidPreset(value: string | null): value is DemoPreset {
   return Boolean(value && VALID_PRESETS.includes(value as DemoPreset));
@@ -393,6 +393,7 @@ function PortalWorkspace() {
           chaos={chaos}
           onUserChange={handleUserChange}
           onChaosChange={handleChaosChange}
+          onClockAdvanced={handleDataChanged}
         />
       </div>
     </div>

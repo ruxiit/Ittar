@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { supabaseAdmin } from '../../config/supabase.js';
 import {
+  DAY_TO_UTC_WEEKDAY,
   isValidTimetableSlot,
   isWorkingDay,
   normalizeDay,
@@ -263,19 +264,20 @@ router.post(
         return res.status(404).json({ error: 'Emploi du temps associé introuvable' });
       }
 
-      const checkDay = type_demande === 'RATTRAPAGE' ? jour_semaine : normalizeDay(orig.jour_semaine ?? '');
-      const checkSlot =
-        type_demande === 'RATTRAPAGE'
-          ? creneau_horaire
-          : normalizeSlotString(orig.creneau_horaire ?? '');
-      const checkRoom = type_demande === 'RATTRAPAGE' ? salle_code : orig.salle_code;
+      const isCompensation = type_demande === 'REMPLACEMENT' && !remplacant_id;
+      const usesTargetSlot = type_demande === 'RATTRAPAGE' || isCompensation;
+      const checkDay = usesTargetSlot ? jour_semaine : normalizeDay(orig.jour_semaine ?? '');
+      const checkSlot = usesTargetSlot
+        ? creneau_horaire
+        : normalizeSlotString(orig.creneau_horaire ?? '');
+      const checkRoom = usesTargetSlot ? salle_code : orig.salle_code;
       const checkTeacher =
-        type_demande === 'REMPLACEMENT' ? remplacant_id ?? '' : req.user!.id;
+        type_demande === 'REMPLACEMENT' && remplacant_id ? remplacant_id : req.user!.id;
 
-      if (type_demande === 'RATTRAPAGE') {
+      if (usesTargetSlot) {
         if (!checkDay || !checkSlot || !checkRoom) {
           return res.status(400).json({
-            error: 'jour_semaine, creneau_horaire et salle_code sont requis pour un rattrapage',
+            error: 'jour_semaine, creneau_horaire et salle_code sont requis',
           });
         }
         if (!isWorkingDay(checkDay)) {
@@ -290,6 +292,18 @@ router.post(
           return res.status(400).json({
             error: 'Créneau horaire invalide (plage autorisée : 08:00-22:00)',
           });
+        }
+        if (date_proposee) {
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(date_proposee)) {
+            return res.status(400).json({ error: 'date_proposee doit être au format YYYY-MM-DD' });
+          }
+          const parsedDateMs = Date.parse(`${date_proposee}T00:00:00Z`);
+          const expectedWeekday = DAY_TO_UTC_WEEKDAY[checkDay];
+          if (Number.isNaN(parsedDateMs) || new Date(parsedDateMs).getUTCDay() !== expectedWeekday) {
+            return res.status(400).json({
+              error: `La date proposée (${date_proposee}) ne correspond pas au jour choisi (${checkDay})`,
+            });
+          }
         }
 
         const r13 = await checkRoomAvailability(checkRoom, checkDay, checkSlot);
@@ -332,7 +346,7 @@ router.post(
 
         const existingDemandes = await loadDemandes();
         const pendingVirtualSeances: Seance[] = existingDemandes
-          .filter((d) => d.statut === 'EN_ATTENTE' && d.type_demande === 'RATTRAPAGE')
+          .filter((d) => d.statut === 'EN_ATTENTE' && (d.type_demande === 'RATTRAPAGE' || !d.remplacant_id))
           .map((d) => {
             const dOrig = ctx.seances.find((s) => s.id === d.seance_origine_id);
             const dEdt = ctx.maps.edts.get(d.emploi_du_temps_id);
@@ -366,7 +380,8 @@ router.post(
             jour_semaine: checkDay,
             creneau_horaire: checkSlot,
           },
-          ctx.maps
+          ctx.maps,
+          isCompensation ? orig.id : undefined
         );
         if (conflicts.length > 0) {
           return res.status(409).json({
@@ -378,7 +393,7 @@ router.post(
           });
         }
       } else {
-        // REMPLACEMENT
+        // REMPLACEMENT par un autre enseignant (AE-06)
         if (!remplacant_id) {
           return res.status(400).json({ error: 'remplacant_id est requis pour un remplacement' });
         }
@@ -749,6 +764,89 @@ router.patch(
               memOrig.updated_at = now;
             }
           }
+        } else {
+          // E-08: Compensation sans remplaçant — déplace la même séance sur le créneau libre proposé
+          const r13 = await checkRoomAvailability(targetRoom, targetDay, targetSlot);
+          if (r13.status === 'MAINTENANCE') {
+            return res.status(409).json({
+              error: 'Impossible de valider : la salle est passée en maintenance (R13).',
+              resource: 'SALLE',
+              reasonCode: 'MAINTENANCE',
+              code: targetRoom,
+            });
+          }
+          const targetSalle = ctx.maps.salles.get(targetRoom);
+          if (targetSalle) {
+            const roomTypeCheck = isRoomCompatibleWithSeanceType(orig.type ?? 'CM', targetSalle.type);
+            if (!roomTypeCheck.ok) {
+              return res.status(409).json({
+                error: roomTypeCheck.reason,
+                resource: 'SALLE',
+              });
+            }
+          }
+          const conflicts = detectConflicts(
+            ctx.seances,
+            {
+              emploi_du_temps_id: demande.emploi_du_temps_id,
+              section_id: orig.section_id,
+              module_id: orig.module_id,
+              type: (orig.type ?? 'CM') as 'CM' | 'TD' | 'TP',
+              groupe_id: orig.groupe_id,
+              enseignant_id: demande.enseignant_id,
+              salle_code: targetRoom,
+              jour_semaine: targetDay,
+              creneau_horaire: targetSlot,
+            },
+            ctx.maps,
+            orig.id
+          );
+          if (conflicts.length > 0) {
+            return res.status(409).json({
+              error: conflicts[0].message,
+              resource: conflicts[0].resource,
+              reasonCode: conflicts[0].reasonCode,
+              message: conflicts[0].message,
+              conflicts,
+            });
+          }
+
+          const parsed = parseSlotToMinutes(targetSlot);
+          const nextDateSeance = demande.date_proposee ?? orig.date_seance ?? null;
+          if (isSupabaseActive() && supabaseAdmin) {
+            const { data: sData, error: sErr } = await supabaseAdmin
+              .from('seances')
+              .update({
+                jour_semaine: targetDay,
+                creneau_horaire: targetSlot,
+                heure_debut: parsed?.startStr ?? orig.heure_debut ?? '08:00',
+                heure_fin: parsed?.endStr ?? orig.heure_fin ?? '09:30',
+                salle_code: targetRoom,
+                date_seance: nextDateSeance,
+                r13_verifie: r13.status === 'AVAILABLE',
+                updated_at: now,
+              })
+              .eq('id', orig.id)
+              .select('*')
+              .single();
+            if (sErr) {
+              return res.status(409).json({ error: sErr.message });
+            }
+            createdSeance = sData as Seance;
+          } else {
+            const memOrig = store.seances.find((s) => s.id === orig.id);
+            if (memOrig) {
+              memOrig.jour_semaine = targetDay;
+              memOrig.creneau_horaire = targetSlot;
+              memOrig.heure_debut = parsed?.startStr ?? orig.heure_debut ?? '08:00';
+              memOrig.heure_fin = parsed?.endStr ?? orig.heure_fin ?? '09:30';
+              memOrig.salle_code = targetRoom;
+              memOrig.date_seance = nextDateSeance;
+              memOrig.r13_verifie = r13.status === 'AVAILABLE';
+              memOrig.updated_at = now;
+              createdSeance = memOrig;
+            }
+          }
         }
       }
 
@@ -824,15 +922,16 @@ router.patch(
           });
         }
 
-        const isRemplacement = demande.type_demande === 'REMPLACEMENT';
+        const isRemplacementTeacher =
+          demande.type_demande === 'REMPLACEMENT' && Boolean(demande.remplacant_id);
         const rempName =
           demande.remplacant_id
             ? ctx.maps.utilisateurs.get(demande.remplacant_id)?.nom_complet ?? 'un remplaçant'
             : 'un remplaçant';
-        const studentNotifTitle = isRemplacement
+        const studentNotifTitle = isRemplacementTeacher
           ? `Remplacement d'enseignant (${mod?.code ?? ''})`
           : `Séance de rattrapage programmée (${mod?.code ?? ''})`;
-        const studentNotifMessage = isRemplacement
+        const studentNotifMessage = isRemplacementTeacher
           ? `${mod?.code ?? 'Séance'} : ${rempName} assurera le cours le ${orig.jour_semaine ?? ''} ${orig.creneau_horaire ?? ''} en ${orig.salle_code}.`
           : `${mod?.code ?? 'Séance'} : ${demande.jour_semaine ?? orig.jour_semaine} ${demande.creneau_horaire ?? orig.creneau_horaire} en ${demande.salle_code ?? orig.salle_code}.`;
 
