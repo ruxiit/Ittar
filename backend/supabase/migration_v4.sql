@@ -14,11 +14,13 @@ ALTER TABLE modules
   ADD COLUMN IF NOT EXISTS max_absences_non_justifiees INTEGER NOT NULL DEFAULT 3 CHECK (max_absences_non_justifiees >= 1),
   ADD COLUMN IF NOT EXISTS max_absences_totales INTEGER NOT NULL DEFAULT 5 CHECK (max_absences_totales >= 1);
 
--- 3. Add absence breakdown counters on decisions_exclusion and relax legacy taux_absence_pct
+-- 3. Add absence breakdown counters & verification fields on decisions_exclusion and relax legacy taux_absence_pct
 ALTER TABLE decisions_exclusion
   ADD COLUMN IF NOT EXISTS nb_absences_justifiees INTEGER NOT NULL DEFAULT 0,
   ADD COLUMN IF NOT EXISTS nb_absences_totales INTEGER NOT NULL DEFAULT 0,
-  ADD COLUMN IF NOT EXISTS motif_depassement VARCHAR(40);
+  ADD COLUMN IF NOT EXISTS motif_depassement VARCHAR(40),
+  ADD COLUMN IF NOT EXISTS pdf_verification_code VARCHAR(64) UNIQUE,
+  ADD COLUMN IF NOT EXISTS progres_synced BOOLEAN NOT NULL DEFAULT FALSE;
 
 ALTER TABLE decisions_exclusion
   ALTER COLUMN taux_absence_pct SET DEFAULT 0,

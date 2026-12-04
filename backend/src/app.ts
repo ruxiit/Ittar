@@ -26,11 +26,47 @@ interface HttpError extends Error {
   status?: number;
 }
 
+function isAllowedCorsOrigin(origin: string | undefined): boolean {
+  if (!origin) return true;
+  if (
+    origin === config.app.corsOrigin ||
+    origin === 'http://localhost:3000' ||
+    origin === 'http://127.0.0.1:3000'
+  ) {
+    return true;
+  }
+  if (config.app.env !== 'production') {
+    try {
+      const parsed = new URL(origin);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        if (parsed.port === '3000') return true;
+        const host = parsed.hostname;
+        if (
+          /^192\.168\.\d{1,3}\.\d{1,3}$/.test(host) ||
+          /^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host) ||
+          /^172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}$/.test(host)
+        ) {
+          return true;
+        }
+      }
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 const app: Express = express();
 
 app.use(
   cors({
-    origin: config.app.corsOrigin,
+    origin: (origin, callback) => {
+      if (isAllowedCorsOrigin(origin)) {
+        callback(null, true);
+      } else {
+        callback(new Error(`Origin '${origin ?? ''}' not allowed by CORS`));
+      }
+    },
     credentials: true,
   })
 );

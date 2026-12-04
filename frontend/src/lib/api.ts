@@ -1,4 +1,4 @@
-import config from '@/config/index';
+import { getApiBaseUrl } from '@/config/index';
 
 export interface ApiErrorPayload {
   error?: string;
@@ -40,7 +40,7 @@ export function resolveApiUrl(pathOrUrl: string): string {
   if (/^https?:\/\//i.test(pathOrUrl)) {
     return pathOrUrl;
   }
-  const cleanBase = config.apiBaseUrl.replace(/\/+$/, '');
+  const cleanBase = getApiBaseUrl().replace(/\/+$/, '');
   const cleanRoot = cleanBase.replace(/\/api$/, '');
   if (pathOrUrl.startsWith('/api/')) {
     return `${cleanRoot}${pathOrUrl}`;

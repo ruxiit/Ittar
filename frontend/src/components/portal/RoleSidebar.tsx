@@ -127,7 +127,7 @@ export const ROLE_SIDEBAR_CONFIG: Record<CanonicalRole, RoleTheme> = {
       },
       attendance: {
         label: { ar: 'حضور QR والتسجيل', fr: 'Appel QR & Présence', en: 'QR Roll Call' },
-        desc: { ar: 'رمز متجدد كل 20 ثانية', fr: 'QR dynamique 20s', en: '20s rotating QR code' },
+        desc: { ar: 'رمز متجدد كل 30 ثانية', fr: 'QR dynamique 30s', en: '30s rotating QR code' },
       },
       resources: {
         label: { ar: 'موارد ومحاضرات', fr: 'Supports de Cours', en: 'Course Materials' },

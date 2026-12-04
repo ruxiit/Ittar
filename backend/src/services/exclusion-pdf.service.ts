@@ -25,6 +25,7 @@ export interface ExclusionPdfData {
   validee_par_nom?: string | null;
   departement_nom?: string | null;
   faculte_nom?: string | null;
+  frontendBaseUrl?: string | null;
 }
 
 function formatDateFr(iso: string | null | undefined): string {
@@ -57,7 +58,12 @@ function formatStatutLabel(statut: DecisionExclusion['statut']): string {
  * Generates an official UBMA Light-Mode PDF decision buffer with embedded verification QR code.
  */
 export async function generateExclusionPdfBuffer(data: ExclusionPdfData): Promise<Buffer> {
-  const verifyUrl = `http://localhost:${config.app.port}/api/verify/${encodeURIComponent(data.pdf_verification_code)}`;
+  const baseFrontendUrl = (
+    data.frontendBaseUrl ||
+    config.app.corsOrigin ||
+    'http://localhost:3000'
+  ).replace(/\/+$/, '');
+  const verifyUrl = `${baseFrontendUrl}/verify/${encodeURIComponent(data.pdf_verification_code)}`;
   const qrBuffer = await QRCode.toBuffer(verifyUrl, {
     type: 'png',
     width: 140,

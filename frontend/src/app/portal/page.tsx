@@ -56,11 +56,16 @@ function PortalWorkspace() {
   const searchParams = useSearchParams();
   const roleParam = searchParams.get('role');
   const tabParam = searchParams.get('tab') as PortalTabId | null;
+  const qrSeanceParam = searchParams.get('qr_seance') || searchParams.get('seanceId');
+  const qrTokenParam = searchParams.get('qr_token') || searchParams.get('token');
 
   const [authUser, setAuthUser] = useState<AuthSessionUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [selectedTab, setSelectedTab] = useState<PortalTabId>('timetable');
   const [pendingAttendanceSeanceId, setPendingAttendanceSeanceId] = useState<string | null>(null);
+  const [pendingQrScan, setPendingQrScan] = useState<{ seanceId: string; token: string } | null>(
+    null
+  );
   const [notifRefreshTick, setNotifRefreshTick] = useState(0);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [chaos, setChaos] = useState<ChaosState>({
@@ -80,7 +85,13 @@ function PortalWorkspace() {
         const normalized = demoUserToAuthUser(user);
         setAuthUser(normalized);
         const allowed = ROLE_ALLOWED_TABS[normalized.role];
-        setSelectedTab(tabParam && allowed.includes(tabParam) ? tabParam : allowed[0]);
+        const hasQrParams = Boolean(qrSeanceParam && qrTokenParam && allowed.includes('attendance'));
+        if (hasQrParams && qrSeanceParam && qrTokenParam) {
+          setPendingQrScan({ seanceId: qrSeanceParam.trim(), token: qrTokenParam.trim() });
+          setSelectedTab('attendance');
+        } else {
+          setSelectedTab(tabParam && allowed.includes(tabParam) ? tabParam : allowed[0]);
+        }
         setAuthReady(true);
         return;
       }
@@ -89,13 +100,21 @@ function PortalWorkspace() {
       if (cancelled) return;
 
       if (!verified) {
-        router.replace('/login?next=/portal');
+        const qs = searchParams.toString();
+        const nextTarget = qs ? `/portal?${qs}` : '/portal';
+        router.replace(`/login?next=${encodeURIComponent(nextTarget)}`);
         return;
       }
 
       setAuthUser(verified);
       const allowed = ROLE_ALLOWED_TABS[verified.role];
-      setSelectedTab(tabParam && allowed.includes(tabParam) ? tabParam : allowed[0]);
+      const hasQrParams = Boolean(qrSeanceParam && qrTokenParam && allowed.includes('attendance'));
+      if (hasQrParams && qrSeanceParam && qrTokenParam) {
+        setPendingQrScan({ seanceId: qrSeanceParam.trim(), token: qrTokenParam.trim() });
+        setSelectedTab('attendance');
+      } else {
+        setSelectedTab(tabParam && allowed.includes(tabParam) ? tabParam : allowed[0]);
+      }
       setAuthReady(true);
     }
 
@@ -125,6 +144,26 @@ function PortalWorkspace() {
   const handleOpenAttendance = useCallback((seanceId: string) => {
     setPendingAttendanceSeanceId(seanceId);
     setSelectedTab('attendance');
+  }, []);
+
+  const handleQrScanConsumed = useCallback(() => {
+    setPendingQrScan(null);
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      if (
+        url.searchParams.has('qr_seance') ||
+        url.searchParams.has('qr_token') ||
+        url.searchParams.has('seanceId') ||
+        url.searchParams.has('token')
+      ) {
+        url.searchParams.delete('qr_seance');
+        url.searchParams.delete('qr_token');
+        url.searchParams.delete('seanceId');
+        url.searchParams.delete('token');
+        const nextUrl = `${url.pathname}${url.search ? url.search : ''}${url.hash}`;
+        window.history.replaceState(null, '', nextUrl);
+      }
+    }
   }, []);
 
   const handleLogout = useCallback(() => {
@@ -278,6 +317,8 @@ function PortalWorkspace() {
                 userRole={authUser.role}
                 userId={authUser.id}
                 initialSeanceId={pendingAttendanceSeanceId}
+                initialQrScan={pendingQrScan}
+                onQrScanConsumed={handleQrScanConsumed}
                 onDataChanged={handleDataChanged}
               />
             )}

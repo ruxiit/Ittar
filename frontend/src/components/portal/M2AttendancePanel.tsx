@@ -2,13 +2,18 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Image from 'next/image';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import {
   AlertTriangle,
   Check,
   CheckCircle2,
   Clock,
+  Copy,
   Download,
+  ExternalLink,
   FileCheck2,
+  FileDown,
   FileSpreadsheet,
   FileText,
   FileUp,
@@ -21,6 +26,7 @@ import {
   Send,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   Square,
   UserCheck,
   UserX,
@@ -31,12 +37,14 @@ import { ApiError, apiDownloadBlob, apiRequest } from '@/lib/api';
 import { StatusBadge, type StatusVariant } from '@/components/ui/StatusBadge';
 import { useLanguage } from '@/i18n/LanguageProvider';
 import type { Lang } from '@/i18n/dictionaries';
-import { QrCameraScanner, type QrScanPayload } from './QrCameraScanner';
+import { QrCameraScanner, parseQrText, type QrScanPayload } from './QrCameraScanner';
 
 export interface M2AttendancePanelProps {
   userRole: string;
   userId: string;
   initialSeanceId?: string | null;
+  initialQrScan?: { seanceId: string; token: string } | null;
+  onQrScanConsumed?: () => void;
   onDataChanged?: () => void;
 }
 
@@ -77,7 +85,77 @@ interface QrTokenPayload {
   expiresInSeconds: number;
   validUntil: string;
   seanceId: string;
+  scanUrl?: string;
   qrDataUrl: string;
+}
+
+interface StudentExclusionItem {
+  id: string;
+  module_id: string;
+  module_code: string;
+  module_nom: string;
+  statut: string;
+  nb_absences_non_justifiees: number;
+  nb_absences_justifiees?: number;
+  nb_absences_totales?: number;
+  max_absences_non_justifiees?: number;
+  max_absences_totales?: number;
+  pdf_verification_code: string | null;
+  date_proposition: string;
+  date_decision: string | null;
+}
+
+const DEMO_QR_STORAGE_KEY = 'ittar_active_demo_qr';
+
+interface ActiveDemoQrCache {
+  seanceId: string;
+  token: string;
+  scanUrl?: string;
+  moduleCode: string;
+  targetLabel: string;
+  updatedAt: number;
+}
+
+function saveActiveDemoQr(cache: ActiveDemoQrCache): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.setItem(DEMO_QR_STORAGE_KEY, JSON.stringify(cache));
+  } catch {
+    // ignore storage error
+  }
+}
+
+function readActiveDemoQr(): ActiveDemoQrCache | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.sessionStorage.getItem(DEMO_QR_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<ActiveDemoQrCache>;
+    if (!parsed.seanceId || !parsed.token) return null;
+    // Expire demo cache after 2 hours
+    if (parsed.updatedAt && Date.now() - parsed.updatedAt > 2 * 60 * 60 * 1000) {
+      return null;
+    }
+    return {
+      seanceId: parsed.seanceId,
+      token: parsed.token,
+      scanUrl: parsed.scanUrl,
+      moduleCode: parsed.moduleCode || 'SEANCE',
+      targetLabel: parsed.targetLabel || '',
+      updatedAt: parsed.updatedAt || Date.now(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function clearActiveDemoQr(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.removeItem(DEMO_QR_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
 }
 
 interface LiveCheckedInStudent {
@@ -356,6 +434,17 @@ interface LocalizedCopy {
   govSubtitle: string;
   recordsTitle: string;
   sectionWideLabel: string;
+  targetAudiencePrefix: string;
+  downloadQrBtn: string;
+  copyQrLinkBtn: string;
+  copiedQrLinkBtn: string;
+  demoQrCardTitle: string;
+  demoQrScanBtn: string;
+  demoQrSwitchHint: string;
+  missingSeanceIdError: string;
+  myExclusionsTitle: string;
+  downloadExclusionPdfBtn: string;
+  verifyPublicBtn: string;
 }
 
 const COPY: Record<Lang, LocalizedCopy> = {
@@ -481,6 +570,17 @@ const COPY: Record<Lang, LocalizedCopy> = {
     govSubtitle: 'معاينة عدادات الغياب حسب المقاييس وتصدير تقارير الأفواج.',
     recordsTitle: 'سجل الحضور الحديث',
     sectionWideLabel: 'السكشن كامل (محاضرة)',
+    targetAudiencePrefix: 'الفئة المعنية',
+    downloadQrBtn: 'تحميل QR',
+    copyQrLinkBtn: 'نسخ الرابط',
+    copiedQrLinkBtn: 'تم النسخ!',
+    demoQrCardTitle: 'رمز QR نشط للحصة (وضع العرض)',
+    demoQrScanBtn: 'مسح الرمز النشط',
+    demoQrSwitchHint: 'تم التقاط رابط QR للحصة. بدّل إلى حساب طالب (A1) لتجربة تسجيل الحضور.',
+    missingSeanceIdError: 'معرّف الحصة مفقود في هذا الرمز. اختر الحصة يدوياً من الأسفل.',
+    myExclusionsTitle: 'ملفات الإقصاء والشهادات الرسمية (PDF / QR)',
+    downloadExclusionPdfBtn: 'تحميل قرار PDF (QR)',
+    verifyPublicBtn: 'التحقق من الرمز',
   },
   fr: {
     refreshBtn: 'Actualiser',
@@ -604,6 +704,17 @@ const COPY: Record<Lang, LocalizedCopy> = {
     govSubtitle: 'Compteurs par module (3 NJ / 5 total) et exports jury par groupe.',
     recordsTitle: 'Registre récent',
     sectionWideLabel: 'Toute la section (CM)',
+    targetAudiencePrefix: 'Public cible',
+    downloadQrBtn: 'Télécharger QR',
+    copyQrLinkBtn: 'Copier lien',
+    copiedQrLinkBtn: 'Copié !',
+    demoQrCardTitle: 'QR de séance actif (Démo)',
+    demoQrScanBtn: 'Scanner le QR actif',
+    demoQrSwitchHint: 'Lien QR capturé. Passez sur un compte étudiant (A1) pour tester l’émargement.',
+    missingSeanceIdError: 'Identifiant de séance absent du QR. Sélectionnez la séance manuellement ci-dessous.',
+    myExclusionsTitle: 'Dossiers d’exclusion & certificats officiels (PDF / QR)',
+    downloadExclusionPdfBtn: 'Télécharger PDF (QR)',
+    verifyPublicBtn: 'Vérifier le code',
   },
   en: {
     refreshBtn: 'Refresh',
@@ -727,6 +838,17 @@ const COPY: Record<Lang, LocalizedCopy> = {
     govSubtitle: 'Inspect module absence counters (3 / 5) and export group deliberation reports.',
     recordsTitle: 'Recent Attendance Records',
     sectionWideLabel: 'Section-wide (CM)',
+    targetAudiencePrefix: 'Eligible',
+    downloadQrBtn: 'Download QR',
+    copyQrLinkBtn: 'Copy Link',
+    copiedQrLinkBtn: 'Copied!',
+    demoQrCardTitle: 'Active Classroom QR (Demo)',
+    demoQrScanBtn: 'Scan Active QR',
+    demoQrSwitchHint: 'Session QR link detected. Switch to a Student account (A1) to test check-in.',
+    missingSeanceIdError: 'Session ID missing in QR code. Pick the session manually below.',
+    myExclusionsTitle: 'Exclusion Dossiers & Official PDFs (QR)',
+    downloadExclusionPdfBtn: 'Download PDF (QR)',
+    verifyPublicBtn: 'Verify Code',
   },
 };
 
@@ -898,10 +1020,13 @@ export function M2AttendancePanel({
   userRole,
   userId,
   initialSeanceId,
+  initialQrScan,
+  onQrScanConsumed,
   onDataChanged,
 }: M2AttendancePanelProps) {
   const { lang } = useLanguage();
   const copy = COPY[lang];
+  const router = useRouter();
   const roleKind = resolveRoleKind(userRole);
 
   // Core data states
@@ -909,6 +1034,7 @@ export function M2AttendancePanel({
   const [presences, setPresences] = useState<PresenceItem[]>([]);
   const [statsByModule, setStatsByModule] = useState<ModuleStatsItem[]>([]);
   const [justificatifs, setJustificatifs] = useState<JustificatifItem[]>([]);
+  const [studentExclusions, setStudentExclusions] = useState<StudentExclusionItem[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [summaryData, setSummaryData] = useState<SummaryResponse | null>(null);
 
@@ -940,18 +1066,27 @@ export function M2AttendancePanel({
   const [qrActive, setQrActive] = useState<boolean>(false);
   const [qrBusy, setQrBusy] = useState<boolean>(false);
   const [qrError, setQrError] = useState<string | null>(null);
+  const [copiedQrLink, setCopiedQrLink] = useState<boolean>(false);
   const lastLiveCountRef = useRef<number>(0);
 
   // Student scan states
   const [showManualFallback, setShowManualFallback] = useState<boolean>(false);
-  const [scanSeanceId, setScanSeanceId] = useState<string>('');
-  const [scanToken, setScanToken] = useState<string>('');
+  const [scanSeanceId, setScanSeanceId] = useState<string>(() => initialQrScan?.seanceId ?? '');
+  const [scanToken, setScanToken] = useState<string>(() => initialQrScan?.token ?? '');
   const [scanBusy, setScanBusy] = useState<boolean>(false);
   const [scanResult, setScanResult] = useState<{
     type: 'success' | 'forbidden' | 'error';
     message: string;
     horodatage?: string;
   } | null>(null);
+  const [demoQrCache, setDemoQrCache] = useState<ActiveDemoQrCache | null>(() =>
+    readActiveDemoQr()
+  );
+  const [nonStudentQrDetected, setNonStudentQrDetected] = useState<boolean>(() =>
+    Boolean(initialQrScan?.seanceId && initialQrScan?.token && roleKind !== 'STUDENT')
+  );
+  const [downloadingExclusionPdfId, setDownloadingExclusionPdfId] = useState<string | null>(null);
+  const consumedScanKeyRef = useRef<string>('');
 
   // Student justification form states
   const [justifTargetKey, setJustifTargetKey] = useState<string>('');
@@ -988,6 +1123,11 @@ export function M2AttendancePanel({
     onDataChangedRef.current = onDataChanged;
   }, [onDataChanged]);
 
+  const onQrScanConsumedRef = useRef(onQrScanConsumed);
+  useEffect(() => {
+    onQrScanConsumedRef.current = onQrScanConsumed;
+  }, [onQrScanConsumed]);
+
   const loadAllData = useCallback(
     async (isManualRefresh = false) => {
       if (isManualRefresh) {
@@ -1002,6 +1142,7 @@ export function M2AttendancePanel({
           Promise<{ justificatifs: JustificatifItem[] }>,
           Promise<{ notifications: NotificationItem[]; unreadCount: number }>,
           Promise<SummaryResponse | null>,
+          Promise<{ decisions?: StudentExclusionItem[]; exclusions?: StudentExclusionItem[] } | null>,
         ] = [
           apiRequest<{ seances: SeanceItem[] }>('/seances'),
           apiRequest<PresencesResponse>('/presences'),
@@ -1010,9 +1151,14 @@ export function M2AttendancePanel({
           roleKind !== 'STUDENT'
             ? apiRequest<SummaryResponse>('/presences/summary').catch(() => null)
             : Promise.resolve(null),
+          roleKind === 'STUDENT'
+            ? apiRequest<{ decisions?: StudentExclusionItem[]; exclusions?: StudentExclusionItem[] }>(
+                '/exclusions'
+              ).catch(() => null)
+            : Promise.resolve(null),
         ];
 
-        const [seancesRes, presencesRes, justifRes, notifRes, summaryRes] =
+        const [seancesRes, presencesRes, justifRes, notifRes, summaryRes, studentExclRes] =
           await Promise.all(requests);
 
         setSeances(seancesRes?.seances ?? []);
@@ -1020,6 +1166,13 @@ export function M2AttendancePanel({
         setStatsByModule(presencesRes?.statsByModule ?? []);
         setJustificatifs(justifRes?.justificatifs ?? []);
         setNotifications(notifRes?.notifications ?? []);
+
+        if (studentExclRes) {
+          const exclList = studentExclRes.decisions ?? studentExclRes.exclusions ?? [];
+          setStudentExclusions(Array.isArray(exclList) ? exclList : []);
+        } else if (roleKind !== 'STUDENT') {
+          setStudentExclusions([]);
+        }
 
         if (summaryRes) {
           setSummaryData(summaryRes);
@@ -1068,6 +1221,23 @@ export function M2AttendancePanel({
     const alreadyActive = teacherSeances.find((s) => s.qr_actif);
     return alreadyActive?.id ?? teacherSeances[0]?.id ?? '';
   }, [initialSeanceId, selectedSeanceId, teacherSeances]);
+
+  const activeSeanceObj = useMemo(
+    () => teacherSeances.find((s) => s.id === activeSeanceId) ?? null,
+    [activeSeanceId, teacherSeances]
+  );
+
+  const activeSeanceTargetLabel = useMemo(() => {
+    if (!activeSeanceObj) return '';
+    if (activeSeanceObj.groupe_code) {
+      return lang === 'ar'
+        ? `الفوج ${activeSeanceObj.groupe_code}`
+        : `Groupe ${activeSeanceObj.groupe_code}`;
+    }
+    return activeSeanceObj.section_code
+      ? `${copy.sectionWideLabel} · ${activeSeanceObj.section_code}`
+      : copy.sectionWideLabel;
+  }, [activeSeanceObj, copy.sectionWideLabel, lang]);
 
   const loadRoster = useCallback(
     async (seanceId: string, occId?: string, showSpinner = true) => {
@@ -1130,6 +1300,9 @@ export function M2AttendancePanel({
         );
         if (cancelled) return;
         setQrData(res.qr);
+        if (res.occurrence_id) {
+          setSelectedOccId(res.occurrence_id);
+        }
         setLiveCheckedIn(res.checkedInStudents ?? []);
         setLiveTotalEnrolled(res.totalEnrolled ?? 0);
         lastLiveCountRef.current = (res.checkedInStudents ?? []).length;
@@ -1137,6 +1310,21 @@ export function M2AttendancePanel({
         setNowMs(Date.now());
         setQrActive(true);
         setQrError(null);
+        if (selected) {
+          const target = selected.groupe_code
+            ? `Groupe ${selected.groupe_code}`
+            : selected.section_code || copy.sectionWideLabel;
+          const cache: ActiveDemoQrCache = {
+            seanceId: activeSeanceId,
+            token: res.qr.token,
+            scanUrl: res.qr.scanUrl,
+            moduleCode: selected.module_code,
+            targetLabel: target,
+            updatedAt: Date.now(),
+          };
+          saveActiveDemoQr(cache);
+          setDemoQrCache(cache);
+        }
       } catch {
         // Session may have expired
       }
@@ -1145,7 +1333,7 @@ export function M2AttendancePanel({
     return () => {
       cancelled = true;
     };
-  }, [activeSeanceId, roleKind, teacherSeances]);
+  }, [activeSeanceId, copy.sectionWideLabel, roleKind, teacherSeances]);
 
   // Poll /qr/current every 2s while QR is active to update live log & capture instant post-scan rotations
   useEffect(() => {
@@ -1165,6 +1353,18 @@ export function M2AttendancePanel({
           setNowMs(Date.now());
           setQrError(null);
 
+          if (activeSeanceObj) {
+            const cache: ActiveDemoQrCache = {
+              seanceId: activeSeanceId,
+              token: res.qr.token,
+              scanUrl: res.qr.scanUrl,
+              moduleCode: activeSeanceObj.module_code,
+              targetLabel: activeSeanceTargetLabel,
+              updatedAt: Date.now(),
+            };
+            saveActiveDemoQr(cache);
+          }
+
           if (nextList.length !== lastLiveCountRef.current) {
             lastLiveCountRef.current = nextList.length;
             void loadRoster(activeSeanceId, selectedOccId || undefined);
@@ -1173,6 +1373,7 @@ export function M2AttendancePanel({
           if (err instanceof ApiError && (err.status === 404 || err.status === 400)) {
             setQrActive(false);
             setQrData(null);
+            clearActiveDemoQr();
           }
         }
       })();
@@ -1181,7 +1382,15 @@ export function M2AttendancePanel({
     return () => {
       window.clearInterval(pollInterval);
     };
-  }, [activeSeanceId, loadRoster, qrActive, roleKind, selectedOccId]);
+  }, [
+    activeSeanceId,
+    activeSeanceObj,
+    activeSeanceTargetLabel,
+    loadRoster,
+    qrActive,
+    roleKind,
+    selectedOccId,
+  ]);
 
   // Smooth 1s client countdown tick
   useEffect(() => {
@@ -1207,27 +1416,44 @@ export function M2AttendancePanel({
   const progressPct = Math.round((remainingSeconds / windowSeconds) * 100);
 
   // Teacher QR & Roster Actions
-  async function handleStartQr() {
+  async function handleStartQr(overrideOccId?: string) {
     if (!activeSeanceId) return;
+    const targetOccId = overrideOccId ?? selectedOccId;
     setQrBusy(true);
     setQrError(null);
     setTeacherActionMsg(null);
+    setCopiedQrLink(false);
     try {
       const res = await apiRequest<QrSessionResponse>(
         `/seances/${activeSeanceId}/qr/start`,
         {
           method: 'POST',
-          body: JSON.stringify(selectedOccId ? { occurrence_id: selectedOccId } : {}),
+          body: JSON.stringify(targetOccId ? { occurrence_id: targetOccId } : {}),
         }
       );
       setQrData(res.qr);
+      if (res.occurrence_id) {
+        setSelectedOccId(res.occurrence_id);
+      }
       setLiveCheckedIn(res.checkedInStudents ?? []);
       setLiveTotalEnrolled(res.totalEnrolled ?? 0);
       lastLiveCountRef.current = (res.checkedInStudents ?? []).length;
       setQrFetchedAtMs(Date.now());
       setNowMs(Date.now());
       setQrActive(true);
-      await loadRoster(activeSeanceId, selectedOccId || undefined);
+      if (activeSeanceObj) {
+        const cache: ActiveDemoQrCache = {
+          seanceId: activeSeanceId,
+          token: res.qr.token,
+          scanUrl: res.qr.scanUrl,
+          moduleCode: activeSeanceObj.module_code,
+          targetLabel: activeSeanceTargetLabel,
+          updatedAt: Date.now(),
+        };
+        saveActiveDemoQr(cache);
+        setDemoQrCache(cache);
+      }
+      await loadRoster(activeSeanceId, (res.occurrence_id ?? targetOccId) || undefined);
       onDataChangedRef.current?.();
     } catch (err: unknown) {
       setQrError(getErrorMessage(err, 'Unable to start QR session.'));
@@ -1247,6 +1473,9 @@ export function M2AttendancePanel({
       });
       setQrActive(false);
       setQrData(null);
+      setCopiedQrLink(false);
+      clearActiveDemoQr();
+      setDemoQrCache(null);
       await loadRoster(activeSeanceId, selectedOccId || undefined);
       onDataChangedRef.current?.();
     } catch (err: unknown) {
@@ -1272,6 +1501,9 @@ export function M2AttendancePanel({
       });
       setQrActive(false);
       setQrData(null);
+      setCopiedQrLink(false);
+      clearActiveDemoQr();
+      setDemoQrCache(null);
       setTeacherActionMsg(
         `${copy.finalizeSuccessMsg} (+${res.markedAbsentCount} ${copy.absentLabel})`
       );
@@ -1284,6 +1516,40 @@ export function M2AttendancePanel({
       setQrError(getErrorMessage(err, 'Unable to finalize attendance.'));
     } finally {
       setFinalizeBusy(false);
+    }
+  }
+
+  function handleDownloadQrPng() {
+    if (!qrData?.qrDataUrl) return;
+    const anchor = document.createElement('a');
+    anchor.href = qrData.qrDataUrl;
+    anchor.download = `qr-${activeSeanceObj?.module_code || 'seance'}.png`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+  }
+
+  async function handleCopyQrLink() {
+    if (!qrData) return;
+    const valueToCopy =
+      qrData.scanUrl || JSON.stringify({ seanceId: activeSeanceId, token: qrData.token });
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(valueToCopy);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = valueToCopy;
+        ta.style.position = 'fixed';
+        ta.style.left = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        ta.remove();
+      }
+      setCopiedQrLink(true);
+      window.setTimeout(() => setCopiedQrLink(false), 2000);
+    } catch {
+      // ignore clipboard errors
     }
   }
 
@@ -1382,11 +1648,76 @@ export function M2AttendancePanel({
   );
 
   function handleCameraScanned(payload: QrScanPayload) {
-    const resolvedSeanceId = payload.seanceId ?? scanSeanceId;
+    if (payload.kind === 'verify') {
+      router.push(`/verify/${encodeURIComponent(payload.verifyCode)}`);
+      return;
+    }
+    const resolvedSeanceId = (payload.seanceId ?? scanSeanceId).trim();
     if (payload.seanceId) setScanSeanceId(payload.seanceId);
     setScanToken(payload.token);
-    if (resolvedSeanceId && payload.token) {
+    if (!resolvedSeanceId) {
+      setScanResult({
+        type: 'error',
+        message: copy.missingSeanceIdError,
+      });
+      return;
+    }
+    if (payload.token) {
       void submitStudentScan(resolvedSeanceId, payload.token);
+    }
+  }
+
+  // Consume deep-linked QR scan parameters (?qr_seance=...&qr_token=...)
+  useEffect(() => {
+    if (!initialQrScan?.seanceId || !initialQrScan?.token) return;
+    const key = `${initialQrScan.seanceId}:${initialQrScan.token}`;
+    if (consumedScanKeyRef.current === key) return;
+
+    const timer = window.setTimeout(() => {
+      if (consumedScanKeyRef.current === key) return;
+      consumedScanKeyRef.current = key;
+
+      if (roleKind === 'STUDENT') {
+        setStudentTab('scan');
+        setScanSeanceId(initialQrScan.seanceId);
+        setScanToken(initialQrScan.token);
+        void submitStudentScan(initialQrScan.seanceId, initialQrScan.token);
+        onQrScanConsumedRef.current?.();
+      } else {
+        const matched = seances.find((s) => s.id === initialQrScan.seanceId);
+        const target = matched?.groupe_code
+          ? `Groupe ${matched.groupe_code}`
+          : matched?.section_code ?? copy.sectionWideLabel;
+        const cache: ActiveDemoQrCache = {
+          seanceId: initialQrScan.seanceId,
+          token: initialQrScan.token,
+          moduleCode: matched?.module_code ?? 'SEANCE',
+          targetLabel: target,
+          updatedAt: Date.now(),
+        };
+        saveActiveDemoQr(cache);
+        setDemoQrCache(cache);
+        setNonStudentQrDetected(true);
+        onQrScanConsumedRef.current?.();
+      }
+    }, 0);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [copy.sectionWideLabel, initialQrScan, roleKind, seances, submitStudentScan]);
+
+  async function handleDownloadStudentExclusionPdf(exclusionId: string) {
+    setDownloadingExclusionPdfId(exclusionId);
+    try {
+      await apiDownloadBlob(
+        `/exclusions/${encodeURIComponent(exclusionId)}/pdf`,
+        `decision-exclusion-${exclusionId}.pdf`
+      );
+    } catch (err: unknown) {
+      setGlobalError(getErrorMessage(err, 'Failed to download exclusion PDF.'));
+    } finally {
+      setDownloadingExclusionPdfId(null);
     }
   }
 
@@ -1596,11 +1927,6 @@ export function M2AttendancePanel({
     [justificatifs]
   );
 
-  const activeSeanceObj = useMemo(
-    () => teacherSeances.find((s) => s.id === activeSeanceId) ?? null,
-    [activeSeanceId, teacherSeances]
-  );
-
   if (loading) {
     return (
       <div className="flex min-h-[260px] flex-col items-center justify-center gap-3 rounded-3xl border border-[#E5E5EA] bg-[#FFFFFF] p-8 text-center">
@@ -1620,6 +1946,13 @@ export function M2AttendancePanel({
             <span className="font-semibold">{copy.errorPrefix}: </span>
             <span>{globalError}</span>
           </div>
+        </div>
+      )}
+
+      {nonStudentQrDetected && roleKind !== 'STUDENT' && (
+        <div className="flex items-start gap-2.5 rounded-2xl border border-[#00752E]/30 bg-[#EAF6EE] p-4 text-xs font-medium text-[#00752E]">
+          <QrCode className="mt-0.5 h-4 w-4 shrink-0" />
+          <span className="flex-1">{copy.demoQrSwitchHint}</span>
         </div>
       )}
 
@@ -1732,7 +2065,13 @@ export function M2AttendancePanel({
                     </label>
                     <select
                       value={selectedOccId || roster.occurrence_id || ''}
-                      onChange={(e) => setSelectedOccId(e.target.value)}
+                      onChange={(e) => {
+                        const nextOccId = e.target.value;
+                        setSelectedOccId(nextOccId);
+                        if (qrActive && activeSeanceId) {
+                          void handleStartQr(nextOccId);
+                        }
+                      }}
                       className="w-full rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7] px-3.5 py-2.5 font-mono text-xs text-[#1D1D1F] focus:border-[#00752E] focus:bg-[#FFFFFF] focus:outline-none"
                     >
                       {roster.occurrences.map((occ) => (
@@ -1770,8 +2109,15 @@ export function M2AttendancePanel({
                     lang === 'ar' ? 'lg:order-2' : 'lg:order-1'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-sm font-bold text-[#1D1D1F]">{copy.qrCardTitle}</h3>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <h3 className="text-sm font-bold text-[#1D1D1F]">{copy.qrCardTitle}</h3>
+                      {activeSeanceTargetLabel && (
+                        <span className="mt-1 inline-flex items-center rounded-full border border-[#00752E]/25 bg-[#EAF6EE] px-2.5 py-0.5 font-mono text-[10px] font-semibold text-[#00752E]">
+                          {copy.targetAudiencePrefix}: {activeSeanceTargetLabel}
+                        </span>
+                      )}
+                    </div>
                     <StatusBadge variant={qrActive ? 'green' : 'orange'} pulse={qrActive}>
                       {qrActive ? copy.qrActiveBadge : copy.qrIdleBadge}
                     </StatusBadge>
@@ -1812,6 +2158,30 @@ export function M2AttendancePanel({
                               style={{ width: `${Math.max(4, progressPct)}%` }}
                             />
                           </div>
+                        </div>
+
+                        {/* Compact Teacher QR Utilities (Download PNG + Copy Scan Link) */}
+                        <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+                          <button
+                            type="button"
+                            onClick={handleDownloadQrPng}
+                            className="inline-flex items-center gap-1.5 rounded-full border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-1 text-[11px] font-semibold text-[#1D1D1F] transition-colors hover:border-[#00752E]/40 hover:bg-[#EAF6EE] hover:text-[#00752E] cursor-pointer"
+                          >
+                            <Download className="h-3 w-3" />
+                            <span>{copy.downloadQrBtn}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyQrLink()}
+                            className="inline-flex items-center gap-1.5 rounded-full border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-1 text-[11px] font-semibold text-[#1D1D1F] transition-colors hover:border-[#00752E]/40 hover:bg-[#EAF6EE] hover:text-[#00752E] cursor-pointer"
+                          >
+                            {copiedQrLink ? (
+                              <Check className="h-3 w-3 text-[#00752E]" />
+                            ) : (
+                              <Copy className="h-3 w-3" />
+                            )}
+                            <span>{copiedQrLink ? copy.copiedQrLinkBtn : copy.copyQrLinkBtn}</span>
+                          </button>
                         </div>
                       </>
                     ) : (
@@ -2010,7 +2380,7 @@ export function M2AttendancePanel({
                     key={tab.id}
                     type="button"
                     onClick={() => setStudentTab(tab.id)}
-                    className={`flex-1 rounded-xl px-3 py-2 text-xs font-semibold transition-all cursor-pointer ${
+                    className={`flex-1 truncate rounded-xl px-2 py-2 text-[11px] font-semibold transition-all sm:px-3 sm:text-xs cursor-pointer ${
                       active
                         ? 'bg-[#FFFFFF] text-[#1D1D1F] shadow-xs'
                         : 'text-[#6E6E73] hover:text-[#1D1D1F]'
@@ -2025,8 +2395,41 @@ export function M2AttendancePanel({
 
           {/* Tab 1: Ultra-Clean Student QR Scanner (Default) */}
           {studentTab === 'scan' && (
-            <section className="mx-auto max-w-lg rounded-3xl border border-[#E5E5EA] bg-[#FFFFFF] px-5 py-8 shadow-[0_1px_3px_rgba(0,0,0,0.03)] sm:px-8">
+            <section className="mx-auto max-w-lg rounded-3xl border border-[#E5E5EA] bg-[#FFFFFF] px-4 py-6 shadow-[0_1px_3px_rgba(0,0,0,0.03)] sm:px-8 sm:py-8">
               <QrCameraScanner onScanned={handleCameraScanned} busy={scanBusy} />
+
+              {/* Same-Browser Demo Quick-Scan Card when Teacher started a QR session */}
+              {demoQrCache && (
+                <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#00752E]/25 bg-[#EAF6EE]/65 p-3.5">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-[#00752E]">
+                      <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">{copy.demoQrCardTitle}</span>
+                    </div>
+                    <p className="mt-0.5 truncate font-mono text-[11px] text-[#1D1D1F]">
+                      {demoQrCache.moduleCode}
+                      {demoQrCache.targetLabel ? ` · ${demoQrCache.targetLabel}` : ''}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={scanBusy}
+                    onClick={() => {
+                      setScanSeanceId(demoQrCache.seanceId);
+                      setScanToken(demoQrCache.token);
+                      void submitStudentScan(demoQrCache.seanceId, demoQrCache.token);
+                    }}
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[#00752E] px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#005C24] disabled:opacity-60 cursor-pointer"
+                  >
+                    {scanBusy ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <QrCode className="h-3.5 w-3.5" />
+                    )}
+                    <span>{copy.demoQrScanBtn}</span>
+                  </button>
+                </div>
+              )}
 
               {scanResult && (
                 <div
@@ -2079,7 +2482,21 @@ export function M2AttendancePanel({
                   <form
                     onSubmit={(e) => {
                       e.preventDefault();
-                      void submitStudentScan(scanSeanceId, scanToken);
+                      const parsed = parseQrText(scanToken);
+                      if (parsed.kind === 'verify') {
+                        router.push(`/verify/${encodeURIComponent(parsed.verifyCode)}`);
+                        return;
+                      }
+                      const targetSeance = (parsed.seanceId ?? scanSeanceId).trim();
+                      if (parsed.seanceId) setScanSeanceId(parsed.seanceId);
+                      if (!targetSeance) {
+                        setScanResult({
+                          type: 'error',
+                          message: copy.missingSeanceIdError,
+                        });
+                        return;
+                      }
+                      void submitStudentScan(targetSeance, parsed.token);
                     }}
                     className="mt-4 space-y-2.5 text-start"
                   >
@@ -2103,19 +2520,33 @@ export function M2AttendancePanel({
                       onChange={(e) => setScanSeanceId(e.target.value)}
                       placeholder={copy.seanceIdLabel}
                       className="w-full rounded-xl border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-2 font-mono text-xs text-[#1D1D1F]"
-                      required
                     />
                     <input
                       type="text"
                       value={scanToken}
-                      onChange={(e) => setScanToken(e.target.value)}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (
+                          val.includes('://') ||
+                          val.startsWith('/') ||
+                          val.trim().startsWith('{')
+                        ) {
+                          const parsed = parseQrText(val);
+                          if (parsed.kind === 'attendance') {
+                            if (parsed.seanceId) setScanSeanceId(parsed.seanceId);
+                            setScanToken(parsed.token);
+                            return;
+                          }
+                        }
+                        setScanToken(val);
+                      }}
                       placeholder={copy.tokenLabel}
                       className="w-full rounded-xl border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-2 font-mono text-xs text-[#1D1D1F]"
                       required
                     />
                     <button
                       type="submit"
-                      disabled={scanBusy || !scanSeanceId.trim() || !scanToken.trim()}
+                      disabled={scanBusy || !scanToken.trim()}
                       className="inline-flex w-full items-center justify-center gap-1.5 rounded-full bg-[#00752E] px-4 py-2 text-xs font-semibold text-white hover:bg-[#005C24] disabled:opacity-60 cursor-pointer"
                     >
                       {scanBusy ? (
@@ -2260,6 +2691,82 @@ export function M2AttendancePanel({
                   </div>
                 )}
               </section>
+
+              {/* Official Student Exclusion PDF & QR Verification Dossiers */}
+              {studentExclusions.length > 0 && (
+                <section className="rounded-3xl border border-[#E5E5EA] bg-[#FFFFFF] p-5">
+                  <div className="flex items-center gap-2">
+                    <QrCode className="h-4 w-4 text-[#00752E]" />
+                    <h3 className="text-sm font-bold text-[#1D1D1F] sm:text-base">
+                      {copy.myExclusionsTitle}
+                    </h3>
+                  </div>
+                  <div className="mt-3 space-y-2.5">
+                    {studentExclusions.map((ex) => {
+                      const nbNj = ex.nb_absences_non_justifiees ?? 0;
+                      const nbJust = ex.nb_absences_justifiees ?? 0;
+                      const nbTot = ex.nb_absences_totales ?? nbNj + nbJust;
+                      const maxNj = ex.max_absences_non_justifiees ?? 3;
+                      const maxTot = ex.max_absences_totales ?? 5;
+                      return (
+                        <div
+                          key={ex.id}
+                          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7]/70 p-3.5"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-mono text-xs font-bold text-[#00752E]">
+                                {ex.module_code}
+                              </span>
+                              <span className="truncate text-xs font-semibold text-[#1D1D1F]">
+                                {ex.module_nom}
+                              </span>
+                              <StatusBadge
+                                variant={
+                                  ex.statut === 'CONFIRMEE'
+                                    ? 'red'
+                                    : ex.statut === 'REFUSEE' || ex.statut === 'EXONERE'
+                                      ? 'green'
+                                      : 'orange'
+                                }
+                                mono
+                              >
+                                {ex.statut}
+                              </StatusBadge>
+                            </div>
+                            <p className="mt-1 font-mono text-[11px] text-[#6E6E73]">
+                              {nbNj}/{maxNj} NJ · {nbTot}/{maxTot} Total
+                            </p>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={downloadingExclusionPdfId === ex.id}
+                              onClick={() => void handleDownloadStudentExclusionPdf(ex.id)}
+                              className="inline-flex items-center gap-1.5 rounded-full border border-[#E5E5EA] bg-white px-3 py-1.5 text-xs font-semibold text-[#1D1D1F] hover:border-[#00752E]/40 hover:text-[#00752E] disabled:opacity-60 cursor-pointer"
+                            >
+                              <FileDown className="h-3.5 w-3.5 text-[#00752E]" />
+                              <span>{copy.downloadExclusionPdfBtn}</span>
+                            </button>
+
+                            {ex.pdf_verification_code && (
+                              <Link
+                                href={`/verify/${encodeURIComponent(ex.pdf_verification_code)}`}
+                                className="inline-flex items-center gap-1.5 rounded-full border border-[#00752E]/25 bg-[#EAF6EE] px-3 py-1.5 font-mono text-[11px] font-semibold text-[#00752E] hover:bg-[#00752E] hover:text-white"
+                              >
+                                <QrCode className="h-3.5 w-3.5" />
+                                <span>{ex.pdf_verification_code}</span>
+                                <ExternalLink className="h-3 w-3" />
+                              </Link>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
 
               <section className="rounded-3xl border border-[#E5E5EA] bg-[#FFFFFF] p-5">
                 <h3 className="text-sm font-bold text-[#1D1D1F] sm:text-base">

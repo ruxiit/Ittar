@@ -1,14 +1,13 @@
 'use client';
 
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { Camera, CameraOff, CheckCircle2, ImageUp, RefreshCw, VideoOff } from 'lucide-react';
+import { Camera, CameraOff, CheckCircle2, ImageUp, RefreshCw, Smartphone, VideoOff } from 'lucide-react';
 import { useLanguage } from '@/i18n/LanguageProvider';
 import type { Lang } from '@/i18n/dictionaries';
 
-export interface QrScanPayload {
-  seanceId?: string;
-  token: string;
-}
+export type QrScanPayload =
+  | { kind: 'attendance'; seanceId?: string; token: string }
+  | { kind: 'verify'; verifyCode: string };
 
 interface QrCameraScannerProps {
   onScanned: (payload: QrScanPayload) => void;
@@ -18,6 +17,18 @@ interface QrCameraScannerProps {
 interface ScannerInstance {
   stop: () => Promise<void>;
   clear: () => void;
+}
+
+interface BarcodeDetectorResult {
+  rawValue?: string;
+}
+
+interface BarcodeDetectorInstance {
+  detect: (source: ImageBitmapSource) => Promise<BarcodeDetectorResult[]>;
+}
+
+interface BarcodeDetectorConstructor {
+  new (options?: { formats?: string[] }): BarcodeDetectorInstance;
 }
 
 const SCANNER_COPY: Record<
@@ -30,6 +41,7 @@ const SCANNER_COPY: Record<
     instruction: string;
     activeHint: string;
     scannedSuccess: string;
+    photoCaptureBtn: string;
     uploadFallback: string;
     noCameraError: string;
     permissionDeniedError: string;
@@ -47,11 +59,12 @@ const SCANNER_COPY: Record<
       'وجّه كاميرا هاتفك نحو رمز QR المعروض على شاشة الأستاذ لتسجيل حضورك في الحصة تلقائياً.',
     activeHint: 'الكاميرا نشطة — ضع رمز QR داخل إطار إطار',
     scannedSuccess: 'تم التقاط الرمز بنجاح وجاري التحقق من حضورك.',
-    uploadFallback: 'أو امسح من صورة محفوظة',
+    photoCaptureBtn: 'التقاط صورة QR',
+    uploadFallback: 'رفع صورة QR',
     noCameraError: 'لم يتم العثور على كاميرا. يمكنك مسح صورة QR أو استخدام الخيار البديل بالأسفل.',
     permissionDeniedError: 'تم رفض إذن الكاميرا. اسمح بالوصول أو استخدم المسح من صورة.',
-    unavailableError: 'الكاميرا تتطلب اتصالاً آمناً (HTTPS) أو localhost. يمكنك مسح صورة QR بدلاً من ذلك.',
-    genericError: 'تعذّر تشغيل الكاميرا. يمكنك مسح صورة QR بدلاً من ذلك.',
+    unavailableError: 'الكاميرا المباشرة تتطلب HTTPS خارج localhost. يمكنك التقاط صورة QR أو رفعها أدناه.',
+    genericError: 'تعذّر تشغيل الكاميرا. يمكنك التقاط أو رفع صورة QR أدناه.',
     imageDecodeError: 'تعذّر قراءة رمز QR من هذه الصورة.',
   },
   fr: {
@@ -63,11 +76,12 @@ const SCANNER_COPY: Record<
       "Pointez votre caméra vers le QR Code affiché sur l'écran de l'enseignant pour valider votre présence.",
     activeHint: 'Caméra active — alignez le QR dans le cadre Ittar',
     scannedSuccess: 'QR Code capturé, validation de votre présence en cours.',
-    uploadFallback: 'Ou scanner depuis une image',
+    photoCaptureBtn: 'Photo caméra QR',
+    uploadFallback: 'Importer image QR',
     noCameraError: 'Aucune caméra détectée. Vous pouvez importer une image QR ci-dessous.',
     permissionDeniedError: "Accès caméra refusé. Autorisez l'accès ou importez une image QR.",
-    unavailableError: 'La caméra requiert HTTPS hors localhost. Utilisez une image QR ci-dessous.',
-    genericError: 'Impossible de démarrer la caméra. Essayez depuis une image QR.',
+    unavailableError: 'La caméra directe requiert HTTPS hors localhost. Utilisez Photo caméra ou Importer ci-dessous.',
+    genericError: 'Impossible de démarrer la caméra. Essayez avec une image QR ci-dessous.',
     imageDecodeError: 'Aucun QR Code valide détecté dans cette image.',
   },
   en: {
@@ -79,33 +93,130 @@ const SCANNER_COPY: Record<
       "Point your camera at the QR Code displayed on your instructor's screen to check in to the session.",
     activeHint: 'Camera active — align the QR inside the Ittar frame',
     scannedSuccess: 'QR Code captured and sent for verification.',
-    uploadFallback: 'Or scan from an image',
+    photoCaptureBtn: 'Take QR Photo',
+    uploadFallback: 'Upload QR Image',
     noCameraError: 'No camera found on this device. Try scanning from an image below.',
     permissionDeniedError: 'Camera permission denied. Allow access or scan from an image.',
-    unavailableError: 'Camera access requires HTTPS outside localhost. Use image scan below.',
+    unavailableError: 'Live camera requires HTTPS outside localhost. Use Take QR Photo or Upload below.',
     genericError: 'Could not start camera. Try scanning from an image below.',
     imageDecodeError: 'Could not detect a valid QR code in this image.',
   },
 };
 
-function parseQrText(rawText: string): QrScanPayload {
+export function parseQrText(rawText: string): QrScanPayload {
   const trimmed = rawText.trim();
+
+  // 1. URL format (attendance scan URL or public exclusion verification URL)
+  if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith('/')) {
+    try {
+      const url = trimmed.startsWith('/')
+        ? new URL(trimmed, 'http://localhost')
+        : new URL(trimmed);
+
+      const verifyMatch = url.pathname.match(/\/verify\/([^/?#]+)/i);
+      if (verifyMatch && verifyMatch[1]) {
+        return {
+          kind: 'verify',
+          verifyCode: decodeURIComponent(verifyMatch[1]).trim(),
+        };
+      }
+
+      const tokenParam =
+        url.searchParams.get('qr_token') || url.searchParams.get('token');
+      const seanceParam =
+        url.searchParams.get('qr_seance') ||
+        url.searchParams.get('seanceId') ||
+        url.searchParams.get('seance_id');
+
+      if (tokenParam && tokenParam.trim().length > 0) {
+        return seanceParam && seanceParam.trim().length > 0
+          ? {
+              kind: 'attendance',
+              seanceId: seanceParam.trim(),
+              token: tokenParam.trim(),
+            }
+          : { kind: 'attendance', token: tokenParam.trim() };
+      }
+    } catch {
+      // Ignore invalid URL and continue parsing
+    }
+  }
+
+  // 2. Direct UBMA verification code
+  if (/^UBMA-EX-[A-Z0-9-]+$/i.test(trimmed)) {
+    return { kind: 'verify', verifyCode: trimmed.toUpperCase() };
+  }
+
+  // 3. JSON payload {"seanceId": "...", "token": "..."}
   try {
     const parsed: unknown = JSON.parse(trimmed);
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
       const record = parsed as Record<string, unknown>;
       if (typeof record.token === 'string' && record.token.trim().length > 0) {
+        const rawSeance = record.seanceId ?? record.seance_id;
         const seanceId =
-          typeof record.seanceId === 'string' && record.seanceId.trim().length > 0
-            ? record.seanceId.trim()
+          typeof rawSeance === 'string' && rawSeance.trim().length > 0
+            ? rawSeance.trim()
             : undefined;
-        return seanceId ? { seanceId, token: record.token.trim() } : { token: record.token.trim() };
+        return seanceId
+          ? { kind: 'attendance', seanceId, token: record.token.trim() }
+          : { kind: 'attendance', token: record.token.trim() };
       }
     }
   } catch {
     // Not JSON — fall back to raw token string
   }
-  return { token: trimmed };
+
+  return { kind: 'attendance', token: trimmed };
+}
+
+async function createNormalizedQrFile(sourceFile: File): Promise<File | null> {
+  if (typeof document === 'undefined') return null;
+
+  return new Promise<File | null>((resolve) => {
+    const objectUrl = URL.createObjectURL(sourceFile);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const maxSide = 1000;
+        const padding = 48;
+        const scale = Math.min(1, maxSide / Math.max(img.width || 1, img.height || 1));
+        const targetW = Math.max(120, Math.round((img.width || 300) * scale));
+        const targetH = Math.max(120, Math.round((img.height || 300) * scale));
+
+        const canvas = document.createElement('canvas');
+        canvas.width = targetW + padding * 2;
+        canvas.height = targetH + padding * 2;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          URL.revokeObjectURL(objectUrl);
+          resolve(null);
+          return;
+        }
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(img, padding, padding, targetW, targetH);
+
+        canvas.toBlob((blob) => {
+          URL.revokeObjectURL(objectUrl);
+          if (!blob) {
+            resolve(null);
+            return;
+          }
+          resolve(new File([blob], 'qr-normalized.png', { type: 'image/png' }));
+        }, 'image/png');
+      } catch {
+        URL.revokeObjectURL(objectUrl);
+        resolve(null);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      resolve(null);
+    };
+    img.src = objectUrl;
+  });
 }
 
 /**
@@ -116,7 +227,7 @@ function IttarViewfinderOverlay({ active }: { active: boolean }) {
   return (
     <div
       aria-hidden="true"
-      className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-3"
+      className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center p-3"
     >
       <div className="relative h-full w-full">
         {/* Primary Top-Right Ittar Bracket (#00752E) */}
@@ -203,6 +314,7 @@ export function QrCameraScanner({ onScanned, busy = false }: QrCameraScannerProp
   const mountedRef = useRef(true);
   const onScannedRef = useRef(onScanned);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraCaptureInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     onScannedRef.current = onScanned;
@@ -267,14 +379,13 @@ export function QrCameraScanner({ onScanned, busy = false }: QrCameraScannerProp
       const { Html5Qrcode } = await import('html5-qrcode');
       if (!mountedRef.current) return;
 
-      const cameras = await Html5Qrcode.getCameras();
-      if (!mountedRef.current) return;
-
-      if (!cameras || cameras.length === 0) {
-        setErrorMsg(copy.noCameraError);
-        setStarting(false);
-        return;
+      let cameras: Array<{ id: string; label: string }> = [];
+      try {
+        cameras = await Html5Qrcode.getCameras();
+      } catch {
+        cameras = [];
       }
+      if (!mountedRef.current) return;
 
       if (scannerRef.current) {
         await scannerRef.current.stop().catch(() => {});
@@ -282,54 +393,86 @@ export function QrCameraScanner({ onScanned, busy = false }: QrCameraScannerProp
       }
 
       const preferredCamera =
-        cameras.find((cam) => /back|rear|environment|arrière|خلفية/i.test(cam.label)) ?? cameras[0];
+        cameras.find((cam) => /back|rear|environment|arrière|خلفية/i.test(cam.label)) ??
+        cameras[0];
 
-      const instance = new Html5Qrcode(regionId, false);
-      scannerRef.current = instance;
+      const primaryTarget: string | { facingMode: 'environment' } =
+        preferredCamera?.id ? preferredCamera.id : { facingMode: 'environment' };
 
-      let alreadyHandled = false;
+      const startWithTarget = async (
+        target: string | { facingMode: 'environment' | 'user' }
+      ) => {
+        const instance = new Html5Qrcode(regionId, false);
+        scannerRef.current = instance;
+        let alreadyHandled = false;
 
-      await instance.start(
-        preferredCamera.id,
-        {
-          fps: 10,
-          qrbox: { width: 210, height: 210 },
-          aspectRatio: 1,
-        },
-        (decodedText: string) => {
-          if (alreadyHandled) return;
-          alreadyHandled = true;
+        try {
+          await instance.start(
+            target,
+            {
+              fps: 10,
+              qrbox: (vw: number, vh: number) => {
+                const side = Math.max(120, Math.floor(Math.min(vw, vh) * 0.78));
+                return { width: side, height: side };
+              },
+            },
+            (decodedText: string) => {
+              if (alreadyHandled) return;
+              alreadyHandled = true;
 
-          const payload = parseQrText(decodedText);
+              const payload = parseQrText(decodedText);
+              scannerRef.current = null;
+
+              instance
+                .stop()
+                .then(() => {
+                  try {
+                    instance.clear();
+                  } catch {
+                    // ignore
+                  }
+                })
+                .catch(() => {})
+                .finally(() => {
+                  if (mountedRef.current) {
+                    setScanning(false);
+                    setStarting(false);
+                    setLastScannedOk(true);
+                  }
+                });
+
+              onScannedRef.current(payload);
+            },
+            () => {
+              // ignore per-frame decode misses
+            }
+          );
+          return instance;
+        } catch (err) {
           scannerRef.current = null;
-
-          instance
-            .stop()
-            .then(() => {
-              try {
-                instance.clear();
-              } catch {
-                // ignore
-              }
-            })
-            .catch(() => {})
-            .finally(() => {
-              if (mountedRef.current) {
-                setScanning(false);
-                setStarting(false);
-                setLastScannedOk(true);
-              }
-            });
-
-          onScannedRef.current(payload);
-        },
-        () => {
-          // ignore per-frame decode misses
+          try {
+            instance.clear();
+          } catch {
+            // ignore
+          }
+          throw err;
         }
-      );
+      };
+
+      let activeInstance: ScannerInstance;
+      try {
+        activeInstance = await startWithTarget(primaryTarget);
+      } catch (firstErr: unknown) {
+        const firstMsg = firstErr instanceof Error ? firstErr.message : String(firstErr ?? '');
+        if (/OverconstrainedError|NotFoundError|ConstraintNotSatisfied/i.test(firstMsg)) {
+          activeInstance = await startWithTarget({ facingMode: 'user' });
+        } else {
+          throw firstErr;
+        }
+      }
 
       if (!mountedRef.current) {
-        instance.stop().catch(() => {});
+        activeInstance.stop().catch(() => {});
         scannerRef.current = null;
         return;
       }
@@ -353,18 +496,74 @@ export function QrCameraScanner({ onScanned, busy = false }: QrCameraScannerProp
     }
   }
 
-  async function handleFileScan(file: File | null) {
-    if (!file) return;
-    setErrorMsg(null);
+  async function decodeQrFromImageFile(file: File): Promise<string> {
+    if (typeof window !== 'undefined') {
+      const Detector = (window as unknown as { BarcodeDetector?: BarcodeDetectorConstructor })
+        .BarcodeDetector;
+      if (Detector && typeof createImageBitmap === 'function') {
+        try {
+          const bitmap = await createImageBitmap(file);
+          try {
+            const detector = new Detector({ formats: ['qr_code'] });
+            const detected = await detector.detect(bitmap);
+            const match = detected.find(
+              (item) => typeof item.rawValue === 'string' && item.rawValue.trim().length > 0
+            );
+            if (match?.rawValue) {
+              return match.rawValue;
+            }
+          } finally {
+            bitmap.close?.();
+          }
+        } catch {
+          // Fall through to html5-qrcode
+        }
+      }
+    }
+
+    const { Html5Qrcode } = await import('html5-qrcode');
+    const fileScanner = new Html5Qrcode(fileRegionId, false);
     try {
-      const { Html5Qrcode } = await import('html5-qrcode');
-      const fileScanner = new Html5Qrcode(fileRegionId, false);
-      const decodedText = await fileScanner.scanFile(file, false);
+      const decoded = await fileScanner.scanFile(file, false);
       try {
         fileScanner.clear();
       } catch {
         // ignore
       }
+      return decoded;
+    } catch {
+      try {
+        fileScanner.clear();
+      } catch {
+        // ignore
+      }
+    }
+
+    // Retry once on normalized padded high-contrast PNG canvas
+    const normalizedFile = await createNormalizedQrFile(file);
+    if (!normalizedFile) {
+      throw new Error('QR normalization failed');
+    }
+
+    const retryScanner = new Html5Qrcode(fileRegionId, false);
+    try {
+      const decoded = await retryScanner.scanFile(normalizedFile, false);
+      return decoded;
+    } finally {
+      try {
+        retryScanner.clear();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  async function handleFileScan(file: File | null) {
+    if (!file) return;
+    setErrorMsg(null);
+    setLastScannedOk(false);
+    try {
+      const decodedText = await decodeQrFromImageFile(file);
       const payload = parseQrText(decodedText);
       setLastScannedOk(true);
       onScannedRef.current(payload);
@@ -374,26 +573,38 @@ export function QrCameraScanner({ onScanned, busy = false }: QrCameraScannerProp
       if (fileInputRef.current) {
         fileInputRef.current.value = '';
       }
+      if (cameraCaptureInputRef.current) {
+        cameraCaptureInputRef.current.value = '';
+      }
     }
   }
 
   return (
     <div className="flex flex-col items-center">
-      {/* Hidden mount node for image-file QR decoding fallback */}
-      <div id={fileRegionId} className="hidden" />
+      {/* Offscreen non-hidden mount node for image-file QR decoding (must have real clientWidth > 0) */}
+      <div
+        id={fileRegionId}
+        aria-hidden="true"
+        className="pointer-events-none fixed -left-[9999px] top-0 h-[320px] w-[320px] overflow-hidden opacity-0"
+      />
 
       {/* Centered Ittar-Framed Scanner Box */}
       <div className="relative aspect-square w-full max-w-[290px] overflow-hidden rounded-[28px] border border-[#E5E5EA] bg-[#FFFFFF] p-3 shadow-[0_8px_30px_rgba(0,0,0,0.04)]">
         <IttarViewfinderOverlay active={scanning} />
 
         <div className="relative h-full w-full overflow-hidden rounded-[20px] bg-[#F5F5F7]">
+          {/* Never apply display:none (hidden) so html5-qrcode always reads real clientWidth/Height */}
           <div
             id={regionId}
-            className={scanning ? 'h-full w-full bg-black/95 [&_video]:h-full [&_video]:w-full [&_video]:object-cover' : 'hidden'}
+            className={
+              scanning
+                ? 'h-full w-full overflow-hidden bg-black/95 [&_video]:!h-full [&_video]:!w-full [&_video]:!object-cover'
+                : 'h-full w-full overflow-hidden opacity-0 pointer-events-none'
+            }
           />
 
           {!scanning && (
-            <div className="flex h-full w-full flex-col items-center justify-center gap-3 px-5 text-center">
+            <div className="absolute inset-0 z-10 flex h-full w-full flex-col items-center justify-center gap-3 bg-[#F5F5F7] px-5 text-center">
               {errorMsg ? (
                 <>
                   <span className="inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-[#FEF3C7] text-[#D97706]">
@@ -467,8 +678,26 @@ export function QrCameraScanner({ onScanned, busy = false }: QrCameraScannerProp
         {scanning ? copy.activeHint : copy.instruction}
       </p>
 
-      {/* Discreet QR-image fallback for HTTP local testing */}
-      <div className="mt-2.5">
+      {/* Discreet Mobile Photo Capture + Image Upload Fallbacks (works over HTTP LAN) */}
+      <div className="mt-2.5 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5">
+        <input
+          ref={cameraCaptureInputRef}
+          type="file"
+          accept="image/*"
+          capture="environment"
+          className="hidden"
+          onChange={(e) => void handleFileScan(e.target.files?.[0] ?? null)}
+        />
+        <button
+          type="button"
+          onClick={() => cameraCaptureInputRef.current?.click()}
+          disabled={busy}
+          className="inline-flex items-center gap-1 text-[11px] font-medium text-[#6E6E73] underline-offset-4 hover:text-[#00752E] hover:underline cursor-pointer"
+        >
+          <Smartphone className="h-3 w-3" />
+          <span>{copy.photoCaptureBtn}</span>
+        </button>
+
         <input
           ref={fileInputRef}
           type="file"

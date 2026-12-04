@@ -22,7 +22,7 @@ const config: AppConfig = {
     jwtSecret: 'ittar-ubma-hackathon-jwt-secret-2026',
     jwtExpiresIn: '12h',
     qrHmacSecret: 'ittar-ubma-qr-hmac-secret-2026',
-    qrWindowSeconds: 20,
+    qrWindowSeconds: 30,
     qrGraceSeconds: 5,
     enforceQrTimeWindow: false,
   },

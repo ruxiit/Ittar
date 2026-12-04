@@ -14,6 +14,10 @@ import { authenticateJWT, requireRole } from '../middleware/auth.middleware.js';
 import { generateGroupAttendanceReportPdf } from '../services/attendance-pdf.service.js';
 import { logAudit } from '../services/audit.service.js';
 import {
+  hydrateDecisionRow,
+  persistDecisionToSupabase,
+} from '../services/exclusion-persistence.service.js';
+import {
   clearGraceSecrets,
   generateNonceSecret,
   registerGraceSecret,
@@ -81,7 +85,21 @@ export async function loadModules(): Promise<Module[]> {
     try {
       const { data, error } = await supabaseAdmin.from('modules').select('*');
       if (!error && Array.isArray(data) && data.length > 0) {
-        return data as Module[];
+        const memMap = new Map(store.modules.map((m) => [m.id, m]));
+        return (data as Module[]).map((row) => {
+          const mem = memMap.get(row.id);
+          return {
+            ...row,
+            max_absences_non_justifiees:
+              row.max_absences_non_justifiees ??
+              mem?.max_absences_non_justifiees ??
+              MAX_UNJUSTIFIED_ABSENCES,
+            max_absences_totales:
+              row.max_absences_totales ??
+              mem?.max_absences_totales ??
+              MAX_TOTAL_ABSENCES,
+          };
+        });
       }
     } catch (err) {
       console.warn('[Presences] Supabase loadModules fallback to memory:', err);
@@ -667,6 +685,10 @@ async function loadAllModuleDecisionsForStudent(
   etudiantId: string,
   moduleId: string
 ): Promise<DecisionExclusion[]> {
+  const memMatches = store.decisions_exclusion.filter(
+    (d) => d.etudiant_id === etudiantId && d.module_id === moduleId
+  );
+
   if (isSupabaseActive() && supabaseAdmin) {
     try {
       const { data, error } = await supabaseAdmin
@@ -677,18 +699,28 @@ async function loadAllModuleDecisionsForStudent(
         .order('date_proposition', { ascending: false });
 
       if (!error && Array.isArray(data) && data.length > 0) {
-        return (data as DecisionExclusion[]).map((row) => {
-          const mem = store.decisions_exclusion.find((m) => m.id === row.id);
-          return mem ? { ...row, ...mem } : row;
+        const merged = (data as DecisionExclusion[]).map((row) => {
+          const hydrated = hydrateDecisionRow(row);
+          const mem = memMatches.find((m) => m.id === hydrated.id);
+          return mem ? { ...hydrated, ...mem } : hydrated;
         });
+        const seenIds = new Set(merged.map((d) => d.id));
+        for (const mem of memMatches) {
+          if (!seenIds.has(mem.id)) {
+            merged.push(mem);
+          }
+        }
+        return merged.sort(
+          (a, b) => Date.parse(b.date_proposition) - Date.parse(a.date_proposition)
+        );
       }
     } catch (err) {
       console.warn('[Presences] Supabase load decisions fallback to memory:', err);
     }
   }
-  return store.decisions_exclusion
-    .filter((d) => d.etudiant_id === etudiantId && d.module_id === moduleId)
-    .sort((a, b) => Date.parse(b.date_proposition) - Date.parse(a.date_proposition));
+  return [...memMatches].sort(
+    (a, b) => Date.parse(b.date_proposition) - Date.parse(a.date_proposition)
+  );
 }
 
 function buildReferralMotif(stats: AbsenceStats): string {
@@ -729,24 +761,7 @@ async function syncAutomaticChefReferral(
         Object.assign(memDecision, pendingChef);
       }
 
-      if (isSupabaseActive() && supabaseAdmin) {
-        try {
-          await supabaseAdmin
-            .from('decisions_exclusion')
-            .update({
-              statut: 'EXONERE',
-              nb_absences_non_justifiees: stats.absentCount,
-              nb_absences_justifiees: stats.justifiedCount,
-              nb_absences_totales: stats.totalAbsencesCount,
-              nb_total_seances: stats.totalSeances,
-              commentaire_decision: pendingChef.commentaire_decision,
-              date_decision: nowIso,
-            })
-            .eq('id', pendingChef.id);
-        } catch (err) {
-          console.warn('[Presences] Supabase auto-clear referral fallback:', err);
-        }
-      }
+      await persistDecisionToSupabase(pendingChef, 'update');
 
       await logAudit({
         entiteType: 'DECISION_EXCLUSION',
@@ -778,23 +793,12 @@ async function syncAutomaticChefReferral(
       activeDecision.motif = buildReferralMotif(stats);
       activeDecision.updated_at = nowIso;
 
-      if (isSupabaseActive() && supabaseAdmin) {
-        try {
-          await supabaseAdmin
-            .from('decisions_exclusion')
-            .update({
-              nb_absences_non_justifiees: stats.absentCount,
-              nb_absences_justifiees: stats.justifiedCount,
-              nb_absences_totales: stats.totalAbsencesCount,
-              nb_total_seances: stats.totalSeances,
-              motif_depassement: stats.limitReason,
-              motif: activeDecision.motif,
-            })
-            .eq('id', activeDecision.id);
-        } catch {
-          // ignore if v4 columns not migrated yet
-        }
+      const memDecision = store.decisions_exclusion.find((d) => d.id === activeDecision.id);
+      if (memDecision && memDecision !== activeDecision) {
+        Object.assign(memDecision, activeDecision);
       }
+
+      await persistDecisionToSupabase(activeDecision, 'update');
     }
     return;
   }
@@ -835,33 +839,9 @@ async function syncAutomaticChefReferral(
     updated_at: nowIso,
   };
 
-  if (isSupabaseActive() && supabaseAdmin) {
-    try {
-      const { data, error } = await supabaseAdmin
-        .from('decisions_exclusion')
-        .insert({
-          id: referral.id,
-          etudiant_id: referral.etudiant_id,
-          module_id: referral.module_id,
-          taux_absence_pct: 0,
-          nb_absences_non_justifiees: referral.nb_absences_non_justifiees,
-          nb_absences_justifiees: referral.nb_absences_justifiees,
-          nb_absences_totales: referral.nb_absences_totales,
-          nb_total_seances: referral.nb_total_seances,
-          motif_depassement: referral.motif_depassement,
-          statut: referral.statut,
-          motif: referral.motif,
-          date_proposition: referral.date_proposition,
-        })
-        .select('*')
-        .single();
-
-      if (!error && data) {
-        Object.assign(referral, data);
-      }
-    } catch (err) {
-      console.warn('[Presences] Supabase auto-referral insert fallback to memory:', err);
-    }
+  const persisted = await persistDecisionToSupabase(referral, 'insert');
+  if (persisted) {
+    Object.assign(referral, persisted);
   }
 
   store.decisions_exclusion.push(referral);

@@ -3,10 +3,17 @@ process.env.ITTAR_TEST_MODE = '1';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Server } from 'node:http';
+import { inflateSync } from 'node:zlib';
 import config from '../config/index.js';
 import app from '../src/app.js';
 import { deterministicUuid } from '../src/data/demo-dataset.js';
 import store, { resetStore } from '../src/data/store.js';
+import {
+  encodeDecisionCommentWithMeta,
+  hydrateDecisionRow,
+} from '../src/services/exclusion-persistence.service.js';
+import { generateRotatingToken, verifyRotatingToken } from '../src/services/qr.service.js';
+import type { DecisionExclusion } from '../src/types/domain.js';
 
 let server: Server;
 let baseUrl = '';
@@ -442,5 +449,162 @@ describe('M2 QR Attendance, Roster, Finalization, Justifications, Thresholds & E
     assert.equal(sync2.status, 200);
     assert.equal(sync2.data.syncedCount, 0);
     assert.ok(Number(sync2.data.duplicateIgnoredCount) >= 1);
+  });
+
+  it('QR End-to-End: generates scanUrl, enforces expiry & group/section scope, stops cleanly, and embeds frontend /verify/:code in exclusion PDF', async () => {
+    const a2Token = await loginPreset('A2');
+    const a1G2Token = await loginPreset('A1_G2');
+    const n1Token = await loginPreset('N1');
+    const n2Token = await loginPreset('N2');
+
+    const g3Login = await api('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email: 'etudiant.g3@ubma.dz', password: 'Ittar2026!' }),
+    });
+    assert.equal(g3Login.status, 200);
+    const secBStudentToken = String(g3Login.data.token);
+
+    // 1. Start QR on Section A CM -> returns scanUrl and dataURL PNG
+    const startCm = await api(`/api/seances/${SEANCE_1_CM_ID}/qr/start`, {
+      method: 'POST',
+      headers: { Origin: 'http://192.168.1.50:3000' },
+      token: a2Token,
+    });
+    assert.equal(startCm.status, 200);
+    const qrObj = startCm.data.qr as { token: string; scanUrl: string; qrDataUrl: string };
+    assert.ok(qrObj.qrDataUrl.startsWith('data:image/png;base64,'));
+    assert.ok(qrObj.scanUrl.startsWith('http://192.168.1.50:3000/portal?tab=attendance&'));
+    assert.ok(qrObj.scanUrl.includes(`qr_seance=${SEANCE_1_CM_ID}`));
+    assert.ok(qrObj.scanUrl.includes(`qr_token=${qrObj.token}`));
+
+    // 2. Section B student scanning Section A CM is rejected (403)
+    const secBScan = await api('/api/presences/scan', {
+      method: 'POST',
+      token: secBStudentToken,
+      body: JSON.stringify({ seanceId: SEANCE_1_CM_ID, token: qrObj.token }),
+    });
+    assert.equal(secBScan.status, 403);
+
+    // 3. Section A student (A1_G2, F06) scanning Section A CM succeeds (200)
+    const g2CmScan = await api('/api/presences/scan', {
+      method: 'POST',
+      token: a1G2Token,
+      body: JSON.stringify({ seanceId: SEANCE_1_CM_ID, token: qrObj.token }),
+    });
+    assert.equal(g2CmScan.status, 200);
+    assert.equal(g2CmScan.data.status, 'PRESENT');
+
+    // 4. Token expiry check past windowSeconds + graceSeconds fails
+    const baseMs = 1_800_000_000_000;
+    const generated = generateRotatingToken(SEANCE_1_CM_ID, 'test-secret', baseMs);
+    const expiredAtMs = baseMs + (config.auth.qrWindowSeconds + config.auth.qrGraceSeconds + 2) * 1000;
+    const expiredCheck = verifyRotatingToken(generated.token, SEANCE_1_CM_ID, 'test-secret', expiredAtMs);
+    assert.equal(expiredCheck.valid, false);
+
+    // 5. Stopping QR rejects subsequent scans (403)
+    const stopRes = await api(`/api/seances/${SEANCE_1_CM_ID}/qr/stop`, {
+      method: 'POST',
+      token: a2Token,
+      body: JSON.stringify({ finalizeAbsences: false }),
+    });
+    assert.equal(stopRes.status, 200);
+
+    const postStopScan = await api('/api/presences/scan', {
+      method: 'POST',
+      token: a1G2Token,
+      body: JSON.stringify({ seanceId: SEANCE_1_CM_ID, token: qrObj.token }),
+    });
+    assert.equal(postStopScan.status, 403);
+
+    // 6. Exclusion PDF embeds frontend /verify/UBMA-EX-... URL & public /api/verify/:code responds 200/404
+    const propRes = await api('/api/exclusions', {
+      method: 'POST',
+      token: n1Token,
+      body: JSON.stringify({
+        etudiant_id: G1_STUDENT_3_ID,
+        module_id: MOD_ALGO3_ID,
+        avis_motive: 'Test vérification PDF QR',
+      }),
+    });
+    assert.equal(propRes.status, 201);
+    const decId = String((propRes.data.decision as { id: string }).id);
+
+    const confRes = await api(`/api/exclusions/${decId}/confirm`, {
+      method: 'PATCH',
+      token: n2Token,
+      body: JSON.stringify({ statut: 'CONFIRMEE', commentaire_decision: 'Validé' }),
+    });
+    assert.equal(confRes.status, 200);
+    const verifyCode = String(
+      (confRes.data.decision as { pdf_verification_code: string }).pdf_verification_code
+    );
+
+    const pdfRes = await fetch(`${baseUrl}/api/exclusions/${decId}/pdf`, {
+      headers: {
+        Authorization: `Bearer ${n2Token}`,
+        Origin: 'http://localhost:3000',
+      },
+    });
+    assert.equal(pdfRes.status, 200);
+    const pdfBuf = Buffer.from(await pdfRes.arrayBuffer());
+    assert.equal(pdfBuf.subarray(0, 4).toString('utf8'), '%PDF');
+
+    let extractedText = '';
+    const rawPdf = pdfBuf.toString('latin1');
+    const streamRegex = /stream\r?\n([\s\S]*?)\r?\nendstream/g;
+    for (const match of rawPdf.matchAll(streamRegex)) {
+      try {
+        const inflated = inflateSync(Buffer.from(match[1], 'latin1')).toString('latin1');
+        extractedText += `\n${inflated}`;
+        for (const tj of inflated.matchAll(/\[([^\]]+)\]\s*TJ/g)) {
+          for (const hexMatch of tj[1].matchAll(/<([0-9a-fA-F]+)>/g)) {
+            extractedText += Buffer.from(hexMatch[1], 'hex').toString('latin1');
+          }
+          extractedText += '\n';
+        }
+      } catch {
+        // non-deflate stream (e.g. image)
+      }
+    }
+    assert.ok(extractedText.includes(`http://localhost:3000/verify/${verifyCode}`));
+    assert.ok(!extractedText.includes(':5000/api/verify/'));
+
+    const validVerify = await api(`/api/verify/${verifyCode}`);
+    assert.equal(validVerify.status, 200);
+    assert.equal(validVerify.data.verified, true);
+
+    const unknownVerify = await api('/api/verify/UBMA-EX-DOESNOTEXIST');
+    assert.equal(unknownVerify.status, 404);
+    assert.equal(unknownVerify.data.verified, false);
+
+    // 7. V1 Supabase fallback comment metadata round-trip preserves v4 statuses & verification code
+    for (const st of ['EN_ATTENTE_CHEF', 'EXONERE', 'CONFIRMEE'] as const) {
+      const encoded = encodeDecisionCommentWithMeta('Décision motivée', {
+        statut: st,
+        pdf_verification_code: 'UBMA-EX-ROUNDTRIP',
+        progres_synced: st === 'CONFIRMEE',
+        nb_absences_justifiees: 1,
+        nb_absences_totales: 4,
+        motif_depassement: 'UNJUSTIFIED_LIMIT',
+      });
+      const hydrated = hydrateDecisionRow({
+        id: 'dec-1',
+        etudiant_id: G1_STUDENT_3_ID,
+        module_id: MOD_ALGO3_ID,
+        nb_absences_non_justifiees: 3,
+        nb_total_seances: 10,
+        statut: st === 'CONFIRMEE' ? 'CONFIRMEE' : 'PROPOSEE',
+        proposee_par: null,
+        validee_par: null,
+        motif: 'Test',
+        commentaire_decision: encoded,
+        date_proposition: new Date().toISOString(),
+        date_decision: null,
+      } as DecisionExclusion);
+      assert.equal(hydrated.statut, st);
+      assert.equal(hydrated.commentaire_decision, 'Décision motivée');
+      assert.equal(hydrated.pdf_verification_code, 'UBMA-EX-ROUNDTRIP');
+      assert.equal(hydrated.progres_synced, st === 'CONFIRMEE');
+    }
   });
 });

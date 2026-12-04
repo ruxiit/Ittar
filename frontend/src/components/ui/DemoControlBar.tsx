@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { ShieldAlert, Sparkles, Wifi, WifiOff } from 'lucide-react';
-import config from '@/config/index';
+import { getApiBaseUrl } from '@/config/index';
 import { useLanguage } from '@/i18n/LanguageProvider';
 import type { DemoPreset } from '@/i18n/dictionaries';
 
@@ -101,7 +101,7 @@ export async function switchDemoPresetApi(
   const fallbackUser = buildFallbackDemoUser(preset, roleMeta);
 
   try {
-    const response = await fetch(`${config.apiBaseUrl}/auth/demo-switch`, {
+    const response = await fetch(`${getApiBaseUrl()}/auth/demo-switch`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ preset }),
@@ -167,7 +167,7 @@ export function DemoControlBar({
 
   useEffect(() => {
     let active = true;
-    fetch(`${config.apiBaseUrl}/mocks/chaos`)
+    fetch(`${getApiBaseUrl()}/mocks/chaos`)
       .then((response) => {
         if (!response.ok) throw new Error('offline');
         return response.json() as Promise<Partial<ChaosState>>;
@@ -212,7 +212,7 @@ export function DemoControlBar({
     setChaosPending(true);
 
     try {
-      const response = await fetch(`${config.apiBaseUrl}/mocks/chaos`, {
+      const response = await fetch(`${getApiBaseUrl()}/mocks/chaos`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(next),

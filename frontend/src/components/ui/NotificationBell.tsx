@@ -128,6 +128,8 @@ export function NotificationBell({
     const targetTab = resolveTabFromLink(notif.lien_action);
     if (targetTab && allowedTabs.includes(targetTab)) {
       onNavigateTab(targetTab);
+    } else if (targetTab === 'audit' && allowedTabs.includes('attendance')) {
+      onNavigateTab('attendance');
     }
     setOpen(false);
   };

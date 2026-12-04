@@ -10,12 +10,19 @@ import store, {
 import { authenticateJWT, requireRole } from '../middleware/auth.middleware.js';
 import { logAudit } from '../services/audit.service.js';
 import { generateExclusionPdfBuffer } from '../services/exclusion-pdf.service.js';
-import type { DecisionExclusion, Module } from '../types/domain.js';
+import {
+  hydrateDecisionRow,
+  persistDecisionToSupabase,
+} from '../services/exclusion-persistence.service.js';
+import type { DecisionExclusion, Departement, Module, Utilisateur } from '../types/domain.js';
 import {
   MAX_TOTAL_ABSENCES,
   MAX_UNJUSTIFIED_ABSENCES,
   computeModuleAbsenceStats,
   createNotification,
+  loadDepartements,
+  loadModules,
+  loadUsers,
 } from './presences.routes.js';
 
 export const exclusionsRouter = Router();
@@ -25,22 +32,36 @@ function generateVerificationCode(): string {
   return `UBMA-EX-${randomBytes(4).toString('hex').toUpperCase()}`;
 }
 
-async function findModuleById(moduleId: string): Promise<Module | null> {
-  if (isSupabaseActive() && supabaseAdmin) {
+function resolveFrontendOrigin(req: Request): string {
+  const candidates = [req.get('origin'), req.get('referer')];
+  for (const raw of candidates) {
+    if (!raw) continue;
     try {
-      const { data, error } = await supabaseAdmin
-        .from('modules')
-        .select('*')
-        .eq('id', moduleId)
-        .maybeSingle();
-      if (!error && data) {
-        return data as Module;
+      const parsed = new URL(raw);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        return parsed.origin;
       }
-    } catch (err) {
-      console.warn('[Exclusions] Supabase findModuleById fallback to memory:', err);
+    } catch {
+      // ignore invalid URL
     }
   }
-  return store.modules.find((m) => m.id === moduleId) ?? null;
+  return config.app.corsOrigin || 'http://localhost:3000';
+}
+
+function syncMemoryDecision(decision: DecisionExclusion): void {
+  const idx = store.decisions_exclusion.findIndex((d) => d.id === decision.id);
+  if (idx !== -1) {
+    if (store.decisions_exclusion[idx] !== decision) {
+      Object.assign(store.decisions_exclusion[idx], decision);
+    }
+  } else {
+    store.decisions_exclusion.push(decision);
+  }
+}
+
+async function findModuleById(moduleId: string): Promise<Module | null> {
+  const modulesList = await loadModules();
+  return modulesList.find((m) => m.id === moduleId) ?? null;
 }
 
 async function loadDecisions(): Promise<DecisionExclusion[]> {
@@ -51,17 +72,28 @@ async function loadDecisions(): Promise<DecisionExclusion[]> {
         .select('*')
         .order('date_proposition', { ascending: false });
       if (!error && Array.isArray(data) && data.length > 0) {
-        // Merge any in-memory-only metadata (like pdf_verification_code / progres_synced)
-        return (data as DecisionExclusion[]).map((row) => {
-          const mem = store.decisions_exclusion.find((m) => m.id === row.id);
-          return mem ? { ...row, ...mem } : row;
+        const merged = (data as DecisionExclusion[]).map((row) => {
+          const hydrated = hydrateDecisionRow(row);
+          const mem = store.decisions_exclusion.find((m) => m.id === hydrated.id);
+          return mem ? { ...hydrated, ...mem } : hydrated;
         });
+        const seenIds = new Set(merged.map((d) => d.id));
+        for (const mem of store.decisions_exclusion) {
+          if (!seenIds.has(mem.id)) {
+            merged.push(mem);
+          }
+        }
+        return merged.sort(
+          (a, b) => Date.parse(b.date_proposition) - Date.parse(a.date_proposition)
+        );
       }
     } catch (err) {
       console.warn('[Exclusions] Supabase loadDecisions fallback to memory:', err);
     }
   }
-  return store.decisions_exclusion;
+  return [...store.decisions_exclusion].sort(
+    (a, b) => Date.parse(b.date_proposition) - Date.parse(a.date_proposition)
+  );
 }
 
 async function findDecisionById(id: string): Promise<DecisionExclusion | null> {
@@ -76,7 +108,7 @@ async function findDecisionById(id: string): Promise<DecisionExclusion | null> {
         .eq('id', id)
         .maybeSingle();
       if (!error && data) {
-        return data as DecisionExclusion;
+        return hydrateDecisionRow(data as DecisionExclusion);
       }
     } catch (err) {
       console.warn('[Exclusions] Supabase findDecisionById fallback to memory:', err);
@@ -85,17 +117,22 @@ async function findDecisionById(id: string): Promise<DecisionExclusion | null> {
   return null;
 }
 
-function enrichDecision(decision: DecisionExclusion) {
-  const student = store.utilisateurs.find((u) => u.id === decision.etudiant_id);
-  const mod = store.modules.find((m) => m.id === decision.module_id);
+function enrichDecision(
+  decision: DecisionExclusion,
+  usersList: Utilisateur[] = store.utilisateurs,
+  modulesList: Module[] = store.modules,
+  deptsList: Departement[] = store.departements
+) {
+  const student = usersList.find((u) => u.id === decision.etudiant_id);
+  const mod = modulesList.find((m) => m.id === decision.module_id);
   const proposer = decision.proposee_par
-    ? store.utilisateurs.find((u) => u.id === decision.proposee_par)
+    ? usersList.find((u) => u.id === decision.proposee_par)
     : undefined;
   const validator = decision.validee_par
-    ? store.utilisateurs.find((u) => u.id === decision.validee_par)
+    ? usersList.find((u) => u.id === decision.validee_par)
     : undefined;
   const dept = mod?.departement_id
-    ? store.departements.find((d) => d.id === mod.departement_id)
+    ? deptsList.find((d) => d.id === mod.departement_id)
     : undefined;
   const faculte = dept?.faculte_id
     ? store.facultes.find((f) => f.id === dept.faculte_id)
@@ -177,6 +214,15 @@ function enrichDecision(decision: DecisionExclusion) {
   };
 }
 
+async function enrichDecisionAsync(decision: DecisionExclusion) {
+  const [usersList, modulesList, deptsList] = await Promise.all([
+    loadUsers(),
+    loadModules(),
+    loadDepartements(),
+  ]);
+  return enrichDecision(decision, usersList, modulesList, deptsList);
+}
+
 /**
  * GET /api/exclusions
  * Lists exclusion decisions scoped by role (A1 sees own; N1/N2/N3/A3 see all).
@@ -204,11 +250,16 @@ exclusionsRouter.get(
         });
       }
 
-      const decisions = await loadDecisions();
+      const [decisions, usersList, modulesList, deptsList] = await Promise.all([
+        loadDecisions(),
+        loadUsers(),
+        loadModules(),
+        loadDepartements(),
+      ]);
       const teacherModuleIds =
         user.role === ROLES.A2_ENSEIGNANT
           ? new Set(
-              store.modules
+              modulesList
                 .filter((m) => m.enseignant_id === user.id || m.responsable_id === user.id)
                 .map((m) => m.id)
             )
@@ -223,7 +274,7 @@ exclusionsRouter.get(
         return true;
       });
 
-      const enriched = filtered.map(enrichDecision);
+      const enriched = filtered.map((d) => enrichDecision(d, usersList, modulesList, deptsList));
       return res.json({
         count: enriched.length,
         decisions: enriched,
@@ -318,26 +369,12 @@ exclusionsRouter.post(
         pendingChef.date_decision = null;
         pendingChef.updated_at = nowIso;
         decision = pendingChef;
+        syncMemoryDecision(decision);
 
-        if (isSupabaseActive() && supabaseAdmin) {
-          try {
-            await supabaseAdmin
-              .from('decisions_exclusion')
-              .update({
-                statut: 'PROPOSEE',
-                proposee_par: decision.proposee_par,
-                motif: decision.motif,
-                nb_absences_non_justifiees: decision.nb_absences_non_justifiees,
-                nb_absences_justifiees: decision.nb_absences_justifiees,
-                nb_absences_totales: decision.nb_absences_totales,
-                nb_total_seances: decision.nb_total_seances,
-                motif_depassement: decision.motif_depassement,
-                date_proposition: decision.date_proposition,
-              })
-              .eq('id', decision.id);
-          } catch (err) {
-            console.warn('[Exclusions] Supabase upgrade EN_ATTENTE_CHEF fallback:', err);
-          }
+        const persisted = await persistDecisionToSupabase(decision, 'update');
+        if (persisted) {
+          Object.assign(decision, persisted);
+          syncMemoryDecision(decision);
         }
       } else {
         decision = {
@@ -363,37 +400,12 @@ exclusionsRouter.post(
           updated_at: nowIso,
         };
 
-        if (isSupabaseActive() && supabaseAdmin) {
-          try {
-            const { data, error } = await supabaseAdmin
-              .from('decisions_exclusion')
-              .insert({
-                id: decision.id,
-                etudiant_id: decision.etudiant_id,
-                module_id: decision.module_id,
-                taux_absence_pct: 0,
-                nb_absences_non_justifiees: decision.nb_absences_non_justifiees,
-                nb_absences_justifiees: decision.nb_absences_justifiees,
-                nb_absences_totales: decision.nb_absences_totales,
-                nb_total_seances: decision.nb_total_seances,
-                motif_depassement: decision.motif_depassement,
-                statut: decision.statut,
-                proposee_par: decision.proposee_par,
-                motif: decision.motif,
-                date_proposition: decision.date_proposition,
-              })
-              .select('*')
-              .single();
-
-            if (!error && data) {
-              Object.assign(decision, data);
-            }
-          } catch (err) {
-            console.warn('[Exclusions] Supabase insert fallback to memory:', err);
-          }
+        const persisted = await persistDecisionToSupabase(decision, 'insert');
+        if (persisted) {
+          Object.assign(decision, persisted);
         }
 
-        store.decisions_exclusion.push(decision);
+        syncMemoryDecision(decision);
       }
 
       await logAudit({
@@ -429,7 +441,7 @@ exclusionsRouter.post(
       }
 
       return res.status(201).json({
-        decision: enrichDecision(decision),
+        decision: await enrichDecisionAsync(decision),
       });
     } catch (err) {
       return next(err);
@@ -538,31 +550,8 @@ exclusionsRouter.patch(
         decision.commentaire_decision = null;
       }
 
-      if (!store.decisions_exclusion.some((d) => d.id === decision.id)) {
-        store.decisions_exclusion.push(decision);
-      }
-
-      if (isSupabaseActive() && supabaseAdmin) {
-        try {
-          await supabaseAdmin
-            .from('decisions_exclusion')
-            .update({
-              statut: decision.statut,
-              proposee_par: decision.proposee_par,
-              motif: decision.motif,
-              commentaire_decision: decision.commentaire_decision,
-              nb_absences_non_justifiees: decision.nb_absences_non_justifiees,
-              nb_absences_justifiees: decision.nb_absences_justifiees,
-              nb_absences_totales: decision.nb_absences_totales,
-              nb_total_seances: decision.nb_total_seances,
-              date_proposition: decision.date_proposition,
-              date_decision: decision.date_decision,
-            })
-            .eq('id', decision.id);
-        } catch (err) {
-          console.warn('[Exclusions] Supabase chef-review update fallback:', err);
-        }
-      }
+      syncMemoryDecision(decision);
+      await persistDecisionToSupabase(decision, 'update');
 
       await logAudit({
         entiteType: 'DECISION_EXCLUSION',
@@ -625,7 +614,7 @@ exclusionsRouter.patch(
       }
 
       return res.status(200).json({
-        decision: enrichDecision(decision),
+        decision: await enrichDecisionAsync(decision),
       });
     } catch (err) {
       return next(err);
@@ -689,26 +678,8 @@ exclusionsRouter.patch(
       decision.pdf_verification_code = verificationCode;
       decision.updated_at = nowIso;
 
-      if (!store.decisions_exclusion.some((d) => d.id === decision.id)) {
-        store.decisions_exclusion.push(decision);
-      }
-
-      if (isSupabaseActive() && supabaseAdmin) {
-        try {
-          await supabaseAdmin
-            .from('decisions_exclusion')
-            .update({
-              statut: decision.statut,
-              validee_par: decision.validee_par,
-              date_decision: decision.date_decision,
-              commentaire_decision: decision.commentaire_decision,
-              pdf_verification_code: decision.pdf_verification_code,
-            })
-            .eq('id', decision.id);
-        } catch (err) {
-          console.warn('[Exclusions] Supabase confirm update fallback to memory:', err);
-        }
-      }
+      syncMemoryDecision(decision);
+      await persistDecisionToSupabase(decision, 'update');
 
       await logAudit({
         entiteType: 'DECISION_EXCLUSION',
@@ -760,7 +731,7 @@ exclusionsRouter.patch(
       if (decision.statut === 'REFUSEE') {
         decision.progres_synced = false;
         return res.status(200).json({
-          decision: enrichDecision(decision),
+          decision: await enrichDecisionAsync(decision),
           progresSynced: false,
         });
       }
@@ -797,28 +768,19 @@ exclusionsRouter.patch(
       }
 
       decision.progres_synced = progresSynced;
-
-      if (isSupabaseActive() && supabaseAdmin) {
-        try {
-          await supabaseAdmin
-            .from('decisions_exclusion')
-            .update({ progres_synced: progresSynced })
-            .eq('id', decision.id);
-        } catch (err) {
-          console.warn('[Exclusions] Supabase progres_synced update fallback:', err);
-        }
-      }
+      syncMemoryDecision(decision);
+      await persistDecisionToSupabase(decision, 'update');
 
       if (!progresSynced) {
         return res.status(200).json({
-          decision: enrichDecision(decision),
+          decision: await enrichDecisionAsync(decision),
           progresSynced: false,
           modeDegrade: true,
         });
       }
 
       return res.status(200).json({
-        decision: enrichDecision(decision),
+        decision: await enrichDecisionAsync(decision),
         progresSynced: true,
       });
     } catch (err) {
@@ -885,19 +847,11 @@ exclusionsRouter.post(
       }
 
       decision.progres_synced = progresSynced;
-      if (isSupabaseActive() && supabaseAdmin) {
-        try {
-          await supabaseAdmin
-            .from('decisions_exclusion')
-            .update({ progres_synced: progresSynced })
-            .eq('id', decision.id);
-        } catch (err) {
-          console.warn('[Exclusions] Supabase retry progres_synced fallback:', err);
-        }
-      }
+      syncMemoryDecision(decision);
+      await persistDecisionToSupabase(decision, 'update');
 
       return res.status(200).json({
-        decision: enrichDecision(decision),
+        decision: await enrichDecisionAsync(decision),
         progresSynced,
         modeDegrade: !progresSynced,
       });
@@ -944,19 +898,11 @@ exclusionsRouter.get(
 
       if (!decision.pdf_verification_code) {
         decision.pdf_verification_code = generateVerificationCode();
-        if (isSupabaseActive() && supabaseAdmin) {
-          try {
-            await supabaseAdmin
-              .from('decisions_exclusion')
-              .update({ pdf_verification_code: decision.pdf_verification_code })
-              .eq('id', decision.id);
-          } catch (err) {
-            console.warn('[Exclusions] Supabase verification code update fallback:', err);
-          }
-        }
+        syncMemoryDecision(decision);
+        await persistDecisionToSupabase(decision, 'update');
       }
 
-      const enriched = enrichDecision(decision);
+      const enriched = await enrichDecisionAsync(decision);
       const pdfBuffer = await generateExclusionPdfBuffer({
         id: decision.id,
         statut: decision.statut,
@@ -979,6 +925,7 @@ exclusionsRouter.get(
         validee_par_nom: enriched.validee_par_nom,
         departement_nom: enriched.departement_nom,
         faculte_nom: enriched.faculte_nom,
+        frontendBaseUrl: resolveFrontendOrigin(req),
       });
 
       res.setHeader('Content-Type', 'application/pdf');
@@ -1021,7 +968,7 @@ verifyRouter.get(
         });
       }
 
-      const enriched = enrichDecision(decision);
+      const enriched = await enrichDecisionAsync(decision);
       return res.status(200).json({
         verified: true,
         decision: {

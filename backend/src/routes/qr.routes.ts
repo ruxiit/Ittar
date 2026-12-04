@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import QRCode from 'qrcode';
+import config from '../../config/index.js';
 import { supabaseAdmin } from '../../config/supabase.js';
 import store, { ROLES, findRoomByCode, isSupabaseActive } from '../data/store.js';
 import { authenticateJWT, requireRole } from '../middleware/auth.middleware.js';
@@ -23,14 +24,32 @@ import {
 
 const router = Router();
 
-async function buildQrResponse(seance: Seance, session: SessionQR) {
+function resolveFrontendOrigin(req: Request): string {
+  const candidates = [req.get('origin'), req.get('referer')];
+  for (const raw of candidates) {
+    if (!raw) continue;
+    try {
+      const parsed = new URL(raw);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        return parsed.origin;
+      }
+    } catch {
+      // ignore invalid header URL
+    }
+  }
+  return config.app.corsOrigin || 'http://localhost:3000';
+}
+
+async function buildQrResponse(
+  seance: Seance,
+  session: SessionQR,
+  frontendOrigin: string = config.app.corsOrigin || 'http://localhost:3000'
+) {
   const rotatingToken = generateRotatingToken(seance.id, session.nonce_secret);
-  const qrPayload = JSON.stringify({
-    seanceId: seance.id,
-    token: rotatingToken.token,
-  });
-  const qrDataUrl = await QRCode.toDataURL(qrPayload, {
-    width: 300,
+  const cleanOrigin = frontendOrigin.replace(/\/+$/, '');
+  const scanUrl = `${cleanOrigin}/portal?tab=attendance&qr_seance=${encodeURIComponent(seance.id)}&qr_token=${encodeURIComponent(rotatingToken.token)}`;
+  const qrDataUrl = await QRCode.toDataURL(scanUrl, {
+    width: 320,
     margin: 2,
     errorCorrectionLevel: 'M',
   });
@@ -42,6 +61,7 @@ async function buildQrResponse(seance: Seance, session: SessionQR) {
     qr: {
       ...rotatingToken,
       seanceId: seance.id,
+      scanUrl,
       qrDataUrl,
     },
     occurrence_id: session.occurrence_id ?? null,
@@ -171,7 +191,7 @@ router.post(
         },
       });
 
-      const payload = await buildQrResponse(seance, newSession);
+      const payload = await buildQrResponse(seance, newSession, resolveFrontendOrigin(req));
       return res.status(200).json(payload);
     } catch (err) {
       return next(err);
@@ -205,12 +225,16 @@ router.get(
 
       const activeSession = await findActiveSessionQR(seanceId);
       if (!activeSession) {
+        if (seance.qr_actif) {
+          await setSeanceQrActif(seanceId, false);
+          seance.qr_actif = false;
+        }
         return res.status(404).json({
           error: 'Aucune session QR active pour cette séance',
         });
       }
 
-      const payload = await buildQrResponse(seance, activeSession);
+      const payload = await buildQrResponse(seance, activeSession, resolveFrontendOrigin(req));
       return res.status(200).json(payload);
     } catch (err) {
       return next(err);
