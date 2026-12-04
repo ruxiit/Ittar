@@ -25,6 +25,7 @@ import { StatusBadge } from '@/components/ui/StatusBadge';
 export interface W3ExclusionsAuditPanelProps {
   userId?: string;
   userRole?: string;
+  onDataChanged?: () => void;
 }
 
 interface TimelineStep {
@@ -410,6 +411,7 @@ const COPY: Record<
 export function W3ExclusionsAuditPanel({
   userId,
   userRole,
+  onDataChanged,
 }: W3ExclusionsAuditPanelProps) {
   const { lang } = useLanguage();
   const c = COPY[lang];
@@ -535,6 +537,7 @@ export function W3ExclusionsAuditPanel({
       setShowProposeForm(false);
       setSuccessMsg(c.proposeSuccess);
       await fetchData();
+      onDataChanged?.();
     } catch (err) {
       setErrorMsg(err instanceof ApiError ? err.message : c.errorGeneric);
     } finally {
@@ -564,6 +567,7 @@ export function W3ExclusionsAuditPanel({
         decision === 'ACCEPT_JUSTIFICATIONS' ? c.chefAcceptSuccess : c.chefEscalateSuccess
       );
       await fetchData();
+      onDataChanged?.();
     } catch (err) {
       setErrorMsg(err instanceof ApiError ? err.message : c.errorGeneric);
     } finally {
@@ -599,6 +603,7 @@ export function W3ExclusionsAuditPanel({
       }
 
       await fetchData();
+      onDataChanged?.();
     } catch (err) {
       setErrorMsg(err instanceof ApiError ? err.message : c.errorGeneric);
     } finally {
