@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { ArrowLeftRight, Check, Pencil, Plus, Wrench, X } from 'lucide-react';
 import { StatusBadge } from '@/components/ui/StatusBadge';
@@ -108,8 +108,108 @@ export function TimetableGrid({
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dropTargetCell, setDropTargetCell] = useState<string | null>(null);
   const [dropTargetCardId, setDropTargetCardId] = useState<string | null>(null);
+  const tableScrollRef = useRef<HTMLDivElement | null>(null);
+  const dragPointerRef = useRef<{ x: number; y: number } | null>(null);
 
   const draggedSeance = draggingId ? seances.find((x) => x.id === draggingId) : undefined;
+
+  // Auto-scroll viewport vertically (and grid horizontally) while dragging a session near edges
+  useEffect(() => {
+    if (!draggingId) {
+      dragPointerRef.current = null;
+      return;
+    }
+
+    let rafId = 0;
+    let lastTime = performance.now();
+    let carryX = 0;
+    let carryY = 0;
+
+    const handleDragOver = (e: DragEvent) => {
+      if (e.clientX === 0 && e.clientY === 0 && e.screenX === 0 && e.screenY === 0) return;
+      dragPointerRef.current = { x: e.clientX, y: e.clientY };
+    };
+
+    const clearPointer = () => {
+      dragPointerRef.current = null;
+    };
+
+    const computeEdgeVelocity = (distFromEdge: number, edgeSize: number, direction: -1 | 1) => {
+      const ratio = Math.min(1, Math.max(0, (edgeSize - distFromEdge) / edgeSize));
+      const speedPxPerSec = 240 + ratio * ratio * 860;
+      return direction * speedPxPerSec;
+    };
+
+    const step = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0, (now - lastTime) / 1000));
+      lastTime = now;
+
+      const ptr = dragPointerRef.current;
+      if (ptr) {
+        const vh = window.innerHeight;
+        const edgeY = Math.min(130, Math.floor(vh * 0.24));
+        let vy = 0;
+
+        if (ptr.y < edgeY) {
+          vy = computeEdgeVelocity(Math.max(0, ptr.y), edgeY, -1);
+        } else if (ptr.y > vh - edgeY) {
+          vy = computeEdgeVelocity(Math.max(0, vh - ptr.y), edgeY, 1);
+        }
+
+        if (vy !== 0) {
+          carryY += vy * dt;
+          const stepY = Math.trunc(carryY);
+          if (stepY !== 0) {
+            carryY -= stepY;
+            window.scrollBy({ top: stepY, behavior: 'instant' as ScrollBehavior });
+          }
+        } else {
+          carryY = 0;
+        }
+
+        const tableEl = tableScrollRef.current;
+        if (tableEl && tableEl.scrollWidth > tableEl.clientWidth) {
+          const rect = tableEl.getBoundingClientRect();
+          if (ptr.y >= rect.top - 40 && ptr.y <= rect.bottom + 40) {
+            const edgeX = Math.min(90, Math.floor(rect.width * 0.18));
+            let vx = 0;
+            if (ptr.x >= rect.left && ptr.x < rect.left + edgeX) {
+              vx = computeEdgeVelocity(ptr.x - rect.left, edgeX, -1);
+            } else if (ptr.x <= rect.right && ptr.x > rect.right - edgeX) {
+              vx = computeEdgeVelocity(rect.right - ptr.x, edgeX, 1);
+            }
+
+            if (vx !== 0) {
+              carryX += vx * dt;
+              const stepX = Math.trunc(carryX);
+              if (stepX !== 0) {
+                carryX -= stepX;
+                tableEl.scrollLeft += stepX;
+              }
+            } else {
+              carryX = 0;
+            }
+          }
+        }
+      }
+
+      rafId = window.requestAnimationFrame(step);
+    };
+
+    window.addEventListener('dragover', handleDragOver, { capture: true });
+    window.addEventListener('dragend', clearPointer, { capture: true });
+    window.addEventListener('drop', clearPointer, { capture: true });
+    window.addEventListener('blur', clearPointer);
+    rafId = window.requestAnimationFrame(step);
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener('dragover', handleDragOver, { capture: true });
+      window.removeEventListener('dragend', clearPointer, { capture: true });
+      window.removeEventListener('drop', clearPointer, { capture: true });
+      window.removeEventListener('blur', clearPointer);
+    };
+  }, [draggingId]);
 
   useEffect(() => {
     if (!expanded) return;
@@ -516,7 +616,10 @@ export function TimetableGrid({
       </div>
 
       {/* Desktop & Print Matrix (Rows: Saturday -> Thursday, Columns: Time Slots) */}
-      <div className="hidden overflow-x-auto rounded-3xl border border-[#E5E5EA] bg-white sm:block print:block print:overflow-visible print:rounded-lg print:border-[#D1D5DB]">
+      <div
+        ref={tableScrollRef}
+        className="hidden overflow-x-auto rounded-3xl border border-[#E5E5EA] bg-white sm:block print:block print:overflow-visible print:rounded-lg print:border-[#D1D5DB]"
+      >
         <table className="w-full border-collapse text-start print:table-auto print:text-[9px]">
           <thead>
             <tr className="border-b border-[#E5E5EA] bg-[#FBFBFD]">

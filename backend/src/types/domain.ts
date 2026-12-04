@@ -241,6 +241,24 @@ export interface DemandeRattrapage {
   updated_at?: string;
 }
 
+export interface TeacherAbsenceSignal {
+  id: string;
+  occurrence_id: string;
+  seance_id: string;
+  enseignant_id: string;
+  module_id: string;
+  departement_id: string;
+  date_seance: string;
+  jour_semaine: string;
+  creneau_horaire: string;
+  salle_code: string;
+  statut: 'SIGNALE' | 'RATTRAPAGE_DEMANDE' | 'JUSTIFIE' | 'CLOTURE';
+  motif_resolution?: string | null;
+  resolu_par?: string | null;
+  detected_at: string;
+  resolved_at?: string | null;
+}
+
 export interface SessionQR {
   id: string;
   seance_id: string;

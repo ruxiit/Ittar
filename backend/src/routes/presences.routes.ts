@@ -23,6 +23,7 @@ import {
   registerGraceSecret,
   verifySessionTokenWithGrace,
 } from '../services/qr.service.js';
+import { markOccurrenceCompleted } from '../services/teacher-absence.service.js';
 import {
   getSeanceRecipientStudentIds,
   isSeancePublished,
@@ -483,6 +484,37 @@ export async function withdrawPresenceRecord(params: {
   }
 
   return removed;
+}
+
+/**
+ * Clears all presence records for a specific (seance_id, occurrence_id) slot
+ * so every enrolled student starts in PENDING status when starting a fresh session.
+ */
+export async function resetSlotPresences(
+  seanceId: string,
+  occurrenceId: string | null
+): Promise<void> {
+  for (let i = store.presences.length - 1; i >= 0; i -= 1) {
+    if (presenceMatchesSlot(store.presences[i], seanceId, occurrenceId)) {
+      store.presences.splice(i, 1);
+    }
+  }
+
+  if (isSupabaseActive() && supabaseAdmin) {
+    try {
+      let delQuery = supabaseAdmin
+        .from('presences')
+        .delete()
+        .eq('seance_id', seanceId);
+
+      delQuery = occurrenceId
+        ? delQuery.eq('occurrence_id', occurrenceId)
+        : delQuery.is('occurrence_id', null);
+      await delQuery;
+    } catch (err) {
+      console.warn('[Presences] Supabase resetSlotPresences warning:', err);
+    }
+  }
 }
 
 export async function createNotification(params: {
@@ -1091,6 +1123,8 @@ export async function finalizeSeanceAbsences(params: {
       alerts_triggered: alertsTriggered,
     },
   });
+
+  await markOccurrenceCompleted(seance.id, occurrenceId);
 
   return {
     markedAbsentCount,
@@ -1751,8 +1785,12 @@ router.get(
       if (format === 'pdf') {
         const dept = deptMap.get(targetGroup.departement_id);
         const modObj = moduleId ? modulesList.find((m) => m.id === moduleId) : null;
+        const faculteNom =
+          dept?.code === 'MATH'
+            ? 'Faculté des Sciences'
+            : (store.facultes[0]?.nom ?? 'Faculté de Technologie');
         const pdfBuffer = await generateGroupAttendanceReportPdf({
-          faculte_nom: store.facultes[0]?.nom ?? "Faculté des Sciences de l'Ingénieur",
+          faculte_nom: faculteNom,
           departement_nom: dept?.nom ?? 'Informatique',
           groupe_code: targetGroup.code,
           groupe_nom: targetGroup.nom,
@@ -2226,6 +2264,8 @@ router.post(
         remarque,
       });
 
+      await markOccurrenceCompleted(seanceId, occurrenceId);
+
       const absenceStats = await recalculateModuleAbsenceAndAlert(
         etudiantId,
         seance.module_id
@@ -2349,6 +2389,10 @@ router.post(
           if (stats.thresholdExceeded) alertsTriggered += 1;
           updatedCount += 1;
         }
+      }
+
+      if (updatedCount > 0) {
+        await markOccurrenceCompleted(seanceId, occurrenceId);
       }
 
       await logAudit({

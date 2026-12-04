@@ -125,7 +125,7 @@ export async function generateExclusionPdfBuffer(data: ExclusionPdfData): Promis
       .font('Helvetica')
       .fontSize(9)
       .text(
-        `${data.faculte_nom ?? "Faculté des Sciences de l'Ingénieur"} · Département ${data.departement_nom ?? 'Informatique'}`,
+        `${data.faculte_nom ?? 'Faculté de Technologie'} · Département ${data.departement_nom ?? 'Informatique'}`,
         60,
         93,
         {

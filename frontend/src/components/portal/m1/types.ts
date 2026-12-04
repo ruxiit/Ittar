@@ -13,6 +13,7 @@ export interface EdtItem {
   statut: string;
   est_verrouille: boolean;
   departement_nom: string | null;
+  departement_code?: string | null;
   section_code?: string | null;
   section_nom?: string | null;
   filiere?: string | null;
@@ -220,4 +221,30 @@ export interface DemandeRattrapageItem {
   origine_creneau: string | null;
   origine_salle: string | null;
   timeline: TimelineStep[];
+}
+
+export interface TeacherAbsenceAlertItem {
+  id: string;
+  occurrence_id: string;
+  seance_id: string;
+  enseignant_id: string;
+  module_id: string;
+  departement_id: string;
+  date_seance: string;
+  jour_semaine: string;
+  creneau_horaire: string;
+  salle_code: string;
+  statut: 'SIGNALE' | 'RATTRAPAGE_DEMANDE' | 'JUSTIFIE' | 'CLOTURE' | string;
+  motif_resolution?: string | null;
+  detected_at: string;
+  resolved_at?: string | null;
+  enseignant_nom: string;
+  module_code: string;
+  module_nom: string;
+  seance_type: string;
+  groupe_code: string | null;
+  section_code: string | null;
+  departement_nom: string | null;
+  departement_code?: string | null;
+  resolu_par_nom?: string | null;
 }

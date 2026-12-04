@@ -198,11 +198,6 @@ function enrichJustificatif(item: Justificatif, ctx?: EnrichContext) {
   const student = ctx
     ? ctx.userMap.get(item.etudiant_id)
     : store.utilisateurs.find((u) => u.id === item.etudiant_id);
-  const reviewer = item.traite_par
-    ? ctx
-      ? ctx.userMap.get(item.traite_par)
-      : store.utilisateurs.find((u) => u.id === item.traite_par)
-    : undefined;
   const presence = item.presence_id
     ? ctx
       ? ctx.presenceMap.get(item.presence_id)
@@ -243,11 +238,11 @@ function enrichJustificatif(item: Justificatif, ctx?: EnrichContext) {
           ? ('completed' as const)
           : ('rejected' as const),
       date: isPending ? null : reviewedAt,
-      actor: reviewer?.nom_complet ?? null,
+      actor: null,
     },
     {
       step: 'CLOTURE',
-      label: "Mise à jour taux d'absence",
+      label: "Mise à jour compteurs d'absence",
       status: isPending ? ('upcoming' as const) : ('completed' as const),
       date: isPending ? null : reviewedAt,
     },

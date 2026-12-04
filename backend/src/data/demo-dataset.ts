@@ -83,7 +83,7 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
     {
       id: FACULTE_ID,
       code: 'FSI',
-      nom: "Faculté des Sciences de l'Ingénieur",
+      nom: 'Faculté de Technologie',
       universite: 'Université Badji Mokhtar - Annaba (UBMA)',
     },
   ];

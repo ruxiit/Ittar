@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiDownloadBlob, apiRequest } from '@/lib/api';
+import { IttarMark } from '@/components/brand/IttarLogo';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { useLanguage } from '@/i18n/LanguageProvider';
 import {
@@ -26,6 +27,7 @@ import {
   EVENING_SLOTS,
   M1_LABELS,
   WORKING_DAYS,
+  formatPrintFacultyAndDepartment,
   formatRoomStatusBanner,
   formatTimetableError,
 } from './m1/labels';
@@ -35,12 +37,14 @@ import type {
   EdtMetaResponse,
   EdtStatsResponse,
   SeanceItem,
+  TeacherAbsenceAlertItem,
 } from './m1/types';
 import { TimetableGrid } from './m1/TimetableGrid';
 import { SeanceWizardDrawer } from './m1/SeanceWizardDrawer';
 import { RattrapageModal } from './m1/RattrapageModal';
 import { RattrapageQueue } from './m1/RattrapageQueue';
 import { RoomStatusModal } from './m1/RoomStatusModal';
+import { TeacherAbsenceAlertsCard } from './m1/TeacherAbsenceAlertsCard';
 
 export interface M1TimetablePanelProps {
   userRole: string;
@@ -84,6 +88,7 @@ export function M1TimetablePanel({
   const [selectedEdtId, setSelectedEdtId] = useState<string>('');
   const [seances, setSeances] = useState<SeanceItem[]>([]);
   const [demandes, setDemandes] = useState<DemandeRattrapageItem[]>([]);
+  const [teacherAbsences, setTeacherAbsences] = useState<TeacherAbsenceAlertItem[]>([]);
   const [stats, setStats] = useState<EdtStatsResponse | null>(null);
 
   const [loading, setLoading] = useState(true);
@@ -126,7 +131,7 @@ export function M1TimetablePanel({
     let active = true;
     async function loadBase() {
       try {
-        const [edtRes, metaRes, ratRes, statsRes] = await Promise.all([
+        const [edtRes, metaRes, ratRes, teacherAbsRes, statsRes] = await Promise.all([
           apiRequest<{ emplois_du_temps: EdtItem[] }>('/edt'),
           apiRequest<EdtMetaResponse>('/edt/meta'),
           isTeacher || isN1 || isN2 || isN3
@@ -134,6 +139,13 @@ export function M1TimetablePanel({
                 demandes: [],
               }))
             : Promise.resolve({ demandes: [] }),
+          isTeacher || isN1 || isN2 || isN3
+            ? apiRequest<{ absences: TeacherAbsenceAlertItem[] }>(
+                '/rattrapages/teacher-absences'
+              ).catch(() => ({
+                absences: [],
+              }))
+            : Promise.resolve({ absences: [] }),
           isN1 || isN2 || isN3
             ? apiRequest<EdtStatsResponse>('/edt/stats').catch(() => null)
             : Promise.resolve(null),
@@ -143,6 +155,7 @@ export function M1TimetablePanel({
         setEdts(list);
         setMeta(metaRes);
         setDemandes(ratRes.demandes ?? []);
+        setTeacherAbsences(teacherAbsRes.absences ?? []);
         setStats(statsRes);
         setSelectedEdtId((prev) => {
           if ((isTeacher || isStudent) && prev === 'ALL' && list.length > 0) return 'ALL';
@@ -586,16 +599,32 @@ export function M1TimetablePanel({
   return (
     <section
       dir={dir}
-      className="timetable-print-sheet w-full min-w-0 space-y-4 rounded-3xl border border-[#E5E5EA] bg-white p-4 sm:p-6 print:space-y-1.5 print:rounded-none print:border-none print:p-0"
+      className="timetable-print-sheet w-full min-w-0 space-y-4 rounded-3xl border border-[#E5E5EA] bg-white p-4 sm:p-6 print:flex print:min-h-[190mm] print:flex-col print:space-y-0 print:rounded-none print:border-none print:p-0"
     >
       {/* Official UBMA Print Header */}
-      <div className="hidden items-center justify-between gap-3 border-b-2 border-[#1D1D1F] pb-2 print:flex">
-        <Image src="/ubma-logo.png" alt="UBMA" width={64} height={64} unoptimized className="h-11 w-11 object-contain" />
-        <div className="min-w-0 flex-1 text-center">
+      <div
+        dir="ltr"
+        className="hidden items-center justify-between gap-4 print:flex"
+      >
+        <div className="flex shrink-0 items-center">
+          <Image
+            src="/ubma-logo.png"
+            alt="UBMA"
+            width={80}
+            height={80}
+            priority
+            unoptimized
+            className="h-[72px] w-[72px] object-contain"
+          />
+        </div>
+        <div dir={dir} className="min-w-0 flex-1 text-center">
           <div className="text-[10px] font-bold leading-tight text-[#1D1D1F]">{labels.printUniName}</div>
           <div className="text-[9.5px] font-medium leading-tight text-[#6E6E73]">
-            {labels.printFacultyPrefix}
-            {printEdt?.departement_nom ? ` · ${printEdt.departement_nom}` : ''}
+            {formatPrintFacultyAndDepartment(
+              lang,
+              printEdt?.departement_nom,
+              printEdt?.departement_code
+            )}
           </div>
           <h1 className="mt-0.5 text-sm font-extrabold leading-tight text-[#1D1D1F]">{labels.printDocTitle}</h1>
           <div className="mt-1 inline-flex flex-wrap items-center justify-center gap-2 rounded-full border border-[#D1D5DB] px-3 py-0.5 text-[10px] font-semibold">
@@ -612,7 +641,9 @@ export function M1TimetablePanel({
             </span>
           </div>
         </div>
-        <Image src="/faculties/technology.png" alt="FSI" width={64} height={64} unoptimized className="h-11 w-11 object-contain" />
+        <div className="flex shrink-0 items-center">
+          <IttarMark className="h-[72px] w-[72px]" />
+        </div>
       </div>
 
       {/* Minimal Header */}
@@ -902,50 +933,66 @@ export function M1TimetablePanel({
       )}
 
       {/* Active View: Week Grid */}
-      <TimetableGrid
-        seances={visibleSeances}
-        slots={gridSlots}
-        edt={selectedEdt}
-        meta={meta}
-        labels={labels}
-        editable={studioEditable}
-        isDepartmentHead={isN1}
-        isTeacher={isTeacher}
-        mutatingId={mutatingId}
-        pendingRattrapages={selectedEdtPendingRattrapages}
-        canDecideRattrapage={isN1}
-        decidingRattrapageId={decidingRattrapageId}
-        onDecideRattrapage={(id, statut) => void handleDecideRattrapage(id, statut)}
-        onCellAdd={(day, slot) => setWizardTarget({ day, slot })}
-        onCancelSeance={(id) => void handleCancelSeance(id)}
-        onRequestRattrapage={(s) => setRattrapageSeance(s)}
-        onOpenAttendance={(s) => onOpenAttendance?.(s.id)}
-        onMoveSeance={(id, day, slot) => void handleMoveSeance(id, day, slot)}
-        onSwapSeances={(srcId, dstId) => void handleSwapSeances(srcId, dstId)}
-        onSeanceUpdated={(_updated, warning) => {
-          if (warning) {
-            setBanner({ variant: 'warning', message: warning });
-          } else {
-            setBanner({ variant: 'success', message: labels.save });
-          }
-          triggerRefresh();
-          onDataChanged?.();
-        }}
-        onError={showError}
-      />
-
-      {/* W4 Rattrapage Queue */}
-      {(isN1 || isTeacher || isN2 || isN3) && (
-        <RattrapageQueue
-          demandes={demandes}
-          canDecide={isN1}
+      <div className="w-full print:my-auto print:pt-2">
+        <TimetableGrid
+          seances={visibleSeances}
+          slots={gridSlots}
+          edt={selectedEdt}
+          meta={meta}
           labels={labels}
-          onUpdated={() => {
+          editable={studioEditable}
+          isDepartmentHead={isN1}
+          isTeacher={isTeacher}
+          mutatingId={mutatingId}
+          pendingRattrapages={selectedEdtPendingRattrapages}
+          canDecideRattrapage={isN1}
+          decidingRattrapageId={decidingRattrapageId}
+          onDecideRattrapage={(id, statut) => void handleDecideRattrapage(id, statut)}
+          onCellAdd={(day, slot) => setWizardTarget({ day, slot })}
+          onCancelSeance={(id) => void handleCancelSeance(id)}
+          onRequestRattrapage={(s) => setRattrapageSeance(s)}
+          onOpenAttendance={(s) => onOpenAttendance?.(s.id)}
+          onMoveSeance={(id, day, slot) => void handleMoveSeance(id, day, slot)}
+          onSwapSeances={(srcId, dstId) => void handleSwapSeances(srcId, dstId)}
+          onSeanceUpdated={(_updated, warning) => {
+            if (warning) {
+              setBanner({ variant: 'warning', message: warning });
+            } else {
+              setBanner({ variant: 'success', message: labels.save });
+            }
             triggerRefresh();
             onDataChanged?.();
           }}
           onError={showError}
         />
+      </div>
+
+      {/* Auto-Detected Teacher Absences + W4 Rattrapage Queue */}
+      {(isN1 || isTeacher || isN2 || isN3) && (
+        <div className="space-y-4 print:hidden">
+          <TeacherAbsenceAlertsCard
+            absences={teacherAbsences}
+            seances={seances}
+            isN1={isN1}
+            isTeacher={isTeacher}
+            onUpdated={() => {
+              triggerRefresh();
+              onDataChanged?.();
+            }}
+            onRequestRattrapage={(s) => setRattrapageSeance(s)}
+            onError={showError}
+          />
+          <RattrapageQueue
+            demandes={demandes}
+            canDecide={isN1}
+            labels={labels}
+            onUpdated={() => {
+              triggerRefresh();
+              onDataChanged?.();
+            }}
+            onError={showError}
+          />
+        </div>
       )}
 
       {/* Guided Creation Wizard (N1) */}

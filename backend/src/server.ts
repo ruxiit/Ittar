@@ -1,6 +1,7 @@
 import config from '../config/index.js';
 import { isSupabaseConfigured } from '../config/supabase.js';
 import app from './app.js';
+import { startTeacherAbsenceScheduler } from './services/teacher-absence.service.js';
 
 const { port, name, env } = config.app;
 
@@ -11,4 +12,5 @@ app.listen(port, () => {
       '[Supabase] Placeholder credentials detected. Update backend/config/index.ts to connect to Supabase.'
     );
   }
+  startTeacherAbsenceScheduler();
 });

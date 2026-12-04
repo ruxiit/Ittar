@@ -18,6 +18,10 @@ import {
   isTeacherCompatibleWithModule,
 } from '../services/conflict-engine.service.js';
 import { checkRoomAvailability } from '../services/r13.service.js';
+import {
+  detectTeacherAbsences,
+  linkRattrapageToTeacherAbsence,
+} from '../services/teacher-absence.service.js';
 import { loadTimetableContext } from '../services/timetable-data.service.js';
 import {
   getSeanceEdtId,
@@ -466,6 +470,8 @@ router.post(
         store.demandes_rattrapage.push(entry);
       }
 
+      linkRattrapageToTeacherAbsence(seance_origine_id);
+
       await logAudit({
         entiteType: 'DEMANDE_RATTRAPAGE',
         entiteId: entry.id,
@@ -829,6 +835,188 @@ router.patch(
       }
 
       return res.json({ demande, seance: createdSeance });
+    } catch (err) {
+      return next(err);
+    }
+  }
+);
+
+function enrichTeacherAbsenceSignals(
+  signals: typeof store.teacher_absences,
+  ctx: Awaited<ReturnType<typeof loadTimetableContext>>
+) {
+  const seanceMap = new Map(ctx.seances.map((s) => [s.id, s]));
+  return signals.map((sig) => {
+    const seance = seanceMap.get(sig.seance_id);
+    const mod = ctx.maps.modules.get(sig.module_id);
+    const teacher = ctx.maps.utilisateurs.get(sig.enseignant_id);
+    const grp = seance?.groupe_id ? ctx.maps.groupes.get(seance.groupe_id) : undefined;
+    const sec = seance ? ctx.maps.sections.get(seance.section_id) : undefined;
+    const dept = ctx.departements.find((d) => d.id === sig.departement_id);
+    const resolver = sig.resolu_par ? ctx.maps.utilisateurs.get(sig.resolu_par) : undefined;
+
+    return {
+      ...sig,
+      enseignant_nom: teacher?.nom_complet ?? 'Enseignant',
+      module_code: mod?.code ?? 'MODULE',
+      module_nom: mod?.nom ?? mod?.intitule ?? mod?.code ?? 'Module',
+      seance_type: seance?.type ?? 'CM',
+      groupe_code: grp?.code ?? null,
+      section_code: sec?.code ?? null,
+      departement_nom: dept?.nom ?? null,
+      resolu_par_nom: resolver?.nom_complet ?? null,
+    };
+  });
+}
+
+function filterSignalsByRole(
+  signals: typeof store.teacher_absences,
+  user: NonNullable<Request['user']>,
+  ctx: Awaited<ReturnType<typeof loadTimetableContext>>
+) {
+  const deptMap = new Map(ctx.departements.map((d) => [d.id, d]));
+  return signals.filter((sig) => {
+    if (user.role === ROLES.A2_ENSEIGNANT) return sig.enseignant_id === user.id;
+    if (user.role === ROLES.N1_CHEF_DEPT) {
+      return !user.departement_id || !sig.departement_id || sig.departement_id === user.departement_id;
+    }
+    if (user.role === ROLES.N2_DOYEN && user.faculte_id) {
+      const dept = deptMap.get(sig.departement_id);
+      return !dept || dept.faculte_id === user.faculte_id;
+    }
+    return true;
+  });
+}
+
+/**
+ * GET /api/rattrapages/teacher-absences
+ * Runs automatic elapsed-session absence detection and returns RBAC-scoped teacher absence alerts.
+ */
+router.get(
+  '/teacher-absences',
+  authenticateJWT,
+  requireRole(ROLES.A2_ENSEIGNANT, ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN, ROLES.N3_RECTORAT),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const [sweep, ctx] = await Promise.all([detectTeacherAbsences(), loadTimetableContext()]);
+      const scoped = filterSignalsByRole(sweep.signals, req.user!, ctx);
+      const absences = enrichTeacherAbsenceSignals(scoped, ctx);
+      return res.json({
+        count: absences.length,
+        newlyDetectedCount: sweep.newlyDetectedCount,
+        absences,
+      });
+    } catch (err) {
+      return next(err);
+    }
+  }
+);
+
+/**
+ * POST /api/rattrapages/teacher-absences/scan
+ * Triggers an on-demand automatic teacher absence detection sweep.
+ */
+router.post(
+  '/teacher-absences/scan',
+  authenticateJWT,
+  requireRole(ROLES.A2_ENSEIGNANT, ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN, ROLES.N3_RECTORAT),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const rawRef = (req.body as { referenceNow?: unknown } | undefined)?.referenceNow;
+      const refDate =
+        typeof rawRef === 'string' && rawRef.trim() && !Number.isNaN(Date.parse(rawRef))
+          ? new Date(rawRef)
+          : new Date();
+
+      const [sweep, ctx] = await Promise.all([detectTeacherAbsences(refDate), loadTimetableContext()]);
+      const scoped = filterSignalsByRole(sweep.signals, req.user!, ctx);
+      const absences = enrichTeacherAbsenceSignals(scoped, ctx);
+      return res.json({
+        scannedCount: sweep.scannedCount,
+        newlyDetectedCount: sweep.newlyDetectedCount,
+        count: absences.length,
+        absences,
+      });
+    } catch (err) {
+      return next(err);
+    }
+  }
+);
+
+/**
+ * PATCH /api/rattrapages/teacher-absences/:occurrenceId/resolve
+ * N1_CHEF_DEPT justifies or closes an auto-detected teacher absence alert.
+ */
+router.patch(
+  '/teacher-absences/:occurrenceId/resolve',
+  authenticateJWT,
+  requireRole(ROLES.N1_CHEF_DEPT),
+  async (req: Request<{ occurrenceId: string }>, res: Response, next: NextFunction) => {
+    try {
+      const { occurrenceId } = req.params;
+      const body = (req.body ?? {}) as { statut?: unknown; motif_resolution?: unknown };
+      const rawStatut = typeof body.statut === 'string' ? body.statut.trim().toUpperCase() : 'JUSTIFIE';
+      if (rawStatut !== 'JUSTIFIE' && rawStatut !== 'CLOTURE') {
+        return res.status(400).json({
+          error: "statut doit être 'JUSTIFIE' ou 'CLOTURE'",
+        });
+      }
+      const motifResolution =
+        typeof body.motif_resolution === 'string' && body.motif_resolution.trim()
+          ? body.motif_resolution.trim()
+          : rawStatut === 'JUSTIFIE'
+            ? 'Absence justifiée auprès du département'
+            : 'Signalement clôturé par le Chef de Département';
+
+      const signal = store.teacher_absences.find((t) => t.occurrence_id === occurrenceId);
+      if (!signal) {
+        return res.status(404).json({
+          error: `Signalement d'absence pour l'occurrence '${occurrenceId}' introuvable`,
+        });
+      }
+
+      if (
+        req.user!.departement_id &&
+        signal.departement_id &&
+        signal.departement_id !== req.user!.departement_id
+      ) {
+        return res.status(403).json({
+          error: 'Accès refusé : ce signalement appartient à un autre département',
+        });
+      }
+
+      const nowIso = new Date().toISOString();
+      signal.statut = rawStatut;
+      signal.motif_resolution = motifResolution;
+      signal.resolu_par = req.user!.id;
+      signal.resolved_at = nowIso;
+
+      await logAudit({
+        entiteType: 'TEACHER_ABSENCE',
+        entiteId: signal.id,
+        action: 'RESOLVE_TEACHER_ABSENCE',
+        acteurId: req.user!.id,
+        details: {
+          occurrence_id: occurrenceId,
+          seance_id: signal.seance_id,
+          statut: rawStatut,
+          motif_resolution: motifResolution,
+        },
+      });
+
+      await createNotif({
+        destinataire_id: signal.enseignant_id,
+        titre: `Absence séance du ${signal.date_seance} traitée`,
+        message: `Le Chef de Département a marqué votre absence (${signal.creneau_horaire}) comme ${rawStatut === 'JUSTIFIE' ? 'justifiée' : 'clôturée'} : ${motifResolution}.`,
+        type: 'TEACHER_ABSENCE',
+        severite: 'INFO',
+        metadata: { occurrence_id: occurrenceId, statut: rawStatut },
+      });
+
+      const ctx = await loadTimetableContext();
+      return res.json({
+        absence: enrichTeacherAbsenceSignals([signal], ctx)[0],
+      });
     } catch (err) {
       return next(err);
     }

@@ -8,6 +8,7 @@ import {
   AlertTriangle,
   Check,
   CheckCircle2,
+  ChevronDown,
   Clock,
   Copy,
   Download,
@@ -322,12 +323,11 @@ interface LocalizedCopy {
   selectOccurrenceLabel: string;
   noTeacherSeances: string;
   qrCardTitle: string;
-  qrActiveBadge: string;
-  qrIdleBadge: string;
   qrAutoHint: string;
   qrCountdownLabel: string;
   startQrBtn: string;
   stopQrBtn: string;
+  startSessionBtn: string;
   finalizeBtn: string;
   finalizeSuccessMsg: string;
   qrWaitingText: string;
@@ -460,12 +460,11 @@ const COPY: Record<Lang, LocalizedCopy> = {
     selectOccurrenceLabel: 'تاريخ الحصة',
     noTeacherSeances: 'لا توجد حصص مسندة إليك حالياً.',
     qrCardTitle: 'رمز الحضور السريع',
-    qrActiveBadge: 'نشط · يتجدد تلقائياً',
-    qrIdleBadge: 'متوقف',
     qrAutoHint: 'يتغير الرمز دورياً ومع كل عملية مسح ناجحة.',
     qrCountdownLabel: 'التجديد خلال',
     startQrBtn: 'بدء رمز QR',
     stopQrBtn: 'إيقاف QR',
+    startSessionBtn: 'بدء الحصة',
     finalizeBtn: 'إنهاء الحصة وتسجيل الغياب',
     finalizeSuccessMsg: 'تم إغلاق النداء وتسجيل غياب الطلبة غير المسجّلين تلقائياً.',
     qrWaitingText: 'اضغط على «بدء رمز QR» لعرض الرمز للطلبة.',
@@ -487,9 +486,9 @@ const COPY: Record<Lang, LocalizedCopy> = {
     attendanceMetricsLabel: 'المواظبة',
     absencesShort: 'غير مبرر',
     presencesShort: 'حضور',
-    totalAbsShort: 'إجمالي /5',
-    unjustifiedShortLabel: 'غيابات غير مبررة',
-    totalAbsLabel: 'إجمالي الغيابات (مبرر + غير مبرر)',
+    totalAbsShort: 'في المقياس /5',
+    unjustifiedShortLabel: 'غير مبرر في المقياس',
+    totalAbsLabel: 'غيابات المقياس (مبرر + غير مبرر)',
     justifiedCountLabel: 'مبرر',
     studentTabScan: 'مسح QR',
     studentTabStats: 'رصيد غياباتي',
@@ -504,7 +503,7 @@ const COPY: Record<Lang, LocalizedCopy> = {
     scanSuccessTitle: 'تم تسجيل حضورك بنجاح',
     scanForbiddenTitle: 'تم رفض التسجيل',
     scanErrorTitle: 'تعذّر التحقق من الرمز',
-    statsTitle: 'عداد الغيابات حسب المقياس (3 غير مبرر · 5 إجمالي)',
+    statsTitle: 'عداد الغيابات لكل مقياس على حدة (3 غير مبرر · 5 في المقياس)',
     statsEmpty: 'لا توجد إحصائيات غياب مسجلة بعد.',
     absencesFraction: 'غياب',
     thresholdLabel: 'الحد المسموح',
@@ -551,8 +550,8 @@ const COPY: Record<Lang, LocalizedCopy> = {
     statusPending: 'قيد المراجعة',
     statusAccepted: 'مقبول',
     statusRejected: 'مرفوض',
-    thresholdConfigTitle: 'القاعدة الجامعية للغيابات والإحالة',
-    thresholdConfigDesc: 'يُحال الطالب تلقائياً إلى رئيس القسم عند بلوغ 3 غيابات غير مبررة أو 5 غيابات إجمالاً في المقياس؛ وفي حال عدم قبول التبريرات يُرفع الملف للعميد للمصادقة على الإقصاء أو الرفض.',
+    thresholdConfigTitle: 'القاعدة الجامعية للغيابات والإحالة (لكل مقياس)',
+    thresholdConfigDesc: 'لكل مقياس رصيده المستقل: يُحال الطالب إلى رئيس القسم عند بلوغ 3 غيابات غير مبررة أو 5 غيابات (مبررة + غير مبررة) في نفس المقياس؛ وفي حال عدم قبول التبريرات يُرفع الملف للعميد للمصادقة على الإقصاء أو الرفض.',
     saveThresholdBtn: 'حفظ',
     thresholdSavedMsg: 'تم تحديث حدود الغياب.',
     juryExportTitle: 'تقرير المواظبة للجنة المداولات والمزامنة',
@@ -564,7 +563,7 @@ const COPY: Record<Lang, LocalizedCopy> = {
     exportCsvBtn: 'تصدير CSV',
     syncProgresBtn: 'مزامنة الغيابات مع PROGRES',
     syncProgresResult: 'نتيجة مزامنة PROGRES',
-    flaggedTitle: 'الطلبة المحالون (بلوغ حد 3 غير مبررة أو 5 إجمالاً)',
+    flaggedTitle: 'الطلبة المحالون (3 غير مبررة أو 5 في المقياس)',
     flaggedEmpty: 'لا يوجد طلبة بلغوا حد الإحالة حالياً.',
     govTitle: 'متابعة المواظبة والغيابات (للقراءة فقط)',
     govSubtitle: 'معاينة عدادات الغياب حسب المقاييس وتصدير تقارير الأفواج.',
@@ -594,12 +593,11 @@ const COPY: Record<Lang, LocalizedCopy> = {
     selectOccurrenceLabel: 'Date de séance',
     noTeacherSeances: 'Aucune séance assignée à cet enseignant.',
     qrCardTitle: 'QR Code de présence',
-    qrActiveBadge: 'Actif · Rotation auto',
-    qrIdleBadge: 'Inactif',
     qrAutoHint: 'Change périodiquement et immédiatement après chaque scan validé.',
     qrCountdownLabel: 'Rotation dans',
     startQrBtn: 'Démarrer le QR',
     stopQrBtn: 'Arrêter le QR',
+    startSessionBtn: 'Démarrer la séance',
     finalizeBtn: 'Clôturer & marquer absents',
     finalizeSuccessMsg: 'Appel clôturé : les étudiants non pointés ont été marqués ABSENT.',
     qrWaitingText: 'Cliquez sur « Démarrer le QR » pour afficher le code aux étudiants.',
@@ -621,9 +619,9 @@ const COPY: Record<Lang, LocalizedCopy> = {
     attendanceMetricsLabel: 'Assiduité',
     absencesShort: 'NJ /3',
     presencesShort: 'prés.',
-    totalAbsShort: 'Tot /5',
-    unjustifiedShortLabel: 'Absences non justifiées',
-    totalAbsLabel: 'Total absences (just. + NJ)',
+    totalAbsShort: 'Module /5',
+    unjustifiedShortLabel: 'Absences non justifiées (module)',
+    totalAbsLabel: 'Absences du module (just. + NJ)',
     justifiedCountLabel: 'just.',
     studentTabScan: 'Scanner QR',
     studentTabStats: 'Compteurs d’absences',
@@ -728,12 +726,11 @@ const COPY: Record<Lang, LocalizedCopy> = {
     selectOccurrenceLabel: 'Session Date',
     noTeacherSeances: 'No sessions assigned to this instructor.',
     qrCardTitle: 'Check-In QR Code',
-    qrActiveBadge: 'Live · Auto-rotating',
-    qrIdleBadge: 'Stopped',
     qrAutoHint: 'Rotates periodically and immediately after each student check-in.',
     qrCountdownLabel: 'Next rotation',
     startQrBtn: 'Start QR',
     stopQrBtn: 'Stop QR',
+    startSessionBtn: 'Start Session',
     finalizeBtn: 'End Session & Mark Absent',
     finalizeSuccessMsg: 'Session finalized: unmarked students have been marked ABSENT.',
     qrWaitingText: 'Click "Start QR" to display the rotating check-in code.',
@@ -755,9 +752,9 @@ const COPY: Record<Lang, LocalizedCopy> = {
     attendanceMetricsLabel: 'Attendance',
     absencesShort: 'Unexc. /3',
     presencesShort: 'Pres.',
-    totalAbsShort: 'Tot /5',
-    unjustifiedShortLabel: 'Unjustified absences',
-    totalAbsLabel: 'Total absences (excused + unexc.)',
+    totalAbsShort: 'Module /5',
+    unjustifiedShortLabel: 'Unjustified in module',
+    totalAbsLabel: 'Module absences (excused + unexc.)',
     justifiedCountLabel: 'excused',
     studentTabScan: 'Scan QR',
     studentTabStats: 'Absence Counters',
@@ -942,6 +939,24 @@ function getErrorMessage(err: unknown, fallback: string): string {
   return fallback;
 }
 
+const JUSTIF_STEP_LABELS: Record<Lang, Record<string, string>> = {
+  ar: {
+    DEPOSE: 'تم إيداع المبرر',
+    REVUE_N1: 'مراجعة رئيس القسم',
+    CLOTURE: 'تحديث رصيد الغيابات',
+  },
+  fr: {
+    DEPOSE: 'Justificatif déposé',
+    REVUE_N1: 'Validation Chef Dépt',
+    CLOTURE: 'Mise à jour compteurs',
+  },
+  en: {
+    DEPOSE: 'Justification Submitted',
+    REVUE_N1: 'Dept Head Review',
+    CLOTURE: 'Absence Counters Updated',
+  },
+};
+
 function JustificationTimeline({
   steps,
   title,
@@ -954,58 +969,75 @@ function JustificationTimeline({
   if (!steps || steps.length === 0) return null;
 
   return (
-    <div className="mt-3 rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7]/70 p-3">
-      <p className="mb-2.5 text-[11px] font-semibold uppercase tracking-wide text-[#6E6E73]">
+    <div className="mt-3.5 border-t border-[#F0F0F5] pt-3">
+      <p className="mb-3 text-[10px] font-semibold uppercase tracking-wider text-[#6E6E73]">
         {title}
       </p>
-      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3 sm:gap-0">
         {steps.map((step, idx) => {
           const isCompleted = step.status === 'completed';
           const isCurrent = step.status === 'current';
           const isRejected = step.status === 'rejected';
+          const isLast = idx === steps.length - 1;
 
           const dotStyle = isCompleted
-            ? 'border-[#00752E] bg-[#00752E] text-white'
+            ? 'bg-[#22C55E] text-white'
             : isRejected
-              ? 'border-[#DC220B] bg-[#DC220B] text-white'
+              ? 'bg-[#DC220B] text-white'
               : isCurrent
-                ? 'border-[#D97706] bg-[#FEF3C7] text-[#D97706]'
-                : 'border-[#E5E5EA] bg-[#FFFFFF] text-[#6E6E73]';
+                ? 'bg-[#E5E5EA] text-[#1D1D1F]'
+                : 'bg-[#E5E5EA]/70 text-[#8E8E93]';
 
-          const cardStyle = isCompleted
-            ? 'border-[#00752E]/25 bg-[#EAF6EE]/55'
+          const lineColor = isCompleted
+            ? 'bg-[#22C55E]/40'
             : isRejected
-              ? 'border-[#DC220B]/25 bg-[#FDECEB]/65'
-              : isCurrent
-                ? 'border-[#D97706]/30 bg-[#FEF3C7]/45'
-                : 'border-[#E5E5EA] bg-[#FFFFFF]';
+              ? 'bg-[#DC220B]/30'
+              : 'bg-[#E5E5EA]';
+
+          const localizedLabel = JUSTIF_STEP_LABELS[lang]?.[step.step] ?? step.label;
 
           return (
-            <div key={`${step.step}-${idx}`} className={`rounded-xl border p-2.5 ${cardStyle}`}>
-              <div className="flex items-center gap-2">
+            <div key={`${step.step}-${idx}`} className="flex flex-col">
+              {/* Node + Horizontal Connector Line */}
+              <div className="flex items-center">
                 <span
-                  className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-[11px] font-bold font-mono ${dotStyle}`}
+                  className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${dotStyle}`}
                 >
                   {isCompleted ? (
-                    <Check className="h-3.5 w-3.5" />
+                    <Check className="h-3.5 w-3.5 stroke-[2.5]" />
                   ) : isRejected ? (
-                    <XCircle className="h-3.5 w-3.5" />
+                    <XCircle className="h-3.5 w-3.5 stroke-[2.2]" />
                   ) : isCurrent ? (
-                    <Clock className="h-3.5 w-3.5" />
+                    <FileText className="h-3.5 w-3.5" />
                   ) : (
-                    idx + 1
+                    <Clock className="h-3.5 w-3.5" />
                   )}
                 </span>
-                <span className="min-w-0 flex-1 truncate text-xs font-semibold text-[#1D1D1F]">
-                  {step.label}
-                </span>
+                {!isLast && (
+                  <div className={`hidden h-[1.5px] flex-1 mx-2 rounded-full sm:block ${lineColor}`} />
+                )}
               </div>
-              <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1 text-[11px] text-[#6E6E73]">
-                <span className="font-mono">
+
+              {/* Clean Borderless Text Stack Under Node */}
+              <div className="mt-2 sm:pe-3">
+                <div className="text-[11px] font-normal text-[#6E6E73]">
                   {step.date ? formatDateShort(step.date, lang) : '—'}
-                </span>
-                {step.actor && (
-                  <span className="truncate font-medium text-[#1D1D1F]">{step.actor}</span>
+                </div>
+                <div className="mt-0.5 text-xs font-bold leading-snug text-[#1D1D1F]">
+                  {localizedLabel}
+                </div>
+                {step.actor && step.step !== 'REVUE_N1' && (
+                  <div
+                    className={`mt-0.5 truncate text-[11px] font-medium ${
+                      isRejected
+                        ? 'text-[#DC220B]'
+                        : isCompleted
+                          ? 'text-[#2563EB]'
+                          : 'text-[#6E6E73]'
+                    }`}
+                  >
+                    {step.actor}
+                  </div>
                 )}
               </div>
             </div>
@@ -1055,6 +1087,7 @@ export function M2AttendancePanel({
   const [rosterFilter, setRosterFilter] = useState<RosterFilter>('ALL');
   const [rowBusyId, setRowBusyId] = useState<string | null>(null);
   const [finalizeBusy, setFinalizeBusy] = useState<boolean>(false);
+  const [sessionStarted, setSessionStarted] = useState<boolean>(false);
   const [teacherActionMsg, setTeacherActionMsg] = useState<string | null>(null);
 
   // Teacher QR states
@@ -1100,6 +1133,9 @@ export function M2AttendancePanel({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Chef queue & threshold states
+  const [expandedJustifIds, setExpandedJustifIds] = useState<Record<string, boolean>>({});
+  const toggleJustifExpanded = (id: string) =>
+    setExpandedJustifIds((prev) => ({ ...prev, [id]: !prev[id] }));
   const [justifFilter, setJustifFilter] = useState<JustifFilter>('ALL');
   const [decisionNotes, setDecisionNotes] = useState<Record<string, string>>({});
   const [decisionBusyId, setDecisionBusyId] = useState<string | null>(null);
@@ -1189,6 +1225,7 @@ export function M2AttendancePanel({
   );
 
   useEffect(() => {
+    setSessionStarted(false);
     let cancelled = false;
     async function init() {
       if (cancelled) return;
@@ -1309,6 +1346,7 @@ export function M2AttendancePanel({
         setQrFetchedAtMs(Date.now());
         setNowMs(Date.now());
         setQrActive(true);
+        setSessionStarted(true);
         setQrError(null);
         if (selected) {
           const target = selected.groupe_code
@@ -1416,19 +1454,46 @@ export function M2AttendancePanel({
   const progressPct = Math.round((remainingSeconds / windowSeconds) * 100);
 
   // Teacher QR & Roster Actions
-  async function handleStartQr(overrideOccId?: string) {
+  async function handleStartQr(resetRoster = false, overrideOccId?: string) {
     if (!activeSeanceId) return;
-    const targetOccId = overrideOccId ?? selectedOccId;
     setQrBusy(true);
     setQrError(null);
     setTeacherActionMsg(null);
     setCopiedQrLink(false);
+    if (resetRoster) {
+      setLiveCheckedIn([]);
+      setRoster((prev) =>
+        prev
+          ? {
+              ...prev,
+              students: prev.students.map((s) => ({
+                ...s,
+                statut: 'PENDING',
+                mode: null,
+                mode_saisie: null,
+                horodatage: null,
+              })),
+              summary: {
+                total: prev.summary.total,
+                present: 0,
+                absent: 0,
+                justified: 0,
+                pending: prev.summary.total,
+              },
+            }
+          : prev
+      );
+    }
     try {
+      const occId = overrideOccId ?? (selectedOccId || roster?.occurrence_id || undefined);
       const res = await apiRequest<QrSessionResponse>(
         `/seances/${activeSeanceId}/qr/start`,
         {
           method: 'POST',
-          body: JSON.stringify(targetOccId ? { occurrence_id: targetOccId } : {}),
+          body: JSON.stringify({
+            ...(occId ? { occurrence_id: occId } : {}),
+            ...(resetRoster ? { reset_roster: true } : {}),
+          }),
         }
       );
       setQrData(res.qr);
@@ -1453,7 +1518,7 @@ export function M2AttendancePanel({
         saveActiveDemoQr(cache);
         setDemoQrCache(cache);
       }
-      await loadRoster(activeSeanceId, (res.occurrence_id ?? targetOccId) || undefined);
+      await loadRoster(activeSeanceId, (res.occurrence_id ?? occId) || undefined);
       onDataChangedRef.current?.();
     } catch (err: unknown) {
       setQrError(getErrorMessage(err, 'Unable to start QR session.'));
@@ -1501,6 +1566,7 @@ export function M2AttendancePanel({
       });
       setQrActive(false);
       setQrData(null);
+      setSessionStarted(false);
       setCopiedQrLink(false);
       clearActiveDemoQr();
       setDemoQrCache(null);
@@ -2013,18 +2079,49 @@ export function M2AttendancePanel({
                 </h2>
                 <p className="mt-0.5 text-xs text-[#6E6E73]">{copy.teacherSubtitle}</p>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  void loadAllData(true);
-                  if (activeSeanceId) void loadRoster(activeSeanceId, selectedOccId || undefined);
-                }}
-                disabled={refreshing}
-                className="inline-flex items-center gap-1.5 rounded-full border border-[#E5E5EA] bg-[#F5F5F7] px-3.5 py-1.5 text-xs font-semibold text-[#1D1D1F] hover:bg-[#E5E5EA]/60 cursor-pointer"
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-                <span>{copy.refreshBtn}</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {activeSeanceObj &&
+                  (!sessionStarted ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSessionStarted(true);
+                        void handleStartQr(true);
+                      }}
+                      disabled={qrBusy || finalizeBusy}
+                      className="inline-flex items-center gap-1.5 rounded-full bg-[#00752E] px-4 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#005C24] disabled:opacity-60 cursor-pointer"
+                    >
+                      <Play className="h-3.5 w-3.5" />
+                      <span>{copy.startSessionBtn}</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => void handleFinalizeSession()}
+                      disabled={finalizeBusy || qrBusy}
+                      className="inline-flex items-center gap-1.5 rounded-full bg-[#00752E] px-4 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#005C24] disabled:opacity-60 cursor-pointer"
+                    >
+                      {finalizeBusy ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                      )}
+                      <span>{copy.finalizeBtn}</span>
+                    </button>
+                  ))}
+                <button
+                  type="button"
+                  onClick={() => {
+                    void loadAllData(true);
+                    if (activeSeanceId) void loadRoster(activeSeanceId, selectedOccId || undefined);
+                  }}
+                  disabled={refreshing}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[#E5E5EA] bg-[#F5F5F7] px-3.5 py-1.5 text-xs font-semibold text-[#1D1D1F] hover:bg-[#E5E5EA]/60 cursor-pointer"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+                  <span>{copy.refreshBtn}</span>
+                </button>
+              </div>
             </div>
 
             {teacherSeances.length === 0 ? (
@@ -2042,6 +2139,7 @@ export function M2AttendancePanel({
                     onChange={(e) => {
                       setSelectedSeanceId(e.target.value);
                       setSelectedOccId('');
+                      setSessionStarted(false);
                       setQrActive(false);
                       setQrData(null);
                       setLiveCheckedIn([]);
@@ -2066,11 +2164,13 @@ export function M2AttendancePanel({
                     <select
                       value={selectedOccId || roster.occurrence_id || ''}
                       onChange={(e) => {
-                        const nextOccId = e.target.value;
-                        setSelectedOccId(nextOccId);
-                        if (qrActive && activeSeanceId) {
-                          void handleStartQr(nextOccId);
-                        }
+                        setSelectedOccId(e.target.value);
+                        setSessionStarted(false);
+                        setQrActive(false);
+                        setQrData(null);
+                        setLiveCheckedIn([]);
+                        setQrError(null);
+                        setTeacherActionMsg(null);
                       }}
                       className="w-full rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7] px-3.5 py-2.5 font-mono text-xs text-[#1D1D1F] focus:border-[#00752E] focus:bg-[#FFFFFF] focus:outline-none"
                     >
@@ -2102,7 +2202,9 @@ export function M2AttendancePanel({
               )}
 
               {/* Split Bento: Pure QR on Left + Live Check-In Log on Right */}
-              <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+              {sessionStarted && (
+                <>
+                  <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
                 {/* QR Card (Physically Left in both RTL and LTR) */}
                 <section
                   className={`flex flex-col justify-between rounded-3xl border border-[#E5E5EA] bg-[#FFFFFF] p-5 shadow-[0_1px_2px_rgba(0,0,0,0.03)] lg:col-span-5 ${
@@ -2118,9 +2220,6 @@ export function M2AttendancePanel({
                         </span>
                       )}
                     </div>
-                    <StatusBadge variant={qrActive ? 'green' : 'orange'} pulse={qrActive}>
-                      {qrActive ? copy.qrActiveBadge : copy.qrIdleBadge}
-                    </StatusBadge>
                   </div>
 
                   {/* Pure QR Display (NO sessionId / token clutter) */}
@@ -2186,10 +2285,16 @@ export function M2AttendancePanel({
                       </>
                     ) : (
                       <div className="flex h-[240px] w-full max-w-[250px] flex-col items-center justify-center gap-2.5 rounded-[24px] border border-dashed border-[#E5E5EA] bg-[#F5F5F7]/70 p-6 text-center">
-                        <QrCode className="h-10 w-10 text-[#6E6E73]/70" />
-                        <p className="text-xs leading-relaxed text-[#6E6E73]">
-                          {copy.qrWaitingText}
-                        </p>
+                        {qrBusy ? (
+                          <Loader2 className="h-8 w-8 animate-spin text-[#00752E]" />
+                        ) : (
+                          <>
+                            <QrCode className="h-10 w-10 text-[#6E6E73]/70" />
+                            <p className="text-xs leading-relaxed text-[#6E6E73]">
+                              {copy.qrWaitingText}
+                            </p>
+                          </>
+                        )}
                       </div>
                     )}
 
@@ -2198,14 +2303,14 @@ export function M2AttendancePanel({
                     </p>
                   </div>
 
-                  {/* Clean Pill Action Buttons */}
-                  <div className="flex flex-col gap-2 sm:flex-row">
+                  {/* Clean Pill Action Button */}
+                  <div className="flex">
                     {!qrActive ? (
                       <button
                         type="button"
                         onClick={() => void handleStartQr()}
                         disabled={qrBusy || finalizeBusy}
-                        className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-full bg-[#00752E] px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#005C24] disabled:opacity-60 cursor-pointer"
+                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-full bg-[#00752E] px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#005C24] disabled:opacity-60 cursor-pointer"
                       >
                         {qrBusy ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -2219,7 +2324,7 @@ export function M2AttendancePanel({
                         type="button"
                         onClick={() => void handleStopQr()}
                         disabled={qrBusy || finalizeBusy}
-                        className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-full border border-[#DC220B]/25 bg-[#FDECEB] px-4 py-2.5 text-xs font-semibold text-[#DC220B] transition-colors hover:bg-[#DC220B] hover:text-white disabled:opacity-60 cursor-pointer"
+                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-full border border-[#DC220B]/25 bg-[#FDECEB] px-4 py-2.5 text-xs font-semibold text-[#DC220B] transition-colors hover:bg-[#DC220B] hover:text-white disabled:opacity-60 cursor-pointer"
                       >
                         {qrBusy ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -2229,20 +2334,6 @@ export function M2AttendancePanel({
                         <span>{copy.stopQrBtn}</span>
                       </button>
                     )}
-
-                    <button
-                      type="button"
-                      onClick={() => void handleFinalizeSession()}
-                      disabled={finalizeBusy || qrBusy}
-                      className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-full border border-[#E5E5EA] bg-[#F5F5F7] px-4 py-2.5 text-xs font-semibold text-[#1D1D1F] transition-colors hover:border-[#DC220B]/30 hover:bg-[#FDECEB] hover:text-[#DC220B] disabled:opacity-60 cursor-pointer"
-                    >
-                      {finalizeBusy ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <CheckCircle2 className="h-3.5 w-3.5" />
-                      )}
-                      <span>{copy.finalizeBtn}</span>
-                    </button>
                   </div>
                 </section>
 
@@ -2354,6 +2445,8 @@ export function M2AttendancePanel({
                 onStatusChange={handleRowStatusChange}
                 copy={copy}
               />
+                </>
+              )}
             </>
           )}
         </div>
@@ -2949,57 +3042,80 @@ export function M2AttendancePanel({
                   <p className="mt-3 text-xs text-[#6E6E73]">{copy.noJustifs}</p>
                 ) : (
                   <div className="mt-3 space-y-3">
-                    {justificatifs.map((j) => (
-                      <div
-                        key={j.id}
-                        className="rounded-2xl border border-[#E5E5EA] bg-[#FFFFFF] p-3.5"
-                      >
-                        <div className="flex flex-wrap items-start justify-between gap-2">
-                          <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="font-mono text-xs font-bold text-[#00752E]">
-                                {j.module_code}
-                              </span>
-                              <span className="text-xs font-bold text-[#1D1D1F]">
-                                {j.module_nom}
-                              </span>
-                              <span className="font-mono text-[11px] text-[#6E6E73]">
-                                {j.seance_date}
-                              </span>
+                    {justificatifs.map((j) => {
+                      const isExpanded = Boolean(expandedJustifIds[j.id]);
+                      return (
+                        <div
+                          key={j.id}
+                          role="button"
+                          tabIndex={0}
+                          aria-expanded={isExpanded}
+                          onClick={() => toggleJustifExpanded(j.id)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              toggleJustifExpanded(j.id);
+                            }
+                          }}
+                          className="rounded-2xl border border-[#E5E5EA] bg-[#FFFFFF] p-3.5 transition-colors hover:border-[#D1D1D6] cursor-pointer"
+                        >
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-mono text-xs font-bold text-[#00752E]">
+                                  {j.module_code}
+                                </span>
+                                <span className="text-xs font-bold text-[#1D1D1F]">
+                                  {j.module_nom}
+                                </span>
+                                <span className="font-mono text-[11px] text-[#6E6E73]">
+                                  {j.seance_date}
+                                </span>
+                              </div>
+                              <p className="mt-1.5 text-xs text-[#1D1D1F]">{j.motif}</p>
+                              {j.commentaire_decision && (
+                                <p className="mt-1 text-[11px] font-medium text-[#6E6E73]">
+                                  {copy.decisionCommentLabel}: {j.commentaire_decision}
+                                </p>
+                              )}
                             </div>
-                            <p className="mt-1.5 text-xs text-[#1D1D1F]">{j.motif}</p>
-                            {j.commentaire_decision && (
-                              <p className="mt-1 text-[11px] font-medium text-[#6E6E73]">
-                                {copy.decisionCommentLabel}: {j.commentaire_decision}
-                              </p>
-                            )}
+
+                            <div className="flex items-center gap-2">
+                              {j.fichier_nom && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void handleDownloadSigned(j);
+                                  }}
+                                  disabled={downloadingId === j.id}
+                                  className="inline-flex items-center gap-1 rounded-full border border-[#E5E5EA] bg-[#F5F5F7] px-2.5 py-1 text-[11px] font-semibold text-[#1D1D1F] hover:text-[#00752E] cursor-pointer"
+                                >
+                                  <Download className="h-3 w-3" />
+                                  <span className="max-w-[110px] truncate">{j.fichier_nom}</span>
+                                </button>
+                              )}
+                              <StatusBadge variant={justifBadgeVariant(j.statut)}>
+                                {justifStatusLabel(j.statut, copy)}
+                              </StatusBadge>
+                              <ChevronDown
+                                className={`h-4 w-4 shrink-0 text-[#6E6E73] transition-transform duration-200 ${
+                                  isExpanded ? 'rotate-180' : ''
+                                }`}
+                              />
+                            </div>
                           </div>
 
-                          <div className="flex items-center gap-2">
-                            {j.fichier_nom && (
-                              <button
-                                type="button"
-                                onClick={() => void handleDownloadSigned(j)}
-                                disabled={downloadingId === j.id}
-                                className="inline-flex items-center gap-1 rounded-full border border-[#E5E5EA] bg-[#F5F5F7] px-2.5 py-1 text-[11px] font-semibold text-[#1D1D1F] hover:text-[#00752E] cursor-pointer"
-                              >
-                                <Download className="h-3 w-3" />
-                                <span className="max-w-[110px] truncate">{j.fichier_nom}</span>
-                              </button>
-                            )}
-                            <StatusBadge variant={justifBadgeVariant(j.statut)}>
-                              {justifStatusLabel(j.statut, copy)}
-                            </StatusBadge>
-                          </div>
+                          {isExpanded && (
+                            <JustificationTimeline
+                              steps={j.timeline}
+                              title={copy.timelineTitle}
+                              lang={lang}
+                            />
+                          )}
                         </div>
-
-                        <JustificationTimeline
-                          steps={j.timeline}
-                          title={copy.timelineTitle}
-                          lang={lang}
-                        />
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </section>
@@ -3106,11 +3222,22 @@ export function M2AttendancePanel({
                   {filteredChefJustifs.map((j) => {
                     const isPending = j.statut === 'EN_ATTENTE';
                     const isBusy = decisionBusyId === j.id;
+                    const isExpanded = Boolean(expandedJustifIds[j.id]);
 
                     return (
                       <div
                         key={j.id}
-                        className="rounded-2xl border border-[#E5E5EA] bg-[#FFFFFF] p-4"
+                        role="button"
+                        tabIndex={0}
+                        aria-expanded={isExpanded}
+                        onClick={() => toggleJustifExpanded(j.id)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            toggleJustifExpanded(j.id);
+                          }
+                        }}
+                        className="rounded-2xl border border-[#E5E5EA] bg-[#FFFFFF] p-4 transition-colors hover:border-[#D1D1D6] cursor-pointer"
                       >
                         <div className="flex flex-wrap items-start justify-between gap-3">
                           <div className="min-w-0 flex-1">
@@ -3133,41 +3260,49 @@ export function M2AttendancePanel({
                             )}
                           </div>
 
-                          <StatusBadge variant={justifBadgeVariant(j.statut)}>
-                            {justifStatusLabel(j.statut, copy)}
-                          </StatusBadge>
+                          <div className="flex items-center gap-2">
+                            {j.fichier_nom && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void handleDownloadSigned(j);
+                                }}
+                                disabled={downloadingId === j.id}
+                                className="inline-flex items-center gap-1.5 rounded-full border border-[#E5E5EA] bg-[#F5F5F7] px-2.5 py-1 text-[11px] font-semibold text-[#1D1D1F] transition-colors hover:border-[#00752E]/40 hover:text-[#00752E] cursor-pointer"
+                              >
+                                <Download className="h-3 w-3" />
+                                <span>
+                                  {downloadingId === j.id
+                                    ? copy.downloadingBtn
+                                    : copy.downloadSignedBtn}
+                                </span>
+                              </button>
+                            )}
+                            <StatusBadge variant={justifBadgeVariant(j.statut)}>
+                              {justifStatusLabel(j.statut, copy)}
+                            </StatusBadge>
+                            <ChevronDown
+                              className={`h-4 w-4 shrink-0 text-[#6E6E73] transition-transform duration-200 ${
+                                isExpanded ? 'rotate-180' : ''
+                              }`}
+                            />
+                          </div>
                         </div>
 
-                        {j.fichier_nom && (
-                          <div className="mt-3 flex flex-wrap items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => void handleDownloadSigned(j)}
-                              disabled={downloadingId === j.id}
-                              className="inline-flex items-center gap-1.5 rounded-full border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-1.5 text-xs font-semibold text-[#1D1D1F] hover:border-[#00752E]/40 hover:text-[#00752E] cursor-pointer"
-                            >
-                              <Download className="h-3.5 w-3.5" />
-                              <span>
-                                {downloadingId === j.id
-                                  ? copy.downloadingBtn
-                                  : copy.downloadSignedBtn}
-                              </span>
-                            </button>
-                            <span className="inline-flex items-center gap-1 rounded-full border border-[#E5E5EA] px-2.5 py-0.5 font-mono text-[10px] text-[#6E6E73]">
-                              <FileText className="h-3 w-3 text-[#00752E]" />
-                              {copy.signedHint}
-                            </span>
-                          </div>
+                        {isExpanded && (
+                          <JustificationTimeline
+                            steps={j.timeline}
+                            title={copy.timelineTitle}
+                            lang={lang}
+                          />
                         )}
 
-                        <JustificationTimeline
-                          steps={j.timeline}
-                          title={copy.timelineTitle}
-                          lang={lang}
-                        />
-
                         {isPending && (
-                          <div className="mt-3 flex flex-col gap-2.5 border-t border-[#F0F0F5] pt-3 sm:flex-row sm:items-end">
+                          <div
+                            className="mt-3 flex flex-col gap-2.5 border-t border-[#F0F0F5] pt-3 sm:flex-row sm:items-end"
+                            onClick={(e) => e.stopPropagation()}
+                          >
                             <div className="min-w-0 flex-1">
                               <label className="mb-1 block text-[11px] font-semibold text-[#6E6E73]">
                                 {copy.decisionNoteLabel}
