@@ -213,6 +213,51 @@ notificationsRouter.get(
 );
 
 /**
+ * PATCH /api/notifications/read-all
+ * Marks all notifications belonging to req.user.id as read (N-01).
+ */
+notificationsRouter.patch(
+  '/read-all',
+  authenticateJWT,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const userId = req.user?.id;
+      if (!userId) {
+        return res.status(401).json({ error: 'Authentification requise' });
+      }
+      const now = new Date().toISOString();
+      let updatedCount = 0;
+
+      for (const n of store.notifications) {
+        if (n.destinataire_id === userId && !n.lue && !n.lu) {
+          n.lue = true;
+          n.lu = true;
+          n.lue_a = now;
+          updatedCount += 1;
+        }
+      }
+
+      if (isSupabaseActive() && supabaseAdmin) {
+        try {
+          await supabaseAdmin
+            .from('notifications')
+            .update({ lue: true, lue_a: now })
+            .eq('destinataire_id', userId)
+            .eq('lue', false);
+          invalidateCache(`table:notifications:${userId}`, 'table:notifications');
+        } catch (err) {
+          console.warn('[Notifications] Supabase read-all fallback to memory:', err);
+        }
+      }
+
+      return res.json({ updatedCount, unreadCount: 0 });
+    } catch (err) {
+      return next(err);
+    }
+  }
+);
+
+/**
  * PATCH /api/notifications/:id/read
  * Marks a notification as read only if it belongs to req.user.id.
  */

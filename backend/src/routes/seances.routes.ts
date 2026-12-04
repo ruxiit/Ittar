@@ -13,6 +13,8 @@ import { authenticateJWT, requireRole } from '../middleware/auth.middleware.js';
 import { logAudit } from '../services/audit.service.js';
 import { invalidateCache } from '../services/data-cache.service.js';
 import {
+  computeConflictResolutions,
+  computeNonBlockingWarnings,
   computeSlotAvailability,
   detectConflicts,
   getRequiredCapacity,
@@ -31,9 +33,10 @@ import {
   assertN1OwnsEdt,
   filterVisibleSeances,
   getSeanceEdtId,
+  getSeanceRecipientStudentIds,
   isEdtLocked,
 } from '../services/timetable-scope.service.js';
-import type { Seance } from '../types/domain.js';
+import type { Notification, Seance } from '../types/domain.js';
 
 const router = Router();
 
@@ -267,12 +270,12 @@ router.post(
         });
       }
 
-      if (rawType !== 'CM' && rawType !== 'TD' && rawType !== 'TP') {
+      if (rawType !== 'CM' && rawType !== 'TD' && rawType !== 'TP' && rawType !== 'EMD') {
         return res.status(400).json({
-          error: "Le type de séance doit être 'CM', 'TD' ou 'TP'",
+          error: "Le type de séance doit être 'CM', 'TD', 'TP' ou 'EMD'",
         });
       }
-      const type: 'CM' | 'TD' | 'TP' = rawType;
+      const type: 'CM' | 'TD' | 'TP' | 'EMD' = rawType;
 
       if (!isWorkingDay(jour_semaine)) {
         return res.status(400).json({
@@ -349,7 +352,7 @@ router.post(
       }
 
       let groupe_id: string | null = null;
-      if (type === 'CM') {
+      if (type === 'CM' || type === 'EMD') {
         groupe_id = null;
       } else {
         if (!rawGroupeId) {
@@ -383,12 +386,47 @@ router.post(
         });
       }
 
+      // V-07: If a validated M0 campaign exists for this department, enforce teacher allocation for (module, type)
+      const validatedCampaign = store.campagnes_voeux.find(
+        (c) => c.departement_id === (edt.departement_id ?? mod.departement_id) && c.statut === 'VALIDEE'
+      );
+      if (validatedCampaign && type !== 'EMD') {
+        const allocatedForModType = store.affectations.some(
+          (a) =>
+            a.campagne_id === validatedCampaign.id &&
+            a.statut === 'VALIDEE' &&
+            a.module_id === module_id &&
+            a.type === type &&
+            a.enseignant_id === enseignant_id
+        );
+        if (!allocatedForModType) {
+          return res.status(400).json({
+            error: `Refus V-07 : ${teacher.nom_complet} n'est pas affecté(e) à ${mod.code} (${type}) dans la campagne M0 validée.`,
+          });
+        }
+      }
+
       const qualifiedForModule = ctx.moduleEnseignants.some(
         (me) => me.module_id === module_id && me.enseignant_id === enseignant_id
       );
       if (!qualifiedForModule) {
         return res.status(400).json({
           error: `${teacher.nom_complet} n'est pas affecté(e) à l'enseignement du module ${mod.code}.`,
+        });
+      }
+
+      // C-02 / RG-05: Enforce room allocation to department when attributions exist
+      const deptAttributions = store.attributions_salles.filter(
+        (a) => a.departement_id === (edt.departement_id ?? mod.departement_id)
+      );
+      if (
+        deptAttributions.length > 0 &&
+        !deptAttributions.some((a) => a.salle_code.toUpperCase() === salle_code)
+      ) {
+        return res.status(409).json({
+          error: `Refus C-02 / RG-05 : la salle ${salle_code} n'est pas attribuée à ce département par la faculté.`,
+          resource: 'SALLE',
+          reasonCode: 'ROOM_NOT_ALLOCATED',
         });
       }
 
@@ -428,32 +466,33 @@ router.post(
         }
       }
 
-      const conflicts = detectConflicts(
-        ctx.seances,
-        {
-          emploi_du_temps_id,
-          section_id: sectionId,
-          module_id,
-          type,
-          groupe_id,
-          enseignant_id,
-          salle_code,
-          jour_semaine,
-          creneau_horaire,
-        },
-        ctx.maps
-      );
+      const candidateObj = {
+        emploi_du_temps_id,
+        section_id: sectionId,
+        module_id,
+        type,
+        groupe_id,
+        enseignant_id,
+        salle_code,
+        jour_semaine,
+        creneau_horaire,
+      };
+      const conflicts = detectConflicts(ctx.seances, candidateObj, ctx.maps);
 
       if (conflicts.length > 0) {
         const primary = conflicts[0];
+        const resolutions = computeConflictResolutions(ctx.seances, candidateObj, ctx.maps, undefined, 3);
         return res.status(409).json({
           error: primary.message,
           resource: primary.resource,
           reasonCode: primary.reasonCode,
           message: primary.message,
           conflicts,
+          resolutions,
         });
       }
+
+      const warnings = computeNonBlockingWarnings(ctx.seances, candidateObj, ctx.maps);
 
       const modeDegrade = r13.status === 'MODE_DEGRADE' || r13.modeDegrade;
       const r13Verifie = !modeDegrade;
@@ -549,9 +588,10 @@ router.post(
       return res.status(201).json({
         seance: enrichSeanceRecord(createdSeance, ctx.maps),
         modeDegrade,
+        warnings,
         warning: modeDegrade
           ? 'Mode Dégradé actif (R13 hors ligne) : séance enregistrée en brouillon non vérifié.'
-          : null,
+          : warnings[0]?.message ?? null,
       });
       });
     } catch (err) {
@@ -885,6 +925,10 @@ router.patch(
         });
       }
 
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const allowPublishedEdit = body.allowPublishedEdit === true;
+      const editMotif = typeof body.motif === 'string' ? body.motif.trim() : '';
+
       const edtId = getSeanceEdtId(existing) ?? '';
       const edt = edtId ? ctx.maps.edts.get(edtId) : undefined;
       if (edt) {
@@ -892,16 +936,19 @@ router.patch(
         if (!ownership.ok) {
           return res.status(ownership.status).json({ error: ownership.error });
         }
-        if (isEdtLocked(edt)) {
+        if (isEdtLocked(edt) && !allowPublishedEdit) {
           return res.status(409).json({
             error: "L'emploi du temps est verrouillé et publié.",
             resource: 'EDT',
             message: "L'emploi du temps est verrouillé et publié.",
           });
         }
+        if (isEdtLocked(edt) && allowPublishedEdit && editMotif.length < 3) {
+          return res.status(400).json({
+            error: 'Un motif est obligatoire pour modifier une séance publiée (E-08 / RG-16).',
+          });
+        }
       }
-
-      const body = (req.body ?? {}) as Record<string, unknown>;
       const nextSalleCode =
         typeof body.salle_code === 'string' && body.salle_code.trim()
           ? body.salle_code.trim().toUpperCase()
@@ -927,10 +974,10 @@ router.patch(
           ? body.type.trim().toUpperCase()
           : (existing.type ?? 'CM');
 
-      if (nextTypeRaw !== 'CM' && nextTypeRaw !== 'TD' && nextTypeRaw !== 'TP') {
-        return res.status(400).json({ error: "Le type de séance doit être 'CM', 'TD' ou 'TP'" });
+      if (nextTypeRaw !== 'CM' && nextTypeRaw !== 'TD' && nextTypeRaw !== 'TP' && nextTypeRaw !== 'EMD') {
+        return res.status(400).json({ error: "Le type de séance doit être 'CM', 'TD', 'TP' ou 'EMD'" });
       }
-      const nextType: 'CM' | 'TD' | 'TP' = nextTypeRaw;
+      const nextType: 'CM' | 'TD' | 'TP' | 'EMD' = nextTypeRaw;
 
       if (!isWorkingDay(nextJourSemaine)) {
         return res.status(400).json({
@@ -1056,32 +1103,35 @@ router.patch(
         }
       }
 
-      const nextStatut = existing.statut === 'ANNULEE' ? 'ANNULEE' : 'BROUILLON';
+      const nextStatut =
+        existing.statut === 'ANNULEE'
+          ? 'ANNULEE'
+          : edt && isEdtLocked(edt) && allowPublishedEdit
+            ? 'PUBLIEE'
+            : 'BROUILLON';
       if (nextStatut !== 'ANNULEE') {
-        const conflicts = detectConflicts(
-          ctx.seances,
-          {
-            emploi_du_temps_id: edtId,
-            section_id: nextSectionId,
-            module_id: nextModuleId,
-            type: nextType,
-            groupe_id: nextGroupeId,
-            enseignant_id: nextEnseignantId,
-            salle_code: nextSalleCode,
-            jour_semaine: nextJourSemaine,
-            creneau_horaire: nextCreneau,
-          },
-          ctx.maps,
-          id
-        );
+        const patchCandidate = {
+          emploi_du_temps_id: edtId,
+          section_id: nextSectionId,
+          module_id: nextModuleId,
+          type: nextType,
+          groupe_id: nextGroupeId,
+          enseignant_id: nextEnseignantId,
+          salle_code: nextSalleCode,
+          jour_semaine: nextJourSemaine,
+          creneau_horaire: nextCreneau,
+        };
+        const conflicts = detectConflicts(ctx.seances, patchCandidate, ctx.maps, id);
         if (conflicts.length > 0) {
           const primary = conflicts[0];
+          const resolutions = computeConflictResolutions(ctx.seances, patchCandidate, ctx.maps, id, 3);
           return res.status(409).json({
             error: primary.message,
             resource: primary.resource,
             reasonCode: primary.reasonCode,
             message: primary.message,
             conflicts,
+            resolutions,
           });
         }
       }
@@ -1147,8 +1197,21 @@ router.patch(
       await logAudit({
         entiteType: 'SEANCE',
         entiteId: id,
-        action: 'UPDATE_SEANCE',
+        action: edt && isEdtLocked(edt) && allowPublishedEdit ? 'MOVE_PUBLISHED_SEANCE' : 'UPDATE_SEANCE',
         acteurId: req.user?.id ?? null,
+        avant: {
+          salle_code: existing.salle_code,
+          jour_semaine: existing.jour_semaine,
+          creneau_horaire: existing.creneau_horaire,
+          enseignant_id: existing.enseignant_id,
+        },
+        apres: {
+          salle_code: nextSalleCode,
+          jour_semaine: nextJourSemaine,
+          creneau_horaire: nextCreneau,
+          enseignant_id: nextEnseignantId,
+        },
+        motif: editMotif || null,
         details: {
           salle_code: nextSalleCode,
           jour_semaine: nextJourSemaine,
@@ -1157,6 +1220,27 @@ router.patch(
           modeDegrade,
         },
       });
+
+      // E-08: When a published seance is modified/moved, notify ONLY affected teacher and students
+      if (edt && isEdtLocked(edt) && allowPublishedEdit) {
+        const affectedStudents = await getSeanceRecipientStudentIds(updatedSeance, ctx.groupes);
+        const recipients = new Set<string>([updatedSeance.enseignant_id, ...affectedStudents]);
+        const notifList: Notification[] = Array.from(recipients).map((destId) => ({
+          id: crypto.randomUUID(),
+          destinataire_id: destId,
+          titre: `Séance déplacée — ${mod.code}`,
+          message: `La séance ${mod.code} (${nextType}) a été déplacée vers ${nextJourSemaine} ${nextCreneau} en ${nextSalleCode}. Motif : ${editMotif}`,
+          type: 'SEANCE_MODIFIEE',
+          severite: 'WARNING',
+          lu: false,
+          lue: false,
+          lien_action: '/portal?tab=timetable',
+          metadata: { seance_id: id, edt_id: edtId },
+          lue_a: null,
+          created_at: now,
+        }));
+        store.notifications.push(...notifList);
+      }
 
       return res.json({
         seance: enrichSeanceRecord(updatedSeance, ctx.maps),

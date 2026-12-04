@@ -1,8 +1,11 @@
 import {
+  TIME_SLOTS,
+  WORKING_DAYS,
   isWorkingDay,
   normalizeDay,
   slotsOverlap,
 } from '../config/timetable.constants.js';
+import store from '../data/store.js';
 import type {
   EmploiDuTemps,
   Groupe,
@@ -39,12 +42,28 @@ export interface ConflictCandidate {
   emploi_du_temps_id: string;
   section_id: string;
   module_id: string;
-  type: 'CM' | 'TD' | 'TP';
+  type: 'CM' | 'TD' | 'TP' | 'EMD';
   groupe_id: string | null;
   enseignant_id: string;
   salle_code: string;
   jour_semaine: string;
   creneau_horaire: string;
+}
+
+export interface NonBlockingWarning {
+  code: 'RG-08-TEACHER-OVERLOAD' | 'RG-08-GROUP-OVERLOAD' | 'RG-08-TEACHER-UNAVAILABLE' | 'RG-21-DEBT-OVERLAP';
+  message: string;
+  affectedStudents?: Array<{ id: string; nom_complet: string; groupe_dette_code: string }>;
+}
+
+export interface ResolutionProposal {
+  id: string;
+  kind: 'CHANGE_SLOT' | 'CHANGE_ROOM';
+  jour_semaine: string;
+  creneau_horaire: string;
+  salle_code: string;
+  label: string;
+  preferredByTeacher: boolean;
 }
 
 export interface EngineMaps {
@@ -162,23 +181,26 @@ export function detectConflicts(
     const sameSection =
       Boolean(candidate.section_id) && existingSectionId === candidate.section_id;
 
-    if (candidate.type === 'CM') {
+    if (candidate.type === 'CM' || candidate.type === 'EMD') {
       if (sameSection) {
+        const isEmdConflict = candidate.type === 'EMD' && existing.type === 'EMD';
         pushUnique({
           resource: 'SECTION',
           reasonCode: 'SECTION_CM_HAS_GROUPS',
-          message: `Conflit section : le CM est exclusif à toute la section — ${label} occupe déjà ce créneau.`,
+          message: isEmdConflict
+            ? `Conflit EMD (E-09) : deux EMD d'une même section ne peuvent pas être programmés sur le même créneau (${label}).`
+            : `Conflit section (RG-06) : le ${candidate.type} est exclusif à toute la section — ${label} occupe déjà ce créneau.`,
           conflictingSeanceId: existing.id,
           conflictingLabel: label,
         });
       }
     } else {
       // Candidate is TD or TP
-      if (sameSection && (existing.type === 'CM' || !existing.groupe_id)) {
+      if (sameSection && (existing.type === 'CM' || existing.type === 'EMD' || !existing.groupe_id)) {
         pushUnique({
           resource: 'SECTION',
           reasonCode: 'SECTION_CM_BLOCKS_GROUP',
-          message: `Conflit section : un CM de la section (${label}) bloque les TD/TP sur ce créneau.`,
+          message: `Conflit section (RG-06) : un ${existing.type ?? 'CM'} de la section (${label}) bloque les TD/TP sur ce créneau.`,
           conflictingSeanceId: existing.id,
           conflictingLabel: label,
         });
@@ -192,7 +214,7 @@ export function detectConflicts(
           resource: 'GROUPE',
           reasonCode: 'GROUP_BUSY',
           groupCode: grpCode,
-          message: `Conflit groupe : ${grpCode} a déjà ${label}.`,
+          message: `Conflit groupe (RG-06) : ${grpCode} a déjà ${label}.`,
           conflictingSeanceId: existing.id,
           conflictingLabel: label,
         });
@@ -204,14 +226,20 @@ export function detectConflicts(
 }
 
 export function isRoomCompatibleWithSeanceType(
-  seanceType: 'CM' | 'TD' | 'TP',
+  seanceType: 'CM' | 'TD' | 'TP' | 'EMD',
   roomType: string
 ): { ok: boolean; reason: string | null } {
   const norm = (roomType ?? '').trim().toUpperCase();
   if (seanceType === 'CM' && norm !== 'AMPHI') {
     return {
       ok: false,
-      reason: `Une séance CM doit se dérouler dans un amphithéâtre (AMPHI), pas dans une salle ${norm || 'TD/TP'}.`,
+      reason: `Une séance CM doit se dérouler dans un amphithéâtre (AMPHI), pas dans une salle ${norm || 'TD/TP'} (RG-07).`,
+    };
+  }
+  if (seanceType === 'EMD' && norm !== 'AMPHI' && norm !== 'TD') {
+    return {
+      ok: false,
+      reason: `Un EMD doit se dérouler dans un amphithéâtre ou une salle TD, pas en ${norm}.`,
     };
   }
   return { ok: true, reason: null };
@@ -229,7 +257,13 @@ export function isTeacherCompatibleWithModule(
   teacher: Utilisateur,
   mod: CourseModule
 ): { ok: boolean; reason: string | null } {
-  if (teacher.departement_id && mod.departement_id && teacher.departement_id !== mod.departement_id) {
+  const matchesDept =
+    !teacher.departement_id ||
+    !mod.departement_id ||
+    teacher.departement_id === mod.departement_id ||
+    teacher.departement_secondaire_id === mod.departement_id;
+
+  if (!matchesDept) {
     return {
       ok: false,
       reason: `${teacher.nom_complet} appartient à un autre département que le module ${mod.code}.`,
@@ -247,12 +281,12 @@ export function isTeacherCompatibleWithModule(
 }
 
 export function getRequiredCapacity(
-  type: 'CM' | 'TD' | 'TP',
+  type: 'CM' | 'TD' | 'TP' | 'EMD',
   sectionId: string,
   groupeId: string | null,
   groupes: Groupe[]
 ): number {
-  if (type === 'CM') {
+  if (type === 'CM' || type === 'EMD') {
     const sectionGroups = groupes.filter((g) => g.section_id === sectionId);
     const total = sectionGroups.reduce((sum, g) => sum + (g.effectif_max || 30), 0);
     return total > 0 ? total : 60;
@@ -463,4 +497,214 @@ export function computeSlotAvailability(params: {
     teachers,
     rooms,
   };
+}
+
+/**
+ * RG-08 / E-03 / RG-21: Computes non-blocking warnings when placing or updating a seance.
+ */
+export function computeNonBlockingWarnings(
+  seances: Seance[],
+  candidate: ConflictCandidate,
+  maps: EngineMaps,
+  excludeId?: string
+): NonBlockingWarning[] {
+  const warnings: NonBlockingWarning[] = [];
+  const targetDay = normalizeDay(candidate.jour_semaine);
+  const active = seances.filter(
+    (s) => s.id !== excludeId && s.statut !== 'ANNULEE' && !s.archivee
+  );
+
+  // 1. >4 sessions on same day for teacher
+  const teacherDayCount = active.filter(
+    (s) => s.enseignant_id === candidate.enseignant_id && normalizeDay(s.jour_semaine ?? '') === targetDay
+  ).length;
+  if (teacherDayCount >= 4) {
+    const tName = maps.utilisateurs.get(candidate.enseignant_id)?.nom_complet ?? 'Enseignant';
+    warnings.push({
+      code: 'RG-08-TEACHER-OVERLOAD',
+      message: `Avertissement RG-08 : ${tName} dépasse 4 séances le ${targetDay} (${teacherDayCount + 1} séances).`,
+    });
+  }
+
+  // 2. >5 sessions on same day for group
+  if (candidate.groupe_id) {
+    const groupDayCount = active.filter(
+      (s) =>
+        normalizeDay(s.jour_semaine ?? '') === targetDay &&
+        (s.groupe_id === candidate.groupe_id || (s.type === 'CM' && s.section_id === candidate.section_id))
+    ).length;
+    if (groupDayCount >= 5) {
+      const grpCode = maps.groupes.get(candidate.groupe_id)?.code ?? 'Groupe';
+      warnings.push({
+        code: 'RG-08-GROUP-OVERLOAD',
+        message: `Avertissement RG-08 : le groupe ${grpCode} dépasse 5 séances le ${targetDay}.`,
+      });
+    }
+  }
+
+  // 3. Slot declared unavailable in teacher's M0 wish (V-07 / RG-08)
+  const slotKey = `${targetDay} ${candidate.creneau_horaire}`;
+  const teacherWish = store.voeux.find((v) => v.enseignant_id === candidate.enseignant_id);
+  if (teacherWish) {
+    const unavailable = new Set([
+      ...teacherWish.creneaux_indisponibles,
+      ...teacherWish.choix.flatMap((c) => c.creneaux_indisponibles),
+    ]);
+    if (unavailable.has(slotKey) || unavailable.has(candidate.creneau_horaire)) {
+      const tName = maps.utilisateurs.get(candidate.enseignant_id)?.nom_complet ?? 'Enseignant';
+      warnings.push({
+        code: 'RG-08-TEACHER-UNAVAILABLE',
+        message: `Avertissement RG-08 / V-07 : ${tName} a déclaré le créneau ${slotKey} indisponible dans sa fiche de vœux.`,
+      });
+    }
+  }
+
+  // 4. Indebted student overlap (RG-21)
+  const indebtedMatches: Array<{ id: string; nom_complet: string; groupe_dette_code: string }> = [];
+  for (const debt of store.inscriptions_dettes) {
+    const studentGroups = new Set(
+      store.etudiant_groupes.filter((eg) => eg.etudiant_id === debt.etudiant_id).map((eg) => eg.groupe_id)
+    );
+    const isDebtSession =
+      debt.module_id === candidate.module_id &&
+      (debt.groupe_dette_id === candidate.groupe_id || (!candidate.groupe_id && maps.groupes.get(debt.groupe_dette_id)?.section_id === candidate.section_id));
+    const isOwnGroupSession = Boolean(candidate.groupe_id && studentGroups.has(candidate.groupe_id));
+
+    if (!isDebtSession && !isOwnGroupSession) continue;
+
+    const studentOtherSeances = active.filter((s) => {
+      if (normalizeDay(s.jour_semaine ?? '') !== targetDay) return false;
+      if (!slotsOverlap(candidate.creneau_horaire, s.creneau_horaire ?? '')) return false;
+      if (isDebtSession) {
+        return Boolean(s.groupe_id && studentGroups.has(s.groupe_id));
+      }
+      return (
+        s.module_id === debt.module_id &&
+        (s.groupe_id === debt.groupe_dette_id ||
+          (!s.groupe_id && maps.groupes.get(debt.groupe_dette_id)?.section_id === s.section_id))
+      );
+    });
+
+    if (studentOtherSeances.length > 0) {
+      const stu = maps.utilisateurs.get(debt.etudiant_id);
+      const debtGrp = maps.groupes.get(debt.groupe_dette_id);
+      indebtedMatches.push({
+        id: debt.etudiant_id,
+        nom_complet: stu?.nom_complet ?? 'Étudiant endetté',
+        groupe_dette_code: debtGrp?.code ?? debt.groupe_dette_id,
+      });
+    }
+  }
+
+  if (indebtedMatches.length > 0) {
+    warnings.push({
+      code: 'RG-21-DEBT-OVERLAP',
+      message: `Avertissement RG-21 : chevauchement détecté pour ${indebtedMatches.length} étudiant(s) endetté(s) (${indebtedMatches.map((x) => x.nom_complet).join(', ')}).`,
+      affectedStudents: indebtedMatches,
+    });
+  }
+
+  return warnings;
+}
+
+/**
+ * E-04: Proposes at least 3 valid conflict-free resolutions (free rooms on same slot, or free slots for same trio).
+ */
+export function computeConflictResolutions(
+  seances: Seance[],
+  candidate: ConflictCandidate,
+  maps: EngineMaps,
+  excludeId?: string,
+  limit = 5
+): ResolutionProposal[] {
+  const proposals: ResolutionProposal[] = [];
+  const candidateEdt = maps.edts.get(candidate.emploi_du_temps_id);
+  const deptId = candidateEdt?.departement_id ?? '';
+  const allocatedRooms = new Set(
+    store.attributions_salles
+      .filter((a) => !deptId || a.departement_id === deptId)
+      .map((a) => a.salle_code.toUpperCase())
+  );
+
+  const allowedRooms = Array.from(maps.salles.values()).filter((r) => {
+    const st = (r.statut_r13 ?? r.statut ?? 'DISPONIBLE').toUpperCase();
+    if (st === 'MAINTENANCE' || st === 'INDISPONIBLE') return false;
+    if (allocatedRooms.size > 0 && !allocatedRooms.has(r.code.toUpperCase())) return false;
+    if (!isRoomCompatibleWithSeanceType(candidate.type, r.type).ok) return false;
+    const reqCap = getRequiredCapacity(
+      candidate.type,
+      candidate.section_id,
+      candidate.groupe_id,
+      Array.from(maps.groupes.values())
+    );
+    return r.capacite >= reqCap;
+  });
+
+  const teacherWish = store.voeux.find((v) => v.enseignant_id === candidate.enseignant_id);
+  const preferredSlots = new Set([
+    ...(teacherWish?.creneaux_preferes ?? []),
+    ...(teacherWish?.choix.flatMap((c) => c.creneaux_preferes) ?? []),
+  ]);
+
+  // 1. Try compatible free allocated rooms on the SAME day & slot
+  for (const room of allowedRooms) {
+    if (proposals.length >= limit) break;
+    const testCandidate: ConflictCandidate = { ...candidate, salle_code: room.code };
+    const conflicts = detectConflicts(seances, testCandidate, maps, excludeId);
+    if (conflicts.length === 0) {
+      proposals.push({
+        id: `room:${candidate.jour_semaine}:${candidate.creneau_horaire}:${room.code}`,
+        kind: 'CHANGE_ROOM',
+        jour_semaine: candidate.jour_semaine,
+        creneau_horaire: candidate.creneau_horaire,
+        salle_code: room.code,
+        label: `Changer de salle → ${room.code} (${candidate.jour_semaine} ${candidate.creneau_horaire})`,
+        preferredByTeacher: preferredSlots.has(`${candidate.jour_semaine} ${candidate.creneau_horaire}`),
+      });
+    }
+  }
+
+  // 2. Try free slots across working days & day slots for same room (or any compatible room)
+  const daySlots = TIME_SLOTS.slice(0, 6);
+  const slotPairs: Array<{ day: string; slot: string; preferred: boolean }> = [];
+  for (const day of WORKING_DAYS) {
+    for (const slot of daySlots) {
+      const pref = preferredSlots.has(`${day} ${slot}`) || preferredSlots.has(slot);
+      slotPairs.push({ day, slot, preferred: pref });
+    }
+  }
+  slotPairs.sort((a, b) => Number(b.preferred) - Number(a.preferred));
+
+  for (const { day, slot, preferred } of slotPairs) {
+    if (proposals.length >= limit) break;
+    const currentRoom = maps.salles.get(candidate.salle_code.toUpperCase());
+    const roomsToTry =
+      currentRoom && allowedRooms.some((r) => r.code === currentRoom.code)
+        ? [currentRoom, ...allowedRooms.filter((r) => r.code !== currentRoom.code)]
+        : allowedRooms;
+
+    for (const room of roomsToTry) {
+      const testCandidate: ConflictCandidate = {
+        ...candidate,
+        jour_semaine: day,
+        creneau_horaire: slot,
+        salle_code: room.code,
+      };
+      const conflicts = detectConflicts(seances, testCandidate, maps, excludeId);
+      if (conflicts.length === 0) {
+        proposals.push({
+          id: `slot:${day}:${slot}:${room.code}`,
+          kind: 'CHANGE_SLOT',
+          jour_semaine: day,
+          creneau_horaire: slot,
+          salle_code: room.code,
+          label: `${day} ${slot} · ${room.code}${preferred ? ' ★ Préféré' : ''}`,
+          preferredByTeacher: preferred,
+        });
+        break;
+      }
+    }
+  }
+
+  return proposals.slice(0, limit);
 }

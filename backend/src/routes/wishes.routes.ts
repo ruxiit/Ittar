@@ -1,165 +1,557 @@
 import crypto from 'node:crypto';
 import { Router, type NextFunction, type Request, type Response } from 'express';
-import store, { ROLES } from '../data/store.js';
+import store, { ROLES, getChefDeptUsers } from '../data/store.js';
 import { authenticateJWT, requireRole } from '../middleware/auth.middleware.js';
+import { logAudit } from '../services/audit.service.js';
+import {
+  autoProposeAllocations,
+  computeCampaignCoverageAndWorkloads,
+  generateM0ChargesPdf,
+  getDepartmentTeachers,
+  getDeptParams,
+} from '../services/wishes.service.js';
+import type {
+  AffectationCharge,
+  BesoinMatiere,
+  CampagneVoeux,
+  VoeuChoix,
+  VoeuEnseignant,
+} from '../types/domain.js';
+import { createNotification } from './presences.routes.js';
 
 const router = Router();
 
-interface WishCampaign {
-  id: string;
-  titre: string;
-  semestre: string;
-  ouverte: boolean;
-  date_limite: string;
-  created_at: string;
+function resolveCampaignForUser(
+  user: NonNullable<Request['user']>,
+  requestedDeptId?: string
+): CampagneVoeux | undefined {
+  const deptId =
+    user.role === ROLES.N1_CHEF_DEPT && user.departement_id
+      ? user.departement_id
+      : requestedDeptId || user.departement_id || store.departements[0]?.id;
+
+  return (
+    store.campagnes_voeux.find((c) => c.departement_id === deptId) ??
+    store.campagnes_voeux[0]
+  );
 }
 
-interface TeacherWish {
-  id: string;
-  enseignant_id: string;
-  module_ids: string[];
-  types_preferes: Array<'CM' | 'TD' | 'TP'>;
-  creneaux_preferes: string[];
-  contraintes: string;
-  soumis_a: string;
+function isCampaignClosedForSubmission(c: CampagneVoeux): boolean {
+  if (c.statut !== 'OUVERTE') return true;
+  const closeMs = Date.parse(c.date_cloture);
+  return Number.isFinite(closeMs) && Date.now() > closeMs;
 }
 
-interface WorkloadAllocation {
-  enseignant_id: string;
-  enseignant_nom: string;
-  modules_affectes: string[];
-  heures_cm: number;
-  heures_td: number;
-  heures_tp: number;
-  total_heures_eq_td: number;
-  charge_statutaire: number;
-  heures_complementaires: number;
-}
-
-let campaign: WishCampaign = {
-  id: 'camp-2026-s5',
-  titre: 'Campagne de vœux pédagogiques — Semestre S5',
-  semestre: 'S5',
-  ouverte: true,
-  date_limite: '2026-12-20',
-  created_at: new Date().toISOString(),
-};
-
-const wishes: TeacherWish[] = [];
-let allocations: WorkloadAllocation[] = [];
-
+/**
+ * GET /api/wishes
+ * Returns M0 campaign, real-time submission stats & retardataires (V-03),
+ * ranked wishes (V-02), needs coverage & workloads (RG-15, RG-18), and W0 timeline.
+ */
 router.get(
   '/',
   authenticateJWT,
   requireRole(ROLES.A2_ENSEIGNANT, ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN, ROLES.N3_RECTORAT),
   (req: Request, res: Response) => {
-    const teachers = store.utilisateurs.filter((u) => u.role === ROLES.A2_ENSEIGNANT);
-    const submittedCount = new Set(wishes.map((w) => w.enseignant_id)).size;
+    const user = req.user!;
+    const requestedDeptId =
+      typeof req.query.departement_id === 'string' && req.query.departement_id.trim()
+        ? req.query.departement_id.trim()
+        : undefined;
+
+    const campaign = resolveCampaignForUser(user, requestedDeptId);
+    if (!campaign) {
+      return res.json({
+        campaign: null,
+        stats: null,
+        wishes: [],
+        allocations: [],
+        coverage: [],
+        workloads: [],
+        vacataires: [],
+        permanents: [],
+        timeline: [],
+      });
+    }
+
+    const { permanents, vacataires } = getDepartmentTeachers(campaign.departement_id);
+    const campWishes = store.voeux.filter((v) => v.campagne_id === campaign.id);
+    const submittedIds = new Set(campWishes.map((v) => v.enseignant_id));
+    const retardataires = permanents
+      .filter((t) => !submittedIds.has(t.id))
+      .map((t) => ({
+        id: t.id,
+        nom_complet: t.nom_complet,
+        email: t.email,
+        grade: t.grade ?? 'MCB',
+        specialite: t.specialite ?? '',
+      }));
+
+    const submittedCount = permanents.filter((t) => submittedIds.has(t.id)).length;
     const submissionRatePct =
-      teachers.length > 0 ? Math.round((submittedCount / teachers.length) * 100) : 0;
+      permanents.length > 0 ? Math.round((submittedCount / permanents.length) * 100) : 0;
 
     const visibleWishes =
-      req.user!.role === ROLES.A2_ENSEIGNANT
-        ? wishes.filter((w) => w.enseignant_id === req.user!.id)
-        : wishes;
+      user.role === ROLES.A2_ENSEIGNANT
+        ? campWishes.filter((v) => v.enseignant_id === user.id)
+        : campWishes;
 
-    const enrichedWishes = visibleWishes.map((w) => {
-      const t = store.utilisateurs.find((u) => u.id === w.enseignant_id);
+    const modMap = new Map(store.modules.map((m) => [m.id, m]));
+    const userMap = new Map(store.utilisateurs.map((u) => [u.id, u]));
+
+    const enrichedWishes = visibleWishes.map((v) => {
+      const teacher = userMap.get(v.enseignant_id);
       return {
-        ...w,
-        enseignant_nom: t?.nom_complet ?? 'Enseignant',
-        modules_codes: w.module_ids.map(
-          (id) => store.modules.find((m) => m.id === id)?.code ?? id
-        ),
+        ...v,
+        enseignant_nom: teacher?.nom_complet ?? 'Enseignant',
+        enseignant_grade: teacher?.grade ?? 'MCB',
+        modules_codes: v.choix.map((c) => modMap.get(c.module_id)?.code ?? c.module_id),
+        choix: v.choix.map((c) => ({
+          ...c,
+          module_code: modMap.get(c.module_id)?.code ?? c.module_id,
+          module_nom: modMap.get(c.module_id)?.nom ?? modMap.get(c.module_id)?.intitule ?? '',
+        })),
       };
     });
 
-    res.json({
-      campaign,
+    const campAllocations = store.affectations
+      .filter((a) => a.campagne_id === campaign.id)
+      .filter((a) => user.role !== ROLES.A2_ENSEIGNANT || a.enseignant_id === user.id)
+      .map((a) => {
+        const teacher = userMap.get(a.enseignant_id);
+        const mod = modMap.get(a.module_id);
+        return {
+          ...a,
+          enseignant_nom: teacher?.nom_complet ?? 'Enseignant',
+          statut_enseignant: teacher?.statut_enseignant ?? 'PERMANENT',
+          module_code: mod?.code ?? a.module_id,
+          module_nom: mod?.nom ?? mod?.intitule ?? '',
+        };
+      });
+
+    const { coverage, workloads, summary } = computeCampaignCoverageAndWorkloads(campaign);
+    const params = getDeptParams(campaign.departement_id);
+    const deptModules = store.modules.filter((m) => m.departement_id === campaign.departement_id);
+    const closeMs = Date.parse(campaign.date_cloture);
+    const msUntilClose = Number.isFinite(closeMs) ? closeMs - Date.now() : 0;
+    const isJ2Window = msUntilClose > 0 && msUntilClose <= 2 * 24 * 60 * 60 * 1000 + 3_600_000;
+
+    const currentTeacher = user.role === ROLES.A2_ENSEIGNANT ? userMap.get(user.id) : null;
+    const hasAllocations = campAllocations.length > 0;
+    const isValidated = campaign.statut === 'VALIDEE';
+
+    const timeline = [
+      {
+        step: 'OUVERTURE_CAMPAGNE',
+        label: 'Ouverture & besoins (N1)',
+        status: 'completed' as const,
+        date: campaign.date_ouverture,
+      },
+      {
+        step: 'SAISIE_VOEUX_RELANCE',
+        label: `Fiches de vœux (${submittedCount}/${permanents.length}) & relance J-2`,
+        status:
+          campaign.statut === 'OUVERTE'
+            ? ('current' as const)
+            : ('completed' as const),
+        date: campaign.relance_j2_envoyee_a ?? campaign.date_cloture,
+      },
+      {
+        step: 'PROPOSITION_VACATAIRES',
+        label: 'Proposition auto, ajustement & vacataires',
+        status: isValidated
+          ? ('completed' as const)
+          : hasAllocations
+            ? ('current' as const)
+            : ('upcoming' as const),
+        date: campAllocations[0]?.updated_at ?? null,
+      },
+      {
+        step: 'VALIDATION_EDT',
+        label: 'Validation définitive & alimentation EDT',
+        status: isValidated ? ('completed' as const) : ('upcoming' as const),
+        date: isValidated ? campaign.updated_at ?? null : null,
+      },
+    ];
+
+    return res.json({
+      campaign: {
+        ...campaign,
+        ouverte: !isCampaignClosedForSubmission(campaign),
+        date_limite: campaign.date_cloture.slice(0, 10),
+        is_j2_window: isJ2Window,
+      },
+      currentTeacherStatut: currentTeacher?.statut_enseignant ?? 'PERMANENT',
+      params,
+      modules: deptModules,
       stats: {
-        totalTeachers: teachers.length,
+        totalTeachers: permanents.length,
         submittedCount,
+        pendingCount: retardataires.length,
         submissionRatePct,
+        retardataires,
+        ...summary,
       },
       wishes: enrichedWishes,
-      allocations,
+      allocations: campAllocations,
+      coverage,
+      workloads:
+        user.role === ROLES.A2_ENSEIGNANT
+          ? workloads.filter((w) => w.enseignant_id === user.id)
+          : workloads,
+      permanents: permanents.map((t) => ({
+        id: t.id,
+        nom_complet: t.nom_complet,
+        grade: t.grade ?? 'MCB',
+        specialite: t.specialite ?? '',
+      })),
+      vacataires: vacataires.map((t) => ({
+        id: t.id,
+        nom_complet: t.nom_complet,
+        grade: t.grade ?? 'VACATAIRE',
+        specialite: t.specialite ?? '',
+      })),
+      timeline,
     });
   }
 );
 
+/**
+ * POST /api/wishes/campaign
+ * N1_CHEF_DEPT opens or updates the wishes campaign and semester needs (V-01),
+ * notifying all permanent teachers in the department upon opening.
+ */
 router.post(
   '/campaign',
   authenticateJWT,
-  requireRole(ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN),
-  (req: Request, res: Response) => {
-    const body = (req.body ?? {}) as {
-      titre?: unknown;
-      semestre?: unknown;
-      ouverte?: unknown;
-      date_limite?: unknown;
-    };
-    campaign = {
-      id: campaign.id,
-      titre: typeof body.titre === 'string' && body.titre.trim() ? body.titre.trim() : campaign.titre,
-      semestre:
-        typeof body.semestre === 'string' && body.semestre.trim()
-          ? body.semestre.trim()
-          : campaign.semestre,
-      ouverte: typeof body.ouverte === 'boolean' ? body.ouverte : !campaign.ouverte,
-      date_limite:
-        typeof body.date_limite === 'string' && body.date_limite.trim()
-          ? body.date_limite.trim()
-          : campaign.date_limite,
-      created_at: campaign.created_at,
-    };
-    res.json({ campaign });
+  requireRole(ROLES.N1_CHEF_DEPT),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const user = req.user!;
+      const body = (req.body ?? {}) as {
+        titre?: unknown;
+        semestre?: unknown;
+        date_ouverture?: unknown;
+        date_cloture?: unknown;
+        date_limite?: unknown;
+        statut?: unknown;
+        ouverte?: unknown;
+        besoins?: unknown;
+      };
+
+      const deptId = user.departement_id ?? store.departements[0]?.id ?? '';
+      let existing = store.campagnes_voeux.find((c) => c.departement_id === deptId);
+      const wasOpen = existing?.statut === 'OUVERTE';
+
+      const dateOuverture =
+        typeof body.date_ouverture === 'string' && body.date_ouverture.trim()
+          ? body.date_ouverture.trim()
+          : existing?.date_ouverture ?? new Date().toISOString();
+      const rawCloture =
+        typeof body.date_cloture === 'string' && body.date_cloture.trim()
+          ? body.date_cloture.trim()
+          : typeof body.date_limite === 'string' && body.date_limite.trim()
+            ? body.date_limite.trim()
+            : existing?.date_cloture ?? new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+
+      if (Date.parse(dateOuverture) >= Date.parse(rawCloture)) {
+        return res.status(400).json({
+          error: "La date de clôture doit être postérieure à la date d'ouverture",
+        });
+      }
+
+      let nextStatut: CampagneVoeux['statut'] = existing?.statut ?? 'OUVERTE';
+      if (body.statut === 'OUVERTE' || body.statut === 'CLOTUREE' || body.statut === 'VALIDEE') {
+        nextStatut = body.statut;
+      } else if (typeof body.ouverte === 'boolean') {
+        nextStatut = body.ouverte ? 'OUVERTE' : 'CLOTUREE';
+      }
+
+      let nextBesoins: BesoinMatiere[] = existing?.besoins ?? [];
+      if (Array.isArray(body.besoins)) {
+        nextBesoins = body.besoins
+          .filter((b): b is Record<string, unknown> => Boolean(b && typeof b === 'object'))
+          .map((b) => ({
+            module_id: String(b.module_id ?? '').trim(),
+            cm_sections: Math.max(0, Math.floor(Number(b.cm_sections ?? 0))),
+            td_groupes: Math.max(0, Math.floor(Number(b.td_groupes ?? 0))),
+            tp_groupes: Math.max(0, Math.floor(Number(b.tp_groupes ?? 0))),
+          }))
+          .filter((b) => b.module_id.length > 0);
+      }
+
+      const nowIso = new Date().toISOString();
+      if (!existing) {
+        existing = {
+          id: crypto.randomUUID(),
+          departement_id: deptId,
+          titre:
+            typeof body.titre === 'string' && body.titre.trim()
+              ? body.titre.trim()
+              : 'Campagne de vœux pédagogiques',
+          semestre:
+            typeof body.semestre === 'string' && body.semestre.trim()
+              ? body.semestre.trim()
+              : 'S5',
+          annee_universitaire: '2026-2027',
+          date_ouverture: dateOuverture,
+          date_cloture: rawCloture,
+          statut: nextStatut,
+          besoins: nextBesoins,
+          relance_j2_envoyee: false,
+          relance_j2_envoyee_a: null,
+          created_by: user.id,
+          created_at: nowIso,
+          updated_at: nowIso,
+        };
+        store.campagnes_voeux.push(existing);
+      } else {
+        if (typeof body.titre === 'string' && body.titre.trim()) existing.titre = body.titre.trim();
+        if (typeof body.semestre === 'string' && body.semestre.trim()) existing.semestre = body.semestre.trim();
+        existing.date_ouverture = dateOuverture;
+        existing.date_cloture = rawCloture;
+        existing.statut = nextStatut;
+        existing.besoins = nextBesoins;
+        existing.updated_at = nowIso;
+      }
+
+      let notifiedCount = 0;
+      if (existing.statut === 'OUVERTE' && (!wasOpen || body.statut === 'OUVERTE' || body.ouverte === true)) {
+        const { permanents } = getDepartmentTeachers(deptId);
+        for (const teacher of permanents) {
+          await createNotification({
+            destinataire_id: teacher.id,
+            titre: `Campagne de vœux ouverte (${existing.semestre})`,
+            message: `${existing.titre} : veuillez soumettre au moins 3 choix classés avant le ${existing.date_cloture.slice(0, 10)}.`,
+            severite: 'INFO',
+            type: 'CAMPAGNE_VOEUX',
+            lien_action: '/portal?tab=wishes',
+            metadata: { campagne_id: existing.id },
+          });
+          notifiedCount += 1;
+        }
+      }
+
+      await logAudit({
+        entiteType: 'CAMPAGNE_VOEUX',
+        entiteId: existing.id,
+        action: 'UPDATE_CAMPAIGN',
+        acteurId: user.id,
+        details: {
+          statut: existing.statut,
+          semestre: existing.semestre,
+          besoinsCount: existing.besoins.length,
+          notifiedCount,
+        },
+      });
+
+      return res.json({ campaign: existing, notifiedCount });
+    } catch (err) {
+      return next(err);
+    }
   }
 );
 
+/**
+ * POST /api/wishes/campaign/close
+ * N1_CHEF_DEPT closes the wishes campaign so no further edits are accepted (V-02 / V-03).
+ */
+router.post(
+  '/campaign/close',
+  authenticateJWT,
+  requireRole(ROLES.N1_CHEF_DEPT),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const campaign = resolveCampaignForUser(req.user!);
+      if (!campaign) return res.status(404).json({ error: 'Campagne introuvable' });
+      campaign.statut = 'CLOTUREE';
+      campaign.updated_at = new Date().toISOString();
+
+      await logAudit({
+        entiteType: 'CAMPAGNE_VOEUX',
+        entiteId: campaign.id,
+        action: 'CLOSE_CAMPAIGN',
+        acteurId: req.user!.id,
+      });
+
+      return res.json({ campaign });
+    } catch (err) {
+      return next(err);
+    }
+  }
+);
+
+/**
+ * POST /api/wishes/campaign/remind
+ * Sends automatic J-2 reminder strictly to late permanent teachers (retardataires only) (V-03 / RG-17).
+ */
+router.post(
+  '/campaign/remind',
+  authenticateJWT,
+  requireRole(ROLES.N1_CHEF_DEPT),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const campaign = resolveCampaignForUser(req.user!);
+      if (!campaign) return res.status(404).json({ error: 'Campagne introuvable' });
+
+      const { permanents } = getDepartmentTeachers(campaign.departement_id);
+      const submittedIds = new Set(
+        store.voeux.filter((v) => v.campagne_id === campaign.id).map((v) => v.enseignant_id)
+      );
+      const retardataires = permanents.filter((t) => !submittedIds.has(t.id));
+      const nowIso = new Date().toISOString();
+
+      for (const teacher of retardataires) {
+        await createNotification({
+          destinataire_id: teacher.id,
+          titre: `Relance J-2 : Fiche de vœux non soumise (${campaign.semestre})`,
+          message: `La campagne "${campaign.titre}" clôture le ${campaign.date_cloture.slice(0, 10)}. Merci de saisir au moins 3 choix rapidement.`,
+          severite: 'WARNING',
+          type: 'RELANCE_VOEUX',
+          lien_action: '/portal?tab=wishes',
+          metadata: { campagne_id: campaign.id },
+        });
+      }
+
+      campaign.relance_j2_envoyee = true;
+      campaign.relance_j2_envoyee_a = nowIso;
+
+      await logAudit({
+        entiteType: 'CAMPAGNE_VOEUX',
+        entiteId: campaign.id,
+        action: 'REMIND_LATE_TEACHERS',
+        acteurId: req.user!.id,
+        details: { remindedCount: retardataires.length, remindedIds: retardataires.map((r) => r.id) },
+      });
+
+      return res.json({
+        remindedCount: retardataires.length,
+        retardataires: retardataires.map((r) => ({ id: r.id, nom_complet: r.nom_complet })),
+      });
+    } catch (err) {
+      return next(err);
+    }
+  }
+);
+
+/**
+ * POST /api/wishes
+ * Permanent teacher submits ranked wishes (minimum 3 choices enforced per V-02 / RG-17).
+ */
 router.post(
   '/',
   authenticateJWT,
   requireRole(ROLES.A2_ENSEIGNANT),
-  (req: Request, res: Response, next: NextFunction) => {
+  async (req: Request, res: Response, next: NextFunction) => {
     try {
-      if (!campaign.ouverte) {
-        return res.status(403).json({ error: 'La campagne de vœux est actuellement fermée' });
+      const user = req.user!;
+      const teacher = store.utilisateurs.find((u) => u.id === user.id);
+      if (teacher?.statut_enseignant === 'VACATAIRE') {
+        return res.status(403).json({
+          error: 'Les enseignants vacataires ne remplissent pas de fiche de vœux (RG-22)',
+        });
       }
+
       const body = (req.body ?? {}) as {
-        module_ids?: unknown;
-        types_preferes?: unknown;
+        campagne_id?: unknown;
+        choix?: unknown;
         creneaux_preferes?: unknown;
-        contraintes?: unknown;
+        creneaux_indisponibles?: unknown;
+        remarque?: unknown;
       };
-      const moduleIds = Array.isArray(body.module_ids)
-        ? body.module_ids.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
-        : [];
-      if (moduleIds.length === 0) {
-        return res.status(400).json({ error: 'Sélectionnez au moins un module' });
+
+      const campaign =
+        (typeof body.campagne_id === 'string' &&
+          store.campagnes_voeux.find((c) => c.id === body.campagne_id)) ||
+        resolveCampaignForUser(user);
+
+      if (!campaign) {
+        return res.status(404).json({ error: 'Aucune campagne de vœux active' });
       }
 
-      const types: Array<'CM' | 'TD' | 'TP'> = Array.isArray(body.types_preferes)
-        ? body.types_preferes.filter(
-            (x): x is 'CM' | 'TD' | 'TP' => x === 'CM' || x === 'TD' || x === 'TP'
-          )
-        : ['CM', 'TD'];
-      const creneaux = Array.isArray(body.creneaux_preferes)
-        ? body.creneaux_preferes.filter((x): x is string => typeof x === 'string')
-        : [];
-      const contraintes = typeof body.contraintes === 'string' ? body.contraintes.trim() : '';
+      if (isCampaignClosedForSubmission(campaign)) {
+        return res.status(403).json({
+          error: 'La campagne est clôturée : la fiche de vœux est verrouillée (V-02)',
+        });
+      }
 
-      const existingIdx = wishes.findIndex((w) => w.enseignant_id === req.user!.id);
-      const entry: TeacherWish = {
-        id: existingIdx >= 0 ? wishes[existingIdx].id : crypto.randomUUID(),
-        enseignant_id: req.user!.id,
-        module_ids: moduleIds,
-        types_preferes: types.length > 0 ? types : ['CM', 'TD'],
-        creneaux_preferes: creneaux,
-        contraintes,
-        soumis_a: new Date().toISOString(),
+      const rawChoix = Array.isArray(body.choix) ? body.choix : [];
+      const parsedChoix: VoeuChoix[] = rawChoix
+        .filter((c): c is Record<string, unknown> => Boolean(c && typeof c === 'object'))
+        .map((c, idx) => {
+          const modId = String(c.module_id ?? '').trim();
+          const mod = store.modules.find((m) => m.id === modId);
+          const rawType = String(c.type ?? 'CM').trim().toUpperCase();
+          const type: 'CM' | 'TD' | 'TP' =
+            rawType === 'TD' || rawType === 'TP' ? rawType : 'CM';
+          return {
+            rang: idx + 1,
+            module_id: modId,
+            specialite:
+              typeof c.specialite === 'string' && c.specialite.trim()
+                ? c.specialite.trim()
+                : mod?.specialite ?? '',
+            niveau:
+              typeof c.niveau === 'string' && c.niveau.trim()
+                ? c.niveau.trim()
+                : mod?.niveau ?? 'L3',
+            type,
+            creneaux_preferes: Array.isArray(c.creneaux_preferes)
+              ? c.creneaux_preferes.filter((x): x is string => typeof x === 'string')
+              : [],
+            creneaux_indisponibles: Array.isArray(c.creneaux_indisponibles)
+              ? c.creneaux_indisponibles.filter((x): x is string => typeof x === 'string')
+              : [],
+            remarque: typeof c.remarque === 'string' ? c.remarque.trim() : undefined,
+          };
+        })
+        .filter((c) => c.module_id.length > 0);
+
+      if (parsedChoix.length < 3) {
+        return res.status(400).json({
+          error: 'Vous devez saisir au moins 3 choix classés par ordre de priorité (V-02 / RG-17)',
+        });
+      }
+
+      const creneauxPreferes = Array.isArray(body.creneaux_preferes)
+        ? body.creneaux_preferes.filter((x): x is string => typeof x === 'string')
+        : Array.from(new Set(parsedChoix.flatMap((c) => c.creneaux_preferes)));
+      const creneauxIndisponibles = Array.isArray(body.creneaux_indisponibles)
+        ? body.creneaux_indisponibles.filter((x): x is string => typeof x === 'string')
+        : Array.from(new Set(parsedChoix.flatMap((c) => c.creneaux_indisponibles)));
+      const remarque = typeof body.remarque === 'string' ? body.remarque.trim() : '';
+      const nowIso = new Date().toISOString();
+
+      const existingIdx = store.voeux.findIndex(
+        (v) => v.campagne_id === campaign.id && v.enseignant_id === user.id
+      );
+
+      const entry: VoeuEnseignant = {
+        id: existingIdx >= 0 ? store.voeux[existingIdx].id : crypto.randomUUID(),
+        campagne_id: campaign.id,
+        enseignant_id: user.id,
+        choix: parsedChoix,
+        creneaux_preferes: creneauxPreferes,
+        creneaux_indisponibles: creneauxIndisponibles,
+        remarque,
+        soumis_a: nowIso,
+        updated_at: nowIso,
       };
-      if (existingIdx >= 0) wishes[existingIdx] = entry;
-      else wishes.push(entry);
+
+      if (existingIdx >= 0) store.voeux[existingIdx] = entry;
+      else store.voeux.push(entry);
+
+      const chefs = await getChefDeptUsers(campaign.departement_id);
+      for (const chef of chefs) {
+        await createNotification({
+          destinataire_id: chef.id,
+          titre: `Fiche de vœux soumise — ${user.nom_complet}`,
+          message: `${user.nom_complet} a soumis ${parsedChoix.length} choix classés pour ${campaign.semestre}.`,
+          severite: 'INFO',
+          type: 'FICHE_VOEUX_SOUMISE',
+          lien_action: '/portal?tab=wishes',
+          metadata: { campagne_id: campaign.id, enseignant_id: user.id },
+        });
+      }
 
       return res.status(201).json({ wish: entry });
     } catch (err) {
@@ -168,49 +560,309 @@ router.post(
   }
 );
 
+/**
+ * POST /api/wishes/allocate
+ * Runs automatic charge allocation proposal matching needs × ranked wishes (V-04).
+ */
 router.post(
   '/allocate',
   authenticateJWT,
   requireRole(ROLES.N1_CHEF_DEPT),
-  (_req: Request, res: Response) => {
-    const teachers = store.utilisateurs.filter((u) => u.role === ROLES.A2_ENSEIGNANT);
-    const STATUTORY_HOURS = 192;
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const campaign = resolveCampaignForUser(req.user!);
+      if (!campaign) return res.status(404).json({ error: 'Campagne introuvable' });
 
-    allocations = teachers.map((t) => {
-      const wish = wishes.find((w) => w.enseignant_id === t.id);
-      const teacherSeances = store.seances.filter((s) => s.enseignant_id === t.id);
-      const cmCount = teacherSeances.filter((s) => s.type === 'CM').length;
-      const tdCount = teacherSeances.filter((s) => s.type === 'TD').length;
-      const tpCount = teacherSeances.filter((s) => s.type === 'TP').length;
+      const proposed = autoProposeAllocations(campaign);
+      const { coverage, workloads, summary } = computeCampaignCoverageAndWorkloads(campaign);
 
-      const heuresCm = cmCount * 21;
-      const heuresTd = tdCount * 21;
-      const heuresTp = tpCount * 21;
-      const eqTd = Math.round(heuresCm * 1.5 + heuresTd + heuresTp * 0.75);
-      const extra = Math.max(0, eqTd - STATUTORY_HOURS);
+      await logAudit({
+        entiteType: 'AFFECTATION_CHARGES',
+        entiteId: campaign.id,
+        action: 'AUTO_PROPOSE_ALLOCATIONS',
+        acteurId: req.user!.id,
+        details: {
+          proposedCount: proposed.length,
+          uncoveredCount: summary.uncoveredCount,
+          overcoveredCount: summary.overcoveredCount,
+        },
+      });
 
-      const modCodes = Array.from(
-        new Set(
-          (wish?.module_ids ?? teacherSeances.map((s) => s.module_id)).map(
-            (id) => store.modules.find((m) => m.id === id)?.code ?? id
-          )
-        )
-      );
+      return res.json({
+        allocations: proposed,
+        coverage,
+        workloads,
+        summary,
+      });
+    } catch (err) {
+      return next(err);
+    }
+  }
+);
 
-      return {
-        enseignant_id: t.id,
-        enseignant_nom: t.nom_complet,
-        modules_affectes: modCodes,
-        heures_cm: heuresCm,
-        heures_td: heuresTd,
-        heures_tp: heuresTp,
-        total_heures_eq_td: eqTd,
-        charge_statutaire: STATUTORY_HOURS,
-        heures_complementaires: extra,
+/**
+ * POST /api/wishes/allocations
+ * Manual adjustment or direct vacataire assignment by N1_CHEF_DEPT (V-04 / V-05).
+ */
+router.post(
+  '/allocations',
+  authenticateJWT,
+  requireRole(ROLES.N1_CHEF_DEPT),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const campaign = resolveCampaignForUser(req.user!);
+      if (!campaign) return res.status(404).json({ error: 'Campagne introuvable' });
+
+      const body = (req.body ?? {}) as {
+        enseignant_id?: unknown;
+        module_id?: unknown;
+        type?: unknown;
+        cible_label?: unknown;
+        section_id?: unknown;
+        groupe_id?: unknown;
+        motif?: unknown;
       };
-    });
 
-    res.json({ allocations });
+      const enseignantId = typeof body.enseignant_id === 'string' ? body.enseignant_id.trim() : '';
+      const moduleId = typeof body.module_id === 'string' ? body.module_id.trim() : '';
+      const rawType = typeof body.type === 'string' ? body.type.trim().toUpperCase() : 'TD';
+      const type: 'CM' | 'TD' | 'TP' =
+        rawType === 'CM' || rawType === 'TP' ? rawType : 'TD';
+      const cibleLabel =
+        typeof body.cible_label === 'string' && body.cible_label.trim()
+          ? body.cible_label.trim()
+          : `${type} Groupe`;
+      const motif = typeof body.motif === 'string' ? body.motif.trim() : null;
+
+      const teacher = store.utilisateurs.find((u) => u.id === enseignantId && u.role === ROLES.A2_ENSEIGNANT);
+      const mod = store.modules.find((m) => m.id === moduleId);
+      if (!teacher || !mod) {
+        return res.status(400).json({ error: 'Enseignant ou module invalide' });
+      }
+
+      if (campaign.statut === 'VALIDEE' && (!motif || motif.length < 3)) {
+        return res.status(400).json({
+          error: 'Un motif est obligatoire pour modifier une affectation déjà validée (RG-16)',
+        });
+      }
+
+      const nowIso = new Date().toISOString();
+      const entry: AffectationCharge = {
+        id: crypto.randomUUID(),
+        campagne_id: campaign.id,
+        enseignant_id: enseignantId,
+        module_id: moduleId,
+        type,
+        section_id: typeof body.section_id === 'string' ? body.section_id.trim() : null,
+        groupe_id: typeof body.groupe_id === 'string' ? body.groupe_id.trim() : null,
+        cible_label: cibleLabel,
+        origine:
+          teacher.statut_enseignant === 'VACATAIRE' ? 'DIRECTE_VACATAIRE' : 'MANUEL_CHEF',
+        statut: campaign.statut === 'VALIDEE' ? 'VALIDEE' : 'PROPOSEE',
+        rang_voeu: null,
+        created_at: nowIso,
+        updated_at: nowIso,
+      };
+      store.affectations.push(entry);
+
+      if (campaign.statut === 'VALIDEE') {
+        if (!store.module_enseignants.some((me) => me.module_id === moduleId && me.enseignant_id === enseignantId)) {
+          store.module_enseignants.push({
+            id: crypto.randomUUID(),
+            module_id: moduleId,
+            enseignant_id: enseignantId,
+          });
+        }
+        await logAudit({
+          entiteType: 'AFFECTATION_CHARGES',
+          entiteId: entry.id,
+          action: 'MODIFY_VALIDATED_ALLOCATION',
+          acteurId: req.user!.id,
+          avant: null,
+          apres: { enseignant_id: enseignantId, module_id: moduleId, type, cible_label: cibleLabel },
+          motif,
+        });
+        await createNotification({
+          destinataire_id: enseignantId,
+          titre: `Charge pédagogique modifiée (${mod.code})`,
+          message: `Affectation ajoutée : ${mod.code} ${type} (${cibleLabel}). Motif : ${motif}`,
+          severite: 'WARNING',
+          type: 'CHARGE_DEFINITIVE',
+          lien_action: '/portal?tab=wishes',
+        });
+      }
+
+      const result = computeCampaignCoverageAndWorkloads(campaign);
+      return res.status(201).json({ allocation: entry, ...result });
+    } catch (err) {
+      return next(err);
+    }
+  }
+);
+
+/**
+ * DELETE /api/wishes/allocations/:id
+ * Removes an allocation entry (with mandatory motif & notification if already validated per RG-16 / V-06).
+ */
+router.delete(
+  '/allocations/:id',
+  authenticateJWT,
+  requireRole(ROLES.N1_CHEF_DEPT),
+  async (req: Request<{ id: string }>, res: Response, next: NextFunction) => {
+    try {
+      const idx = store.affectations.findIndex((a) => a.id === req.params.id);
+      if (idx < 0) return res.status(404).json({ error: 'Affectation introuvable' });
+
+      const target = store.affectations[idx];
+      const campaign = store.campagnes_voeux.find((c) => c.id === target.campagne_id);
+      const motif = typeof req.body?.motif === 'string' ? req.body.motif.trim() : '';
+
+      if (campaign?.statut === 'VALIDEE' && motif.length < 3) {
+        return res.status(400).json({
+          error: 'Un motif est obligatoire pour retirer une affectation déjà validée (RG-16)',
+        });
+      }
+
+      store.affectations.splice(idx, 1);
+
+      if (campaign?.statut === 'VALIDEE') {
+        const mod = store.modules.find((m) => m.id === target.module_id);
+        await logAudit({
+          entiteType: 'AFFECTATION_CHARGES',
+          entiteId: target.id,
+          action: 'REMOVE_VALIDATED_ALLOCATION',
+          acteurId: req.user!.id,
+          avant: {
+            enseignant_id: target.enseignant_id,
+            module_id: target.module_id,
+            type: target.type,
+            cible_label: target.cible_label,
+          },
+          apres: null,
+          motif,
+        });
+        await createNotification({
+          destinataire_id: target.enseignant_id,
+          titre: `Charge pédagogique retirée (${mod?.code ?? ''})`,
+          message: `Retrait de ${mod?.code ?? ''} ${target.type} (${target.cible_label}). Motif : ${motif}`,
+          severite: 'WARNING',
+          type: 'CHARGE_DEFINITIVE',
+          lien_action: '/portal?tab=wishes',
+        });
+      }
+
+      return res.json({ deleted: true, id: target.id });
+    } catch (err) {
+      return next(err);
+    }
+  }
+);
+
+/**
+ * POST /api/wishes/validate
+ * N1_CHEF_DEPT validates the final allocation (V-06), locks it, notifies each teacher,
+ * and feeds M1 EDT eligibility (V-07).
+ */
+router.post(
+  '/validate',
+  authenticateJWT,
+  requireRole(ROLES.N1_CHEF_DEPT),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const campaign = resolveCampaignForUser(req.user!);
+      if (!campaign) return res.status(404).json({ error: 'Campagne introuvable' });
+
+      const campAllocations = store.affectations.filter((a) => a.campagne_id === campaign.id);
+      if (campAllocations.length === 0) {
+        return res.status(400).json({
+          error: "Aucune affectation à valider : lancez d'abord la proposition automatique ou affectez manuellement.",
+        });
+      }
+
+      const nowIso = new Date().toISOString();
+      campaign.statut = 'VALIDEE';
+      campaign.updated_at = nowIso;
+
+      for (const a of campAllocations) {
+        a.statut = 'VALIDEE';
+        a.updated_at = nowIso;
+        if (
+          !store.module_enseignants.some(
+            (me) => me.module_id === a.module_id && me.enseignant_id === a.enseignant_id
+          )
+        ) {
+          store.module_enseignants.push({
+            id: crypto.randomUUID(),
+            module_id: a.module_id,
+            enseignant_id: a.enseignant_id,
+          });
+        }
+      }
+
+      const { workloads } = computeCampaignCoverageAndWorkloads(campaign);
+      let notifiedTeachers = 0;
+
+      for (const w of workloads) {
+        if (w.affectations_count === 0) continue;
+        await createNotification({
+          destinataire_id: w.enseignant_id,
+          titre: `Charge définitive validée (${campaign.semestre})`,
+          message: `Votre charge validée : ${w.modules_affectes.join(', ')} · ${w.nb_cm} CM, ${w.nb_td} TD, ${w.nb_tp} TP = ${w.volume_hebdo_h}h/semaine (${w.statut_charge}).`,
+          severite: 'INFO',
+          type: 'CHARGE_DEFINITIVE',
+          lien_action: '/portal?tab=wishes',
+          metadata: { campagne_id: campaign.id, volume_hebdo_h: w.volume_hebdo_h },
+        });
+        notifiedTeachers += 1;
+      }
+
+      await logAudit({
+        entiteType: 'CAMPAGNE_VOEUX',
+        entiteId: campaign.id,
+        action: 'VALIDATE_ALLOCATIONS',
+        acteurId: req.user!.id,
+        details: {
+          affectationsCount: campAllocations.length,
+          notifiedTeachers,
+        },
+      });
+
+      return res.json({
+        campaign,
+        validatedCount: campAllocations.length,
+        notifiedTeachers,
+      });
+    } catch (err) {
+      return next(err);
+    }
+  }
+);
+
+/**
+ * GET /api/wishes/pdf
+ * Bonus V-08: Official PDF summary of workload allocations per teacher & module.
+ */
+router.get(
+  '/pdf',
+  authenticateJWT,
+  requireRole(ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN, ROLES.N3_RECTORAT),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const requestedDeptId =
+        typeof req.query.departement_id === 'string' ? req.query.departement_id.trim() : undefined;
+      const campaign = resolveCampaignForUser(req.user!, requestedDeptId);
+      if (!campaign) return res.status(404).json({ error: 'Campagne introuvable' });
+
+      const pdfBuffer = await generateM0ChargesPdf(campaign);
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="charges-pedagogiques-${campaign.semestre}.pdf"`
+      );
+      return res.status(200).send(pdfBuffer);
+    } catch (err) {
+      return next(err);
+    }
   }
 );
 

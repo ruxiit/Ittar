@@ -1079,4 +1079,254 @@ router.patch(
   }
 );
 
+/**
+ * GET /api/rattrapages/availability
+ * Preview slot availability for a proposed RATTRAPAGE or REMPLACEMENT (excludes original seance).
+ */
+router.get(
+  '/availability',
+  authenticateJWT,
+  requireRole(ROLES.A2_ENSEIGNANT, ROLES.N1_CHEF_DEPT),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const seanceOrigineId =
+        typeof req.query.seance_origine_id === 'string' ? req.query.seance_origine_id.trim() : '';
+      const jourSemaine =
+        typeof req.query.jour_semaine === 'string' ? normalizeDay(req.query.jour_semaine) : '';
+      const creneauHoraire =
+        typeof req.query.creneau_horaire === 'string'
+          ? normalizeSlotString(req.query.creneau_horaire)
+          : '';
+      const salleCode =
+        typeof req.query.salle_code === 'string' ? req.query.salle_code.trim().toUpperCase() : '';
+
+      if (!seanceOrigineId || !jourSemaine || !creneauHoraire || !salleCode) {
+        return res.status(400).json({ error: 'Paramètres requis manquants' });
+      }
+      const ctx = await loadTimetableContext();
+      const orig = ctx.seances.find((s) => s.id === seanceOrigineId);
+      if (!orig) return res.status(404).json({ error: 'Séance introuvable' });
+
+      const edtId = getSeanceEdtId(orig) ?? '';
+      const conflicts = detectConflicts(
+        ctx.seances,
+        {
+          emploi_du_temps_id: edtId,
+          section_id: orig.section_id,
+          module_id: orig.module_id,
+          type: (orig.type ?? 'CM') as 'CM' | 'TD' | 'TP',
+          groupe_id: orig.groupe_id,
+          enseignant_id: orig.enseignant_id,
+          salle_code: salleCode,
+          jour_semaine: jourSemaine,
+          creneau_horaire: creneauHoraire,
+        },
+        ctx.maps,
+        orig.id
+      );
+
+      return res.json({
+        available: conflicts.length === 0,
+        conflicts,
+      });
+    } catch (err) {
+      return next(err);
+    }
+  }
+);
+
+/**
+ * AE-01: Teacher declares an absence in advance (cancels the occurrence and notifies N1 + students immediately).
+ */
+router.post(
+  '/teacher-absences/declare',
+  authenticateJWT,
+  requireRole(ROLES.A2_ENSEIGNANT),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const body = (req.body ?? {}) as {
+        seance_id?: unknown;
+        occurrence_id?: unknown;
+        motif?: unknown;
+        piece_jointe_nom?: unknown;
+      };
+      const seanceId = typeof body.seance_id === 'string' ? body.seance_id.trim() : '';
+      const occurrenceId = typeof body.occurrence_id === 'string' ? body.occurrence_id.trim() : null;
+      const motif = typeof body.motif === 'string' ? body.motif.trim() : '';
+      const pieceJointe =
+        typeof body.piece_jointe_nom === 'string' && body.piece_jointe_nom.trim()
+          ? body.piece_jointe_nom.trim()
+          : null;
+
+      if (!seanceId || !motif) {
+        return res.status(400).json({ error: 'seance_id et motif sont obligatoires (AE-01)' });
+      }
+
+      const ctx = await loadTimetableContext();
+      const seance = ctx.seances.find((s) => s.id === seanceId);
+      if (!seance) return res.status(404).json({ error: 'Séance introuvable' });
+      if (seance.enseignant_id !== req.user!.id) {
+        return res.status(403).json({ error: 'Accès refusé' });
+      }
+
+      const occ = occurrenceId
+        ? store.seance_occurrences.find((o) => o.id === occurrenceId && o.seance_id === seanceId)
+        : store.seance_occurrences.find((o) => o.seance_id === seanceId && o.statut === 'PLANIFIEE');
+
+      if (occ) {
+        occ.statut = 'ANNULEE';
+        occ.motif_annulation = motif;
+      }
+
+      const mod = ctx.maps.modules.get(seance.module_id);
+      const deptId = mod?.departement_id ?? req.user!.departement_id ?? '';
+      const nowIso = new Date().toISOString();
+
+      const absEntry = {
+        id: crypto.randomUUID(),
+        seance_id: seance.id,
+        occurrence_id: occ?.id ?? null,
+        enseignant_id: req.user!.id,
+        departement_id: deptId,
+        module_id: seance.module_id,
+        date_seance: occ?.date_seance ?? seance.date_seance ?? nowIso.slice(0, 10),
+        jour_semaine: seance.jour_semaine ?? null,
+        creneau_horaire: seance.creneau_horaire ?? '08:00-09:30',
+        salle_code: seance.salle_code,
+        origine: 'DECLAREE' as const,
+        statut: 'DECLAREE' as const,
+        motif,
+        piece_jointe_nom: pieceJointe,
+        detected_at: nowIso,
+      };
+      store.absences_enseignants.push(absEntry);
+
+      // Notify Chef de Département (N1) & affected students immediately (AE-01 / M4)
+      const chefs = ctx.utilisateurs.filter(
+        (u) => u.role === ROLES.N1_CHEF_DEPT && (!deptId || u.departement_id === deptId)
+      );
+      for (const chef of chefs) {
+        await createNotif({
+          destinataire_id: chef.id,
+          titre: `Absence déclarée — ${req.user!.nom_complet} (${mod?.code ?? ''})`,
+          message: `Séance du ${absEntry.date_seance} (${absEntry.creneau_horaire}) annulée. Motif : ${motif}`,
+          type: 'TEACHER_ABSENCE_DECLARED',
+          severite: 'WARNING',
+        });
+      }
+
+      const students = await getSeanceRecipientStudentIds(seance, ctx.groupes);
+      for (const sid of students) {
+        await createNotif({
+          destinataire_id: sid,
+          titre: `Séance annulée — ${mod?.code ?? ''}`,
+          message: `La séance du ${absEntry.date_seance} (${absEntry.creneau_horaire}) avec ${req.user!.nom_complet} est annulée.`,
+          type: 'SEANCE_ANNULEE',
+          severite: 'WARNING',
+        });
+      }
+
+      await logAudit({
+        entiteType: 'ABSENCE_ENSEIGNANT',
+        entiteId: absEntry.id,
+        action: 'DECLARE_TEACHER_ABSENCE',
+        acteurId: req.user!.id,
+        details: { seance_id: seanceId, occurrence_id: occ?.id ?? null, motif, pieceJointe },
+      });
+
+      return res.status(201).json({ absence: absEntry, notifiedStudents: students.length });
+    } catch (err) {
+      return next(err);
+    }
+  }
+);
+
+/**
+ * AE-03: Teacher regularizes an auto-detected absence (retard / oubli d'appel + motif).
+ */
+router.patch(
+  '/teacher-absences/:occurrenceId/regularize',
+  authenticateJWT,
+  requireRole(ROLES.A2_ENSEIGNANT),
+  async (req: Request<{ occurrenceId: string }>, res: Response, next: NextFunction) => {
+    try {
+      const { occurrenceId } = req.params;
+      const motif = typeof req.body?.motif === 'string' ? req.body.motif.trim() : '';
+      if (!motif) {
+        return res.status(400).json({ error: 'Un motif de régularisation est obligatoire (AE-03)' });
+      }
+      const signal = store.teacher_absences.find((t) => t.occurrence_id === occurrenceId);
+      if (!signal) return res.status(404).json({ error: 'Signalement introuvable' });
+      if (signal.enseignant_id !== req.user!.id) {
+        return res.status(403).json({ error: 'Accès refusé' });
+      }
+      signal.motif_resolution = motif;
+      signal.statut = 'RATTRAPAGE_DEMANDE';
+
+      await logAudit({
+        entiteType: 'TEACHER_ABSENCE',
+        entiteId: signal.id,
+        action: 'REGULARIZE_TEACHER_ABSENCE',
+        acteurId: req.user!.id,
+        details: { occurrence_id: occurrenceId, motif },
+      });
+
+      return res.json({ absence: signal });
+    } catch (err) {
+      return next(err);
+    }
+  }
+);
+
+/**
+ * AE-06 (Bonus): Returns free qualified replacement teachers for an absent seance.
+ */
+router.get(
+  '/teacher-absences/:seanceId/replacement-candidates',
+  authenticateJWT,
+  requireRole(ROLES.N1_CHEF_DEPT),
+  async (req: Request<{ seanceId: string }>, res: Response, next: NextFunction) => {
+    try {
+      const ctx = await loadTimetableContext();
+      const seance = ctx.seances.find((s) => s.id === req.params.seanceId);
+      if (!seance) return res.status(404).json({ error: 'Séance introuvable' });
+      const mod = ctx.maps.modules.get(seance.module_id);
+      if (!mod) return res.status(404).json({ error: 'Module introuvable' });
+
+      const candidates = ctx.utilisateurs.filter((u) => {
+        if (u.role !== ROLES.A2_ENSEIGNANT || u.id === seance.enseignant_id) return false;
+        if (!isTeacherCompatibleWithModule(u, mod).ok) return false;
+        const conflicts = detectConflicts(
+          ctx.seances,
+          {
+            emploi_du_temps_id: getSeanceEdtId(seance) ?? '',
+            section_id: seance.section_id,
+            module_id: seance.module_id,
+            type: (seance.type ?? 'CM') as 'CM' | 'TD' | 'TP',
+            groupe_id: seance.groupe_id,
+            enseignant_id: u.id,
+            salle_code: seance.salle_code,
+            jour_semaine: normalizeDay(seance.jour_semaine ?? 'DIMANCHE'),
+            creneau_horaire: normalizeSlotString(seance.creneau_horaire ?? '08:00-09:30'),
+          },
+          ctx.maps,
+          seance.id
+        );
+        return conflicts.length === 0;
+      });
+
+      return res.json({
+        candidates: candidates.map((c) => ({
+          id: c.id,
+          nom_complet: c.nom_complet,
+          specialite: c.specialite ?? '',
+          statut_enseignant: c.statut_enseignant ?? 'PERMANENT',
+        })),
+      });
+    } catch (err) {
+      return next(err);
+    }
+  }
+);
+
 export default router;

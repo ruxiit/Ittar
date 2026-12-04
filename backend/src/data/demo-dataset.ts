@@ -4,18 +4,26 @@ import {
   parseSlotToMinutes,
 } from '../config/timetable.constants.js';
 import type {
+  AbsenceEnseignant,
+  AffectationCharge,
+  AttributionSalle,
   AuditLog,
+  CalendrierUniversitaire,
+  CampagneVoeux,
   DemandeRattrapage,
   Departement,
   EmploiDuTemps,
   Faculte,
+  GrilleHoraire,
   Groupe,
+  InscriptionDette,
   InscriptionEtudiant,
   Justificatif,
   Module,
   ModuleEnseignant,
   ModuleGroupe,
   Notification,
+  ParametreDepartement,
   Presence,
   PrivateFileEntry,
   Ressource,
@@ -27,6 +35,7 @@ import type {
   Section,
   SessionQR,
   Utilisateur,
+  VoeuEnseignant,
 } from '../types/domain.js';
 
 export function deterministicUuid(group: number, index: number): string {
@@ -72,12 +81,21 @@ export interface DemoDataset {
   privateFiles: Map<string, PrivateFileEntry>;
   audit_logs: AuditLog[];
   notifications: Notification[];
+  calendrier_universitaire: CalendrierUniversitaire;
+  attributions_salles: AttributionSalle[];
+  grilles_horaires: GrilleHoraire[];
+  parametres_departement: ParametreDepartement[];
+  inscriptions_dettes: InscriptionDette[];
+  campagnes_voeux: CampagneVoeux[];
+  voeux: VoeuEnseignant[];
+  affectations: AffectationCharge[];
+  absences_enseignants: AbsenceEnseignant[];
 }
 
 export function createDemoDataset(passwordRounds = 8): DemoDataset {
   const passwordHash = bcrypt.hashSync(DEMO_PASSWORD, passwordRounds);
 
-  // 1. Faculty
+  // 1. Faculties (8 faculties per CDC v2 referentiel)
   const FACULTE_ID = deterministicUuid(1, 1);
   const facultes: Faculte[] = [
     {
@@ -86,6 +104,13 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
       nom: 'Faculté de Technologie',
       universite: 'Université Badji Mokhtar - Annaba (UBMA)',
     },
+    { id: deterministicUuid(1, 2), code: 'FS', nom: 'Faculté des Sciences', universite: 'UBMA' },
+    { id: deterministicUuid(1, 3), code: 'FSI-MED', nom: 'Faculté de Médecine', universite: 'UBMA' },
+    { id: deterministicUuid(1, 4), code: 'FDSP', nom: 'Faculté de Droit et Sciences Politiques', universite: 'UBMA' },
+    { id: deterministicUuid(1, 5), code: 'FSECG', nom: 'Faculté des Sciences Économiques et Gestion', universite: 'UBMA' },
+    { id: deterministicUuid(1, 6), code: 'FLSH', nom: 'Faculté des Lettres et Sciences Humaines', universite: 'UBMA' },
+    { id: deterministicUuid(1, 7), code: 'FST', nom: 'Faculté des Sciences de la Terre', universite: 'UBMA' },
+    { id: deterministicUuid(1, 8), code: 'FSI-ENG', nom: "Faculté des Sciences de l'Ingénieur", universite: 'UBMA' },
   ];
 
   // 2. Departments
@@ -307,16 +332,18 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
   seedStudentGroup(GRP_INFO_G5_ID, DEPT_INFO_ID, 'n08', 10, 116, null);
   seedStudentGroup(GRP_INFO_G6_ID, DEPT_INFO_ID, 'n09', 10, 126, null);
 
-  // 8 Teachers
+  // 8 Permanent Teachers (teacherIds[5] teaches across INFO & MATH) + 2 Vacataires
   const TEACHERS_SEED = [
-    { email: 'prof.algo@ubma.dz', prenom: 'Kamel', nom: 'Bouzid', nom_complet: 'Dr. Kamel Bouzid', departement_id: DEPT_INFO_ID, specialite: 'Algorithmique' },
-    { email: 'prof.bdd@ubma.dz', prenom: 'Nadia', nom: 'Khelifi', nom_complet: 'Dr. Nadia Khelifi', departement_id: DEPT_INFO_ID, specialite: 'Bases de Données' },
-    { email: 'prof.sys@ubma.dz', prenom: 'Mourad', nom: 'Zerrouki', nom_complet: 'Dr. Mourad Zerrouki', departement_id: DEPT_INFO_ID, specialite: 'Systèmes' },
-    { email: 'prof.res@ubma.dz', prenom: 'Samira', nom: 'Brahimi', nom_complet: 'Dr. Samira Brahimi', departement_id: DEPT_INFO_ID, specialite: 'Réseaux' },
-    { email: 'prof.ia@ubma.dz', prenom: 'Farid', nom: 'Haddad', nom_complet: 'Pr. Farid Haddad', departement_id: DEPT_INFO_ID, specialite: 'Intelligence Artificielle' },
-    { email: 'prof.gl@ubma.dz', prenom: 'Leila', nom: 'Messaoudi', nom_complet: 'Dr. Leila Messaoudi', departement_id: DEPT_INFO_ID, specialite: 'Algorithmique' },
-    { email: 'prof.analyse@ubma.dz', prenom: 'Rachid', nom: 'Toumi', nom_complet: 'Pr. Rachid Toumi', departement_id: DEPT_MATH_ID, specialite: 'Analyse Numérique' },
-    { email: 'prof.proba@ubma.dz', prenom: 'Houda', nom: 'Belkacem', nom_complet: 'Dr. Houda Belkacem', departement_id: DEPT_MATH_ID, specialite: 'Probabilités' },
+    { email: 'prof.algo@ubma.dz', prenom: 'Kamel', nom: 'Bouzid', nom_complet: 'Dr. Kamel Bouzid', departement_id: DEPT_INFO_ID, departement_secondaire_id: null as string | null, specialite: 'Algorithmique', statut_enseignant: 'PERMANENT' as const, grade: 'MCA' as const },
+    { email: 'prof.bdd@ubma.dz', prenom: 'Nadia', nom: 'Khelifi', nom_complet: 'Dr. Nadia Khelifi', departement_id: DEPT_INFO_ID, departement_secondaire_id: null as string | null, specialite: 'Bases de Données', statut_enseignant: 'PERMANENT' as const, grade: 'MCB' as const },
+    { email: 'prof.sys@ubma.dz', prenom: 'Mourad', nom: 'Zerrouki', nom_complet: 'Dr. Mourad Zerrouki', departement_id: DEPT_INFO_ID, departement_secondaire_id: null as string | null, specialite: 'Systèmes', statut_enseignant: 'PERMANENT' as const, grade: 'MCB' as const },
+    { email: 'prof.res@ubma.dz', prenom: 'Samira', nom: 'Brahimi', nom_complet: 'Dr. Samira Brahimi', departement_id: DEPT_INFO_ID, departement_secondaire_id: null as string | null, specialite: 'Réseaux', statut_enseignant: 'PERMANENT' as const, grade: 'MAA' as const },
+    { email: 'prof.ia@ubma.dz', prenom: 'Farid', nom: 'Haddad', nom_complet: 'Pr. Farid Haddad', departement_id: DEPT_INFO_ID, departement_secondaire_id: null as string | null, specialite: 'Intelligence Artificielle', statut_enseignant: 'PERMANENT' as const, grade: 'PR' as const },
+    { email: 'prof.gl@ubma.dz', prenom: 'Leila', nom: 'Messaoudi', nom_complet: 'Dr. Leila Messaoudi', departement_id: DEPT_INFO_ID, departement_secondaire_id: DEPT_MATH_ID, specialite: 'Algorithmique', statut_enseignant: 'PERMANENT' as const, grade: 'MCB' as const },
+    { email: 'prof.analyse@ubma.dz', prenom: 'Rachid', nom: 'Toumi', nom_complet: 'Pr. Rachid Toumi', departement_id: DEPT_MATH_ID, departement_secondaire_id: null as string | null, specialite: 'Analyse Numérique', statut_enseignant: 'PERMANENT' as const, grade: 'PR' as const },
+    { email: 'prof.proba@ubma.dz', prenom: 'Houda', nom: 'Belkacem', nom_complet: 'Dr. Houda Belkacem', departement_id: DEPT_MATH_ID, departement_secondaire_id: null as string | null, specialite: 'Probabilités', statut_enseignant: 'PERMANENT' as const, grade: 'MCA' as const },
+    { email: 'vac.info@ubma.dz', prenom: 'Youssef', nom: 'Guendouz', nom_complet: 'M. Youssef Guendouz (Vacataire)', departement_id: DEPT_INFO_ID, departement_secondaire_id: null as string | null, specialite: 'Réseaux', statut_enseignant: 'VACATAIRE' as const, grade: 'VACATAIRE' as const },
+    { email: 'vac.math@ubma.dz', prenom: 'Amira', nom: 'Ferhat', nom_complet: 'Mme Amira Ferhat (Vacataire)', departement_id: DEPT_MATH_ID, departement_secondaire_id: null as string | null, specialite: 'Analyse Numérique', statut_enseignant: 'VACATAIRE' as const, grade: 'VACATAIRE' as const },
   ];
 
   const teacherIds: string[] = [];
@@ -332,10 +359,15 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
       nom: t.nom,
       nom_complet: t.nom_complet,
       role: ROLES.A2_ENSEIGNANT,
-      matricule: `ENS-2026-${String(idx + 1).padStart(3, '0')}`,
+      matricule: t.statut_enseignant === 'VACATAIRE'
+        ? `VAC-2026-${String(idx + 1).padStart(3, '0')}`
+        : `ENS-2026-${String(idx + 1).padStart(3, '0')}`,
       departement_id: t.departement_id,
+      departement_secondaire_id: t.departement_secondaire_id,
       faculte_id: FACULTE_ID,
       specialite: t.specialite,
+      statut_enseignant: t.statut_enseignant,
+      grade: t.grade,
       actif: true,
     });
   });
@@ -585,7 +617,7 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
     { id: deterministicUuid(9, 16), module_id: modules[3].id, groupe_id: GRP_INFO_G6_ID, enseignant_id: teacherIds[3] },
   ];
 
-  // 8. 10 Rooms (9 DISPONIBLE, SALLE-M01 in MAINTENANCE)
+  // 8. 12 Rooms (11 DISPONIBLE, SALLE-M01 in MAINTENANCE)
   const salles: Salle[] = [
     { id: deterministicUuid(10, 1), code: 'AMPHI-A', nom: 'Amphithéâtre A', batiment: 'Bloc Central', capacite: 180, type: 'AMPHI', equipements: ['PROJECTEUR', 'MICRO', 'WIFI'], statut: 'DISPONIBLE', statut_r13: 'DISPONIBLE' },
     { id: deterministicUuid(10, 2), code: 'AMPHI-B', nom: 'Amphithéâtre B', batiment: 'Bloc Central', capacite: 150, type: 'AMPHI', equipements: ['PROJECTEUR', 'MICRO', 'WIFI'], statut: 'DISPONIBLE', statut_r13: 'DISPONIBLE' },
@@ -597,6 +629,8 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
     { id: deterministicUuid(10, 8), code: 'SALLE-M01', nom: 'Salle Math 01', batiment: 'Bloc Mathématiques', capacite: 40, type: 'TD', equipements: ['TABLEAU'], statut: 'MAINTENANCE', statut_r13: 'MAINTENANCE' },
     { id: deterministicUuid(10, 9), code: 'SALLE-M02', nom: 'Salle Math 02', batiment: 'Bloc Mathématiques', capacite: 40, type: 'TD', equipements: ['PROJECTEUR', 'TABLEAU'], statut: 'DISPONIBLE', statut_r13: 'DISPONIBLE' },
     { id: deterministicUuid(10, 10), code: 'SALLE-M03', nom: 'Salle Math 03', batiment: 'Bloc Mathématiques', capacite: 35, type: 'TD', equipements: ['TABLEAU'], statut: 'DISPONIBLE', statut_r13: 'DISPONIBLE' },
+    { id: deterministicUuid(10, 11), code: 'SALLE-I04', nom: 'Salle Info 04', batiment: 'Bloc Informatique', capacite: 40, type: 'TD', equipements: ['PROJECTEUR', 'TABLEAU'], statut: 'DISPONIBLE', statut_r13: 'DISPONIBLE' },
+    { id: deterministicUuid(10, 12), code: 'SALLE-M04', nom: 'Laboratoire Math TP', batiment: 'Bloc Mathématiques', capacite: 32, type: 'TP', equipements: ['PC_32', 'TABLEAU'], statut: 'DISPONIBLE', statut_r13: 'DISPONIBLE' },
   ];
 
   // 9. Emplois du temps (Section B is BROUILLON for N1 demo; Section A & Math A are PUBLIE)
@@ -759,7 +793,8 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
     buildSeance(57, EDT_SEC_B_ID, SEC_INFO_B_ID, modules[3].id, GRP_INFO_G6_ID, teacherIds[3], 'SALLE-TP2', 'TP', 'MERCREDI', '14:30-16:00', '2026-12-02', 'BROUILLON', false),
   ];
 
-  // Generate semester occurrences for all PUBLIEE seances
+  // Generate semester occurrences for all PUBLIEE seances (skipping public holidays RG-20)
+  const SEED_HOLIDAY_DATES = new Set(['2026-10-12', '2026-11-01']);
   const seance_occurrences: SeanceOccurrence[] = [];
   let occSeq = 1;
   for (const s of seances) {
@@ -770,6 +805,7 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
       s.jour_semaine ?? 'DIMANCHE'
     );
     for (const dateStr of dates) {
+      if (SEED_HOLIDAY_DATES.has(dateStr)) continue;
       seance_occurrences.push({
         id: deterministicUuid(22, occSeq),
         seance_id: s.id,
@@ -1254,6 +1290,317 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
     },
   ];
 
+  const calendrier_universitaire: CalendrierUniversitaire = {
+    id: deterministicUuid(24, 1),
+    annee_universitaire: ANNEE_UNIVERSITAIRE,
+    semestre_1_debut: SEMESTER_START_DATE,
+    semestre_1_fin: SEMESTER_END_DATE,
+    semestre_2_debut: '2027-01-17',
+    semestre_2_fin: '2027-05-13',
+    jours_feries: [
+      { date: '2026-10-12', label: 'Journée Universitaire (Jour férié démo)' },
+      { date: '2026-11-01', label: 'Fête de la Révolution (1er Novembre)' },
+    ],
+    vacances: [
+      { debut: '2026-12-20', fin: '2026-12-24', label: 'Vacances d’hiver (fin de semestre)' },
+    ],
+    ramadan_debut: '2026-11-23',
+    ramadan_fin: '2026-12-19',
+    periode_emd_debut: '2026-12-06',
+    periode_emd_fin: '2026-12-17',
+    saisi_par: RECTORAT_ID,
+    updated_at: '2026-09-01T08:00:00.000Z',
+  };
+
+  const infoRooms = ['AMPHI-A', 'AMPHI-B', 'SALLE-I01', 'SALLE-I02', 'SALLE-I03', 'SALLE-TP1', 'SALLE-TP2'];
+  const mathRooms = ['AMPHI-A', 'AMPHI-B', 'SALLE-M01', 'SALLE-M02', 'SALLE-M03'];
+  const attributions_salles: AttributionSalle[] = [
+    ...infoRooms.map((code, idx) => ({
+      id: deterministicUuid(25, idx + 1),
+      salle_code: code,
+      departement_id: DEPT_INFO_ID,
+      semestre: 'S5',
+      annee_universitaire: ANNEE_UNIVERSITAIRE,
+      attribuee_par: DOYEN_ID,
+      created_at: '2026-09-05T09:00:00.000Z',
+    })),
+    ...mathRooms.map((code, idx) => ({
+      id: deterministicUuid(25, 20 + idx + 1),
+      salle_code: code,
+      departement_id: DEPT_MATH_ID,
+      semestre: 'S5',
+      annee_universitaire: ANNEE_UNIVERSITAIRE,
+      attribuee_par: DOYEN_ID,
+      created_at: '2026-09-05T09:00:00.000Z',
+    })),
+  ];
+
+  const DEFAULT_NORMAL_SLOTS = [
+    { numero: 1, debut: '08:00', fin: '09:30', label: '08:00-09:30' },
+    { numero: 2, debut: '09:30', fin: '11:00', label: '09:30-11:00' },
+    { numero: 3, debut: '11:00', fin: '12:30', label: '11:00-12:30' },
+    { numero: 4, debut: '13:00', fin: '14:30', label: '13:00-14:30' },
+    { numero: 5, debut: '14:30', fin: '16:00', label: '14:30-16:00' },
+    { numero: 6, debut: '16:00', fin: '17:30', label: '16:00-17:30' },
+  ];
+  const DEFAULT_RAMADAN_SLOTS = [
+    { numero: 1, debut: '08:30', fin: '09:30', label: '08:30-09:30' },
+    { numero: 2, debut: '09:40', fin: '10:40', label: '09:40-10:40' },
+    { numero: 3, debut: '10:50', fin: '11:50', label: '10:50-11:50' },
+    { numero: 4, debut: '12:30', fin: '13:30', label: '12:30-13:30' },
+    { numero: 5, debut: '13:40', fin: '14:40', label: '13:40-14:40' },
+    { numero: 6, debut: '14:50', fin: '15:50', label: '14:50-15:50' },
+  ];
+  const grilles_horaires: GrilleHoraire[] = [
+    {
+      id: deterministicUuid(26, 1),
+      departement_id: DEPT_INFO_ID,
+      type: 'NORMALE',
+      creneaux: DEFAULT_NORMAL_SLOTS,
+      pause_debut: '12:30',
+      pause_duree_min: 30,
+      updated_by: CHEF_DEPT_ID,
+    },
+    {
+      id: deterministicUuid(26, 2),
+      departement_id: DEPT_INFO_ID,
+      type: 'RAMADAN',
+      creneaux: DEFAULT_RAMADAN_SLOTS,
+      pause_debut: '11:50',
+      pause_duree_min: 40,
+      updated_by: CHEF_DEPT_ID,
+    },
+    {
+      id: deterministicUuid(26, 3),
+      departement_id: DEPT_MATH_ID,
+      type: 'NORMALE',
+      creneaux: DEFAULT_NORMAL_SLOTS,
+      pause_debut: '12:30',
+      pause_duree_min: 30,
+      updated_by: CHEF_MATH_ID,
+    },
+    {
+      id: deterministicUuid(26, 4),
+      departement_id: DEPT_MATH_ID,
+      type: 'RAMADAN',
+      creneaux: DEFAULT_RAMADAN_SLOTS,
+      pause_debut: '11:50',
+      pause_duree_min: 40,
+      updated_by: CHEF_MATH_ID,
+    },
+  ];
+
+  const parametres_departement: ParametreDepartement[] = [
+    {
+      id: deterministicUuid(27, 1),
+      departement_id: DEPT_INFO_ID,
+      seuil_absences: 5,
+      compter_absences_cm: false,
+      ponderation_td: 1.0,
+      ponderation_tp: 0.75,
+      charges_reference: { PR: 6, MCA: 9, MCB: 9, MAA: 9, MAB: 9, VACATAIRE: 6 },
+      delai_justification_jours: 3,
+      fenetre_appel_min: 15,
+      delai_detection_absent_min: 15,
+      updated_by: CHEF_DEPT_ID,
+    },
+    {
+      id: deterministicUuid(27, 2),
+      departement_id: DEPT_MATH_ID,
+      seuil_absences: 5,
+      compter_absences_cm: false,
+      ponderation_td: 1.0,
+      ponderation_tp: 0.75,
+      charges_reference: { PR: 6, MCA: 9, MCB: 9, MAA: 9, MAB: 9, VACATAIRE: 6 },
+      delai_justification_jours: 3,
+      fenetre_appel_min: 15,
+      delai_detection_absent_min: 15,
+      updated_by: CHEF_MATH_ID,
+    },
+  ];
+
+  // 3 indebted students (Sara Mansouri etudiant.g2 has a debt in ALGO3 G1 F05)
+  const inscriptions_dettes: InscriptionDette[] = [
+    {
+      id: deterministicUuid(28, 1),
+      etudiant_id: g2Student1Id, // Sara Mansouri (F06)
+      module_id: modules[0].id, // ALGO3
+      groupe_dette_id: GRP_INFO_G1_ID, // F05 (overlaps with G2 on LUNDI 08:00-09:30!)
+      seance_choisie_id: null,
+      annee_universitaire: ANNEE_UNIVERSITAIRE,
+      created_at: '2026-09-20T10:00:00.000Z',
+    },
+    {
+      id: deterministicUuid(28, 2),
+      etudiant_id: deterministicUuid(4, 32),
+      module_id: modules[2].id, // SYS2
+      groupe_dette_id: GRP_INFO_G1_ID,
+      seance_choisie_id: null,
+      annee_universitaire: ANNEE_UNIVERSITAIRE,
+      created_at: '2026-09-20T10:00:00.000Z',
+    },
+    {
+      id: deterministicUuid(28, 3),
+      etudiant_id: deterministicUuid(4, 92),
+      module_id: modules[1].id, // BDD2
+      groupe_dette_id: GRP_INFO_G2_ID,
+      seance_choisie_id: null,
+      annee_universitaire: ANNEE_UNIVERSITAIRE,
+      created_at: '2026-09-20T10:00:00.000Z',
+    },
+  ];
+
+  // Pre-seeded M0 campaigns (INFO & MATH) with 5/6 INFO permanent teachers submitted (teacherIds[5] retardataire!)
+  const CAMP_INFO_ID = deterministicUuid(29, 1);
+  const CAMP_MATH_ID = deterministicUuid(29, 2);
+  const campagnes_voeux: CampagneVoeux[] = [
+    {
+      id: CAMP_INFO_ID,
+      departement_id: DEPT_INFO_ID,
+      titre: 'Campagne de vœux pédagogiques — Informatique S5',
+      semestre: 'S5',
+      annee_universitaire: ANNEE_UNIVERSITAIRE,
+      date_ouverture: '2026-09-01T08:00:00.000Z',
+      date_cloture: new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString(),
+      statut: 'OUVERTE',
+      besoins: [
+        { module_id: modules[0].id, cm_sections: 2, td_groupes: 3, tp_groupes: 2 },
+        { module_id: modules[1].id, cm_sections: 2, td_groupes: 2, tp_groupes: 2 },
+        { module_id: modules[2].id, cm_sections: 2, td_groupes: 2, tp_groupes: 0 },
+        { module_id: modules[3].id, cm_sections: 2, td_groupes: 0, tp_groupes: 3 },
+      ],
+      relance_j2_envoyee: false,
+      relance_j2_envoyee_a: null,
+      created_by: CHEF_DEPT_ID,
+      created_at: '2026-09-01T08:00:00.000Z',
+      updated_at: '2026-09-01T08:00:00.000Z',
+    },
+    {
+      id: CAMP_MATH_ID,
+      departement_id: DEPT_MATH_ID,
+      titre: 'Campagne de vœux pédagogiques — Mathématiques S5',
+      semestre: 'S5',
+      annee_universitaire: ANNEE_UNIVERSITAIRE,
+      date_ouverture: '2026-09-01T08:00:00.000Z',
+      date_cloture: new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString(),
+      statut: 'OUVERTE',
+      besoins: [
+        { module_id: modules[4].id, cm_sections: 1, td_groupes: 2, tp_groupes: 0 },
+        { module_id: modules[5].id, cm_sections: 1, td_groupes: 1, tp_groupes: 0 },
+      ],
+      relance_j2_envoyee: false,
+      relance_j2_envoyee_a: null,
+      created_by: CHEF_MATH_ID,
+      created_at: '2026-09-01T08:00:00.000Z',
+      updated_at: '2026-09-01T08:00:00.000Z',
+    },
+  ];
+
+  // 7 of 8 permanent teachers submitted (>= 3 ranked choices each); teacherIds[5] (prof.gl) is the retardataire!
+  const voeux: VoeuEnseignant[] = [
+    {
+      id: deterministicUuid(30, 1),
+      campagne_id: CAMP_INFO_ID,
+      enseignant_id: teacherIds[0], // Dr. Kamel Bouzid
+      choix: [
+        { rang: 1, module_id: modules[0].id, specialite: 'Algorithmique', niveau: 'L3', type: 'CM', creneaux_preferes: ['DIMANCHE 08:00-09:30'], creneaux_indisponibles: ['JEUDI 16:00-17:30'], remarque: 'Priorité cours magistral' },
+        { rang: 2, module_id: modules[0].id, specialite: 'Algorithmique', niveau: 'L3', type: 'TD', creneaux_preferes: ['LUNDI 08:00-09:30'], creneaux_indisponibles: ['JEUDI 16:00-17:30'] },
+        { rang: 3, module_id: modules[0].id, specialite: 'Algorithmique', niveau: 'L3', type: 'TP', creneaux_preferes: ['MARDI 09:30-11:00'], creneaux_indisponibles: ['JEUDI 16:00-17:30'] },
+      ],
+      creneaux_preferes: ['DIMANCHE 08:00-09:30', 'LUNDI 08:00-09:30'],
+      creneaux_indisponibles: ['JEUDI 16:00-17:30'],
+      remarque: 'Disponible Dimanche à Mercredi matin',
+      soumis_a: '2026-09-05T10:00:00.000Z',
+    },
+    {
+      id: deterministicUuid(30, 2),
+      campagne_id: CAMP_INFO_ID,
+      enseignant_id: teacherIds[1], // Dr. Nadia Khelifi
+      choix: [
+        { rang: 1, module_id: modules[1].id, specialite: 'Bases de Données', niveau: 'L3', type: 'CM', creneaux_preferes: ['DIMANCHE 09:30-11:00'], creneaux_indisponibles: ['JEUDI 14:30-16:00'] },
+        { rang: 2, module_id: modules[1].id, specialite: 'Bases de Données', niveau: 'L3', type: 'TD', creneaux_preferes: ['LUNDI 13:00-14:30'], creneaux_indisponibles: ['JEUDI 14:30-16:00'] },
+        { rang: 3, module_id: modules[1].id, specialite: 'Bases de Données', niveau: 'L3', type: 'TP', creneaux_preferes: ['MARDI 14:30-16:00'], creneaux_indisponibles: ['JEUDI 14:30-16:00'] },
+      ],
+      creneaux_preferes: ['DIMANCHE 09:30-11:00', 'LUNDI 13:00-14:30'],
+      creneaux_indisponibles: ['JEUDI 14:30-16:00'],
+      remarque: 'Préférence pour les créneaux de matinée',
+      soumis_a: '2026-09-06T09:30:00.000Z',
+    },
+    {
+      id: deterministicUuid(30, 3),
+      campagne_id: CAMP_INFO_ID,
+      enseignant_id: teacherIds[2], // Dr. Mourad Zerrouki
+      choix: [
+        { rang: 1, module_id: modules[2].id, specialite: 'Systèmes', niveau: 'L3', type: 'CM', creneaux_preferes: ['MARDI 09:30-11:00'], creneaux_indisponibles: ['DIMANCHE 08:00-09:30'] },
+        { rang: 2, module_id: modules[2].id, specialite: 'Systèmes', niveau: 'L3', type: 'TD', creneaux_preferes: ['MERCREDI 11:00-12:30'], creneaux_indisponibles: ['DIMANCHE 08:00-09:30'] },
+        { rang: 3, module_id: modules[0].id, specialite: 'Algorithmique', niveau: 'L3', type: 'TD', creneaux_preferes: ['LUNDI 09:30-11:00'], creneaux_indisponibles: ['DIMANCHE 08:00-09:30'] },
+      ],
+      creneaux_preferes: ['MARDI 09:30-11:00', 'MERCREDI 11:00-12:30'],
+      creneaux_indisponibles: ['DIMANCHE 08:00-09:30'],
+      remarque: 'Réunion labo le dimanche matin',
+      soumis_a: '2026-09-06T14:00:00.000Z',
+    },
+    {
+      id: deterministicUuid(30, 4),
+      campagne_id: CAMP_INFO_ID,
+      enseignant_id: teacherIds[3], // Dr. Samira Brahimi
+      choix: [
+        { rang: 1, module_id: modules[3].id, specialite: 'Réseaux', niveau: 'L3', type: 'CM', creneaux_preferes: ['LUNDI 11:00-12:30'], creneaux_indisponibles: [] },
+        { rang: 2, module_id: modules[3].id, specialite: 'Réseaux', niveau: 'L3', type: 'TP', creneaux_preferes: ['MERCREDI 11:00-12:30'], creneaux_indisponibles: [] },
+        { rang: 3, module_id: modules[2].id, specialite: 'Systèmes', niveau: 'L3', type: 'TD', creneaux_preferes: ['JEUDI 09:30-11:00'], creneaux_indisponibles: [] },
+      ],
+      creneaux_preferes: ['LUNDI 11:00-12:30', 'MERCREDI 11:00-12:30'],
+      creneaux_indisponibles: [],
+      remarque: '2 TP maximum par semaine souhaités',
+      soumis_a: '2026-09-07T11:20:00.000Z',
+    },
+    {
+      id: deterministicUuid(30, 5),
+      campagne_id: CAMP_INFO_ID,
+      enseignant_id: teacherIds[4], // Pr. Farid Haddad
+      choix: [
+        { rang: 1, module_id: modules[0].id, specialite: 'Algorithmique', niveau: 'L3', type: 'CM', creneaux_preferes: ['DIMANCHE 11:00-12:30'], creneaux_indisponibles: ['JEUDI 08:00-09:30'] },
+        { rang: 2, module_id: modules[1].id, specialite: 'Bases de Données', niveau: 'L3', type: 'CM', creneaux_preferes: ['LUNDI 11:00-12:30'], creneaux_indisponibles: ['JEUDI 08:00-09:30'] },
+        { rang: 3, module_id: modules[0].id, specialite: 'Algorithmique', niveau: 'L3', type: 'TD', creneaux_preferes: ['MARDI 11:00-12:30'], creneaux_indisponibles: ['JEUDI 08:00-09:30'] },
+      ],
+      creneaux_preferes: ['DIMANCHE 11:00-12:30'],
+      creneaux_indisponibles: ['JEUDI 08:00-09:30'],
+      remarque: 'Grade Pr : charge de référence 6h',
+      soumis_a: '2026-09-08T15:00:00.000Z',
+    },
+    {
+      id: deterministicUuid(30, 6),
+      campagne_id: CAMP_MATH_ID,
+      enseignant_id: teacherIds[6], // Pr. Rachid Toumi
+      choix: [
+        { rang: 1, module_id: modules[4].id, specialite: 'Analyse Numérique', niveau: 'L3', type: 'CM', creneaux_preferes: ['MERCREDI 08:00-09:30'], creneaux_indisponibles: [] },
+        { rang: 2, module_id: modules[4].id, specialite: 'Analyse Numérique', niveau: 'L3', type: 'TD', creneaux_preferes: ['DIMANCHE 09:30-11:00'], creneaux_indisponibles: [] },
+        { rang: 3, module_id: modules[5].id, specialite: 'Probabilités', niveau: 'L3', type: 'TD', creneaux_preferes: ['LUNDI 09:30-11:00'], creneaux_indisponibles: [] },
+      ],
+      creneaux_preferes: ['MERCREDI 08:00-09:30', 'DIMANCHE 09:30-11:00'],
+      creneaux_indisponibles: [],
+      remarque: '',
+      soumis_a: '2026-09-05T12:00:00.000Z',
+    },
+    {
+      id: deterministicUuid(30, 7),
+      campagne_id: CAMP_MATH_ID,
+      enseignant_id: teacherIds[7], // Dr. Houda Belkacem
+      choix: [
+        { rang: 1, module_id: modules[5].id, specialite: 'Probabilités', niveau: 'L3', type: 'CM', creneaux_preferes: ['JEUDI 08:00-09:30'], creneaux_indisponibles: [] },
+        { rang: 2, module_id: modules[5].id, specialite: 'Probabilités', niveau: 'L3', type: 'TD', creneaux_preferes: ['MARDI 09:30-11:00'], creneaux_indisponibles: [] },
+        { rang: 3, module_id: modules[4].id, specialite: 'Analyse Numérique', niveau: 'L3', type: 'TD', creneaux_preferes: ['LUNDI 11:00-12:30'], creneaux_indisponibles: [] },
+      ],
+      creneaux_preferes: ['JEUDI 08:00-09:30'],
+      creneaux_indisponibles: [],
+      remarque: '',
+      soumis_a: '2026-09-06T16:15:00.000Z',
+    },
+  ];
+
+  const affectations: AffectationCharge[] = [];
+  const absences_enseignants: AbsenceEnseignant[] = [];
+
   return {
     facultes,
     departements,
@@ -1277,5 +1624,14 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
     privateFiles,
     audit_logs,
     notifications,
+    calendrier_universitaire,
+    attributions_salles,
+    grilles_horaires,
+    parametres_departement,
+    inscriptions_dettes,
+    campagnes_voeux,
+    voeux,
+    affectations,
+    absences_enseignants,
   };
 }

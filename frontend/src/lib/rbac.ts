@@ -16,6 +16,7 @@ export type AccessLevel = 'full' | 'read' | 'none';
 export type RbacModule =
   | 'timetable'
   | 'wishes'
+  | 'dashboards'
   | 'attendance'
   | 'resources'
   | 'cv'
@@ -24,65 +25,70 @@ export type RbacModule =
 
 export const RBAC_MATRIX: Record<CanonicalRole, Record<RbacModule, AccessLevel>> = {
   // A1 Étudiant: consulte son EDT et ses ressources, dépose ses justificatifs,
-  // consulte son taux d'absentéisme (aucune saisie de présence).
+  // consulte son taux d'absentéisme, choisit ses séances de dette.
   A1_ETUDIANT: {
     timetable: 'full',
     wishes: 'none',
+    dashboards: 'read',
     attendance: 'read',
     resources: 'full',
     cv: 'none',
     supervision: 'none',
     exclusions: 'none',
   },
-  // A2 Enseignant: EDT, appel, ressources, CV/publications, encadrement.
+  // A2 Enseignant: vœux M0, EDT, appel, absences, ressources (bonus).
   A2_ENSEIGNANT: {
     timetable: 'full',
     wishes: 'full',
+    dashboards: 'none',
     attendance: 'full',
     resources: 'full',
-    cv: 'full',
-    supervision: 'full',
+    cv: 'none',
+    supervision: 'none',
     exclusions: 'none',
   },
-  // A3 ATS: EDT en lecture (support logistique), ressources, CV, encadrement.
+  // A3 ATS: EDT en lecture (support logistique).
   A3_ATS: {
     timetable: 'read',
     wishes: 'none',
+    dashboards: 'none',
     attendance: 'none',
     resources: 'full',
-    cv: 'full',
-    supervision: 'full',
+    cv: 'none',
+    supervision: 'none',
     exclusions: 'none',
   },
-  // N1 Département: saisit/valide/publie l'EDT, valide les justificatifs,
-  // propose une exclusion. Ressources/CV/encadrement en lecture seule.
+  // N1 Département: M0 vœux/charges, M1 EDT/EMD, M2/M3 absences, M5/M6 éditions & tableaux de bord.
   N1_CHEF_DEPT: {
     timetable: 'full',
     wishes: 'full',
+    dashboards: 'full',
     attendance: 'full',
     resources: 'read',
-    cv: 'read',
-    supervision: 'read',
+    cv: 'none',
+    supervision: 'none',
     exclusions: 'full',
   },
-  // N2 Faculté: supervise, confirme les exclusions, déverrouille l'EDT.
+  // N2 Faculté: attribution salles (C-02), tableau de bord faculté (TB-05), lecture vœux/absences.
   N2_DOYEN: {
-    timetable: 'full',
-    wishes: 'full',
+    timetable: 'read',
+    wishes: 'read',
+    dashboards: 'full',
     attendance: 'read',
     resources: 'read',
-    cv: 'read',
-    supervision: 'read',
+    cv: 'none',
+    supervision: 'none',
     exclusions: 'full',
   },
-  // N3 Rectorat: consultation globale et indicateurs.
+  // N3 Rectorat: calendrier universitaire (C-01), consultation globale & indicateurs (TB-06).
   N3_RECTORAT: {
     timetable: 'read',
     wishes: 'read',
+    dashboards: 'full',
     attendance: 'read',
     resources: 'read',
-    cv: 'read',
-    supervision: 'read',
+    cv: 'none',
+    supervision: 'none',
     exclusions: 'read',
   },
 };
@@ -181,12 +187,13 @@ export const ROLE_PERMISSIONS: Record<CanonicalRole, RolePermissions> = {
 
 /** Tab order used when a role's navigation is not governance-first. */
 const DEFAULT_TAB_ORDER: PortalTabId[] = [
+  'wishes',
   'timetable',
   'attendance',
+  'dashboards',
   'resources',
   'progres',
   'audit',
-  'wishes',
   'supervision',
   'cv',
 ];
@@ -197,6 +204,8 @@ function moduleTabAccess(role: CanonicalRole, tab: PortalTabId): AccessLevel {
       return RBAC_MATRIX[role].timetable;
     case 'attendance':
       return RBAC_MATRIX[role].attendance;
+    case 'dashboards':
+      return RBAC_MATRIX[role].dashboards;
     case 'resources':
       return RBAC_MATRIX[role].resources;
     case 'audit':

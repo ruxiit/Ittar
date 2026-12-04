@@ -10,6 +10,7 @@ export type Role =
 
 export type DemoPreset =
   | 'N1'
+  | 'N1_MATH'
   | 'A2'
   | 'A1_G1'
   | 'A1_G2'
@@ -77,6 +78,9 @@ export interface InscriptionEtudiant {
   date_inscription?: string;
 }
 
+export type StatutEnseignant = 'PERMANENT' | 'VACATAIRE';
+export type GradeEnseignant = 'PR' | 'MCA' | 'MCB' | 'MAA' | 'MAB' | 'VACATAIRE';
+
 export interface Utilisateur {
   id: string;
   email: string;
@@ -88,8 +92,11 @@ export interface Utilisateur {
   role: Role;
   matricule: string | null;
   departement_id: string | null;
+  departement_secondaire_id?: string | null;
   faculte_id: string | null;
   specialite?: string;
+  statut_enseignant?: StatutEnseignant;
+  grade?: GradeEnseignant | string;
   actif: boolean;
   created_at?: string;
   updated_at?: string;
@@ -111,6 +118,10 @@ export interface Module {
   seuil_absence_pct?: number;
   max_absences_non_justifiees?: number;
   max_absences_totales?: number;
+  absences_comptees?: boolean;
+  nb_sections_cm?: number;
+  nb_groupes_td?: number;
+  nb_groupes_tp?: number;
   has_cm?: boolean;
   has_td?: boolean;
   has_tp?: boolean;
@@ -187,13 +198,14 @@ export interface Seance {
   groupe_id: string | null;
   enseignant_id: string;
   salle_code: string;
-  type?: 'CM' | 'TD' | 'TP';
+  type?: 'CM' | 'TD' | 'TP' | 'EMD';
   jour_semaine?: string;
   creneau_horaire?: string;
   date_seance: string | null;
   heure_debut?: string;
   heure_fin?: string;
   statut: string;
+  surveillants?: string[];
   r13_verifie?: boolean;
   qr_actif?: boolean;
   archivee?: boolean;
@@ -213,7 +225,9 @@ export interface SeanceOccurrence {
   heure_fin?: string;
   salle_code: string;
   enseignant_id: string;
-  statut: 'PLANIFIEE' | 'EFFECTUEE' | 'RATTRAPAGE' | 'ANNULEE' | string;
+  enseignant_remplacant_id?: string | null;
+  type_grille?: 'NORMALE' | 'RAMADAN';
+  statut: 'PLANIFIEE' | 'EFFECTUEE' | 'RATTRAPAGE' | 'ANNULEE' | 'ABSENT_PRESUME' | 'REMPLACEE' | string;
   motif_annulation?: string | null;
   created_at?: string;
 }
@@ -382,8 +396,177 @@ export interface AuditLog {
   acteur_id: string | null;
   acteur_role?: Role | null;
   details: Record<string, unknown>;
+  avant?: Record<string, unknown> | null;
+  apres?: Record<string, unknown> | null;
+  motif?: string | null;
   ip_adresse?: string | null;
   created_at: string;
+}
+
+export interface JourFerie {
+  date: string;
+  label: string;
+}
+
+export interface PeriodeVacances {
+  debut: string;
+  fin: string;
+  label: string;
+}
+
+export interface CalendrierUniversitaire {
+  id: string;
+  annee_universitaire: string;
+  semestre_1_debut: string;
+  semestre_1_fin: string;
+  semestre_2_debut?: string | null;
+  semestre_2_fin?: string | null;
+  jours_feries: JourFerie[];
+  vacances: PeriodeVacances[];
+  ramadan_debut?: string | null;
+  ramadan_fin?: string | null;
+  periode_emd_debut?: string | null;
+  periode_emd_fin?: string | null;
+  saisi_par?: string | null;
+  updated_at?: string;
+}
+
+export interface AttributionSalle {
+  id: string;
+  salle_code: string;
+  departement_id: string;
+  semestre: string;
+  annee_universitaire: string;
+  attribuee_par?: string | null;
+  created_at?: string;
+}
+
+export interface CreneauGrille {
+  numero: number;
+  debut: string;
+  fin: string;
+  label: string;
+}
+
+export interface GrilleHoraire {
+  id: string;
+  departement_id: string;
+  type: 'NORMALE' | 'RAMADAN';
+  creneaux: CreneauGrille[];
+  pause_debut: string;
+  pause_duree_min: number;
+  updated_by?: string | null;
+  updated_at?: string;
+}
+
+export interface ParametreDepartement {
+  id: string;
+  departement_id: string;
+  seuil_absences: number;
+  compter_absences_cm: boolean;
+  ponderation_td: number;
+  ponderation_tp: number;
+  charges_reference: Record<string, number>;
+  delai_justification_jours: number;
+  fenetre_appel_min: number;
+  delai_detection_absent_min: number;
+  updated_by?: string | null;
+  updated_at?: string;
+}
+
+export interface InscriptionDette {
+  id: string;
+  etudiant_id: string;
+  module_id: string;
+  groupe_dette_id: string;
+  seance_choisie_id?: string | null;
+  annee_universitaire: string;
+  created_at?: string;
+}
+
+export interface BesoinMatiere {
+  module_id: string;
+  cm_sections: number;
+  td_groupes: number;
+  tp_groupes: number;
+}
+
+export interface CampagneVoeux {
+  id: string;
+  departement_id: string;
+  titre: string;
+  semestre: string;
+  annee_universitaire: string;
+  date_ouverture: string;
+  date_cloture: string;
+  statut: 'OUVERTE' | 'CLOTUREE' | 'VALIDEE';
+  besoins: BesoinMatiere[];
+  relance_j2_envoyee: boolean;
+  relance_j2_envoyee_a?: string | null;
+  created_by?: string | null;
+  created_at: string;
+  updated_at?: string;
+}
+
+export interface VoeuChoix {
+  rang: number;
+  module_id: string;
+  specialite: string;
+  niveau: string;
+  type: 'CM' | 'TD' | 'TP';
+  creneaux_preferes: string[];
+  creneaux_indisponibles: string[];
+  remarque?: string;
+}
+
+export interface VoeuEnseignant {
+  id: string;
+  campagne_id: string;
+  enseignant_id: string;
+  choix: VoeuChoix[];
+  creneaux_preferes: string[];
+  creneaux_indisponibles: string[];
+  remarque: string;
+  soumis_a: string;
+  updated_at?: string;
+}
+
+export interface AffectationCharge {
+  id: string;
+  campagne_id: string;
+  enseignant_id: string;
+  module_id: string;
+  type: 'CM' | 'TD' | 'TP';
+  section_id?: string | null;
+  groupe_id?: string | null;
+  cible_label: string;
+  origine: 'VOEU_AUTO' | 'MANUEL_CHEF' | 'DIRECTE_VACATAIRE';
+  statut: 'PROPOSEE' | 'VALIDEE';
+  rang_voeu?: number | null;
+  created_at: string;
+  updated_at?: string;
+}
+
+export interface AbsenceEnseignant {
+  id: string;
+  seance_id: string;
+  occurrence_id: string | null;
+  enseignant_id: string;
+  departement_id: string;
+  module_id: string;
+  date_seance: string;
+  jour_semaine?: string | null;
+  creneau_horaire: string;
+  salle_code?: string | null;
+  origine: 'DECLAREE' | 'DETECTEE';
+  statut: 'PRESUMEE' | 'DECLAREE' | 'REGULARISEE' | 'CONFIRMEE' | 'LEVEE' | 'REMPLACEE' | 'RATTRAPAGE';
+  motif?: string | null;
+  motif_regularisation?: string | null;
+  piece_jointe_nom?: string | null;
+  decideur_id?: string | null;
+  remplacant_id?: string | null;
+  detected_at: string;
+  resolved_at?: string | null;
 }
 
 export interface Notification {

@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import { motion } from 'framer-motion';
 import {
+  BarChart3,
   BookOpen,
   CalendarCheck2,
   ChevronLeft,
@@ -86,6 +87,14 @@ export const ROLE_SIDEBAR_CONFIG: Record<CanonicalRole, RoleTheme> = {
       en: 'Scheduling & Department Ops',
     },
     items: {
+      wishes: {
+        label: { ar: 'الرغبات والأعباء (M0)', fr: 'Vœux & Charges (M0)', en: 'Wishes & Charges (M0)' },
+        desc: { ar: 'الحملة والمتعاقدين والأعباء', fr: 'Campagne, vacataires & charges', en: 'Campaign, allocation & load' },
+      },
+      dashboards: {
+        label: { ar: 'القيادة والإصدارات (M5/M6)', fr: 'Pilotage & PDF (M5/M6)', en: 'Dashboards & PDF' },
+        desc: { ar: 'التقارير وإعدادات القسم', fr: 'Tableaux de bord, PDF & params', en: 'KPIs, PDFs & dept settings' },
+      },
       timetable: {
         label: { ar: 'استوديو الجداول', fr: 'Studio Emploi du temps', en: 'Timetable Studio' },
         desc: { ar: 'سحب وإفلات وتعارضات R13', fr: 'Glisser-déposer & R13', en: 'Drag & drop & R13' },
@@ -130,13 +139,17 @@ export const ROLE_SIDEBAR_CONFIG: Record<CanonicalRole, RoleTheme> = {
       en: 'Teaching Workspace',
     },
     items: {
+      wishes: {
+        label: { ar: 'بطاقة الرغبات (M0)', fr: 'Fiche de vœux (M0)', en: 'Wish Form (M0)' },
+        desc: { ar: 'اختياراتي المرتبة وحجمي الساعي', fr: '3+ choix classés & charge', en: 'Ranked choices & load' },
+      },
       timetable: {
         label: { ar: 'جدولي الدراسي', fr: 'Mon Emploi du temps', en: 'My Schedule' },
         desc: { ar: 'حصصي الأسبوعية وتصدير .ics', fr: 'Mes séances & export .ics', en: 'Personal timetable & .ics' },
       },
       attendance: {
         label: { ar: 'حضور QR والتسجيل', fr: 'Appel QR & Présence', en: 'QR Roll Call' },
-        desc: { ar: 'رمز متجدد كل 30 ثانية', fr: 'QR dynamique 30s', en: '30s rotating QR code' },
+        desc: { ar: 'رمز متجدد كل 20 ثانية', fr: 'QR dynamique 20s', en: '20s rotating QR code' },
       },
       resources: {
         label: { ar: 'موارد ومحاضرات', fr: 'Supports de Cours', en: 'Course Materials' },
@@ -166,6 +179,10 @@ export const ROLE_SIDEBAR_CONFIG: Record<CanonicalRole, RoleTheme> = {
       en: 'Daily Academic Portal',
     },
     items: {
+      dashboards: {
+        label: { ar: 'الديون والتقويم', fr: 'Dettes & Calendrier', en: 'Debts & Calendar' },
+        desc: { ar: 'اختيار حصص الديون والعطل', fr: 'Choix séances dette (RG-21)', en: 'Debt session choice' },
+      },
       timetable: {
         label: { ar: 'جدول التوقيت', fr: 'Emploi du temps', en: 'Timetable' },
         desc: { ar: 'توقيت الفوج والتصدير', fr: 'Horaires & export .ics', en: 'Group classes & .ics' },
@@ -250,6 +267,14 @@ export const ROLE_SIDEBAR_CONFIG: Record<CanonicalRole, RoleTheme> = {
       en: 'Executive Approval',
     },
     items: {
+      dashboards: {
+        label: { ar: 'لوحة الكلية والقاعات', fr: 'Faculté, Salles & PDF', en: 'Faculty, Rooms & PDF' },
+        desc: { ar: 'تخصيص القاعات ومقارنة الأقسام', fr: 'Salles C-02 & comparatif TB-05', en: 'Rooms C-02 & TB-05' },
+      },
+      wishes: {
+        label: { ar: 'رغبات الأقسام (قراءة)', fr: 'Vœux & Charges (M0)', en: 'Wishes (Read-only)' },
+        desc: { ar: 'متابعة أعباء الأقسام', fr: 'Consultation charges', en: 'Read-only workload' },
+      },
       audit: {
         label: { ar: 'اعتماد الإقصاءات', fr: 'Validation Exclusions', en: 'Exclusion Approvals' },
         desc: { ar: 'التصديق وتوقيع PDF برمز QR', fr: 'Approbation & QR PDF', en: 'Sign-off & QR PDF' },
@@ -290,6 +315,14 @@ export const ROLE_SIDEBAR_CONFIG: Record<CanonicalRole, RoleTheme> = {
       en: 'Central Oversight',
     },
     items: {
+      dashboards: {
+        label: { ar: 'التقويم ولوحة الجامعة', fr: 'Calendrier & Rectorat', en: 'Calendar & Rectorate' },
+        desc: { ar: 'التقويم الجامعي ومؤشرات الكليات', fr: 'Calendrier C-01 & TB-06', en: 'C-01 Calendar & TB-06' },
+      },
+      wishes: {
+        label: { ar: 'رغبات الكليات (قراءة)', fr: 'Vœux & Charges (M0)', en: 'Wishes (Read-only)' },
+        desc: { ar: 'متابعة مركزية', fr: 'Consultation globale', en: 'Institutional view' },
+      },
       audit: {
         label: { ar: 'الرقابة والتدقيق', fr: 'Audit & Gouvernance', en: 'Audit & Compliance' },
         desc: { ar: 'سجل الأثر الكامل والإقصاءات', fr: 'Journal immuable & W3', en: 'Full immutable audit log' },
@@ -383,6 +416,7 @@ const TAB_ICON_MAP: Record<PortalTabId, React.ComponentType<{ className?: string
   progres: Lock,
   audit: ShieldCheck,
   wishes: ClipboardList,
+  dashboards: BarChart3,
   supervision: GraduationCap,
   cv: BookOpen,
 };
@@ -394,6 +428,7 @@ const TAB_FILLED_ICON_MAP: Record<PortalTabId, React.ComponentType<{ className?:
   progres: FilledLockIcon,
   audit: FilledAuditIcon,
   wishes: ClipboardList,
+  dashboards: BarChart3,
   supervision: GraduationCap,
   cv: BookOpen,
 };

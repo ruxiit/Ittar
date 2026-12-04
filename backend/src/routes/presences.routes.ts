@@ -68,6 +68,12 @@ export interface AbsenceStats {
   presentCount: number;
   justifiedCount: number;
   totalAbsencesCount: number;
+  countedAbsencesCount: number;
+  seuilDepartement: number;
+  absencesComptees: boolean;
+  compterAbsencesCm: boolean;
+  preavisReached: boolean;
+  seuilDepasse: boolean;
   maxUnjustified: number;
   maxTotalAbsences: number;
   unjustifiedReached: boolean;
@@ -579,6 +585,27 @@ export async function computeModuleAbsenceStats(
   const justifiedCount = studentModulePresences.filter((p) => p.statut === 'JUSTIFIE').length;
   const totalAbsencesCount = absentCount + justifiedCount;
 
+  // RG-11 & RG-12: Department rules (counted module, CM toggle, department threshold)
+  const deptParam = mod
+    ? store.parametres_departement.find((p) => p.departement_id === mod.departement_id)
+    : undefined;
+  const absencesComptees = mod?.absences_comptees !== false;
+  const compterAbsencesCm = deptParam?.compter_absences_cm ?? false;
+  const seuilDepartement = deptParam?.seuil_absences ?? 5;
+
+  const seanceById = new Map(seancesList.map((s) => [s.id, s]));
+  const countedAbsencesCount = !absencesComptees
+    ? 0
+    : studentModulePresences.filter((p) => {
+        if (p.statut !== 'ABSENT') return false;
+        const s = seanceById.get(p.seance_id);
+        if (s?.type === 'CM' && !compterAbsencesCm) return false;
+        return true;
+      }).length;
+
+  const preavisReached = absencesComptees && countedAbsencesCount === seuilDepartement;
+  const seuilDepasse = absencesComptees && countedAbsencesCount > seuilDepartement;
+
   const totalSeances = Math.max(
     calledSessionKeys.size,
     moduleSeances.length,
@@ -607,6 +634,12 @@ export async function computeModuleAbsenceStats(
     presentCount,
     justifiedCount,
     totalAbsencesCount,
+    countedAbsencesCount,
+    seuilDepartement,
+    absencesComptees,
+    compterAbsencesCm,
+    preavisReached,
+    seuilDepasse,
     maxUnjustified,
     maxTotalAbsences,
     unjustifiedReached,
@@ -854,6 +887,54 @@ export async function recalculateModuleAbsenceAndAlert(
   const stats = await computeModuleAbsenceStats(etudiantId, moduleId);
 
   await syncAutomaticChefReferral(etudiantId, moduleId, stats);
+
+  // RG-12 / P-05: Send préavis once per module when student hits threshold (5th absence)
+  if (stats.preavisReached) {
+    const alreadyNotifiedPreavis = store.notifications.some(
+      (n) =>
+        n.destinataire_id === etudiantId &&
+        n.type === 'PREAVIS_ABSENCE' &&
+        n.metadata?.module_id === moduleId
+    );
+    if (!alreadyNotifiedPreavis) {
+      await createNotification({
+        destinataire_id: etudiantId,
+        titre: `Préavis d'absences (${stats.module_code}) : seuil ${stats.seuilDepartement} atteint`,
+        message: `Attention : vous avez atteint la dernière absence autorisée (${stats.countedAbsencesCount}/${stats.seuilDepartement}) en ${stats.module_code}. La prochaine absence non justifiée déclenchera une alerte au Chef de Département.`,
+        severite: 'WARNING',
+        type: 'PREAVIS_ABSENCE',
+        lien_action: '/portal?tab=attendance',
+        metadata: { etudiant_id: etudiantId, module_id: moduleId },
+      });
+    }
+  }
+
+  // RG-12 / P-06: Alert Chef & Student when exceeding threshold (6th+ counted absence)
+  if (stats.seuilDepasse) {
+    const [modulesList, student] = await Promise.all([loadModules(), findUserById(etudiantId)]);
+    const mod = modulesList.find((m) => m.id === moduleId);
+    const chefUsers = await getChefDeptUsers(mod?.departement_id ?? student?.departement_id ?? null);
+    await createNotification({
+      destinataire_id: etudiantId,
+      titre: `Seuil d'absences dépassé — ${stats.module_code}`,
+      message: `Vous avez dépassé le seuil (${stats.countedAbsencesCount}/${stats.seuilDepartement}) en ${stats.module_code}.`,
+      severite: 'URGENT',
+      type: 'SEUIL_DEPASSE',
+      lien_action: '/portal?tab=attendance',
+      metadata: { etudiant_id: etudiantId, module_id: moduleId, counted: stats.countedAbsencesCount },
+    });
+    for (const chef of chefUsers) {
+      await createNotification({
+        destinataire_id: chef.id,
+        titre: `Alerte dépassement de seuil — ${student?.nom_complet ?? 'Étudiant'} (${stats.module_code})`,
+        message: `${student?.nom_complet ?? 'Étudiant'} a dépassé le seuil (${stats.countedAbsencesCount}/${stats.seuilDepartement}) en ${stats.module_code}.`,
+        severite: 'URGENT',
+        type: 'SEUIL_DEPASSE',
+        lien_action: '/portal?tab=attendance',
+        metadata: { etudiant_id: etudiantId, module_id: moduleId, counted: stats.countedAbsencesCount },
+      });
+    }
+  }
 
   if (!stats.thresholdExceeded) {
     return stats;
@@ -1895,9 +1976,8 @@ router.post(
       );
 
       if (alreadyPresent) {
-        return res.status(200).json({
-          presence: alreadyPresent,
-          status: 'PRESENT',
+        return res.status(409).json({
+          error: 'Scan refusé : votre présence a déjà été enregistrée pour cette séance (P-02 / RG-10)',
           alreadyCheckedIn: true,
         });
       }

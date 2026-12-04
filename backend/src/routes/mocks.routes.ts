@@ -531,4 +531,52 @@ router.delete(
   }
 );
 
+/**
+ * GET /api/mocks/clock
+ * Returns current effective simulation clock (real time + demo offset).
+ */
+router.get('/clock', (_req: Request, res: Response) => {
+  const effectiveNow = new Date(Date.now() + store.demoClockOffsetMs);
+  res.json({
+    offsetMinutes: Math.round(store.demoClockOffsetMs / 60_000),
+    effectiveNow: effectiveNow.toISOString(),
+  });
+});
+
+/**
+ * POST /api/mocks/clock/advance
+ * Advances or resets the demo clock (used for RG-14 +15 min teacher absence detection).
+ */
+router.post('/clock/advance', (req: Request, res: Response) => {
+  const minutes = Number((req.body as { minutes?: unknown })?.minutes ?? 15);
+  const reset = Boolean((req.body as { reset?: unknown })?.reset);
+  if (reset) {
+    store.demoClockOffsetMs = 0;
+  } else if (Number.isFinite(minutes)) {
+    store.demoClockOffsetMs += minutes * 60_000;
+  }
+  const effectiveNow = new Date(Date.now() + store.demoClockOffsetMs);
+  res.json({
+    offsetMinutes: Math.round(store.demoClockOffsetMs / 60_000),
+    effectiveNow: effectiveNow.toISOString(),
+  });
+});
+
+/**
+ * GET /api/mocks/progres/groupes-etudiants
+ * Mock REST PROGRES endpoint: returns sections, groups, enrolled students, and indebted registrations.
+ */
+router.get('/progres/groupes-etudiants', authenticateJWT, (_req: Request, res: Response) => {
+  if (store.chaosState.progresOffline) {
+    return res.status(503).json({ error: 'PROGRES hors ligne', modeDegrade: true });
+  }
+  return res.json({
+    source: 'PROGRES_MOCK',
+    sections: store.sections,
+    groupes: store.groupes,
+    inscriptions: store.etudiant_groupes,
+    dettes: store.inscriptions_dettes,
+  });
+});
+
 export default router;

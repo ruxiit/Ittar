@@ -10,6 +10,9 @@ export interface LogAuditParams {
   action: string;
   acteurId?: string | null;
   details?: Record<string, unknown>;
+  avant?: Record<string, unknown> | null;
+  apres?: Record<string, unknown> | null;
+  motif?: string | null;
 }
 
 /**
@@ -21,14 +24,27 @@ export async function logAudit({
   action,
   acteurId = null,
   details = {},
+  avant = null,
+  apres = null,
+  motif = null,
 }: LogAuditParams): Promise<AuditLog> {
+  const enrichedDetails = {
+    ...(details ?? {}),
+    ...(avant ? { avant } : {}),
+    ...(apres ? { apres } : {}),
+    ...(motif ? { motif } : {}),
+  };
+
   const entry: AuditLog = {
     id: crypto.randomUUID(),
     entite_type: entiteType,
     entite_id: entiteId ?? null,
     action,
     acteur_id: acteurId ?? null,
-    details: details ?? {},
+    details: enrichedDetails,
+    avant,
+    apres,
+    motif,
     created_at: new Date().toISOString(),
   };
 
@@ -36,7 +52,15 @@ export async function logAudit({
     try {
       const { data, error } = await supabaseAdmin
         .from('audit_logs')
-        .insert(entry)
+        .insert({
+          id: entry.id,
+          entite_type: entry.entite_type,
+          entite_id: entry.entite_id,
+          action: entry.action,
+          acteur_id: entry.acteur_id,
+          details: entry.details,
+          created_at: entry.created_at,
+        })
         .select('*')
         .single();
 

@@ -23,7 +23,13 @@ import store, {
 } from '../data/store.js';
 import { authenticateJWT, requireRole } from '../middleware/auth.middleware.js';
 import { logAudit } from '../services/audit.service.js';
-import { detectConflicts } from '../services/conflict-engine.service.js';
+import {
+  computeConflictResolutions,
+  computeNonBlockingWarnings,
+  detectConflicts,
+  getRequiredCapacity,
+  isRoomCompatibleWithSeanceType,
+} from '../services/conflict-engine.service.js';
 import { invalidateCache } from '../services/data-cache.service.js';
 import { checkRoomAvailability } from '../services/r13.service.js';
 import { updateRoomStatusAndHandleMaintenance } from '../services/room-status.service.js';
@@ -253,10 +259,20 @@ router.get('/meta', authenticateJWT, async (req: Request, res: Response, next: N
         departement_id: u.departement_id,
       }));
 
-    const salles = ctx.salles.map((s) => ({
-      ...s,
-      statut_r13: s.statut_r13 ?? s.statut ?? 'DISPONIBLE',
-    }));
+    const deptAllocatedCodes = deptFilter
+      ? new Set(
+          store.attributions_salles
+            .filter((a) => a.departement_id === deptFilter)
+            .map((a) => a.salle_code.toUpperCase())
+        )
+      : null;
+
+    const salles = ctx.salles
+      .filter((s) => !deptAllocatedCodes || deptAllocatedCodes.size === 0 || deptAllocatedCodes.has(s.code.toUpperCase()))
+      .map((s) => ({
+        ...s,
+        statut_r13: s.statut_r13 ?? s.statut ?? 'DISPONIBLE',
+      }));
 
     // Only staff/teachers receive student reference entries (never A1_ETUDIANT) and never emails.
     // Each entry carries its group links so the UI can scope the student picker to a séance.
@@ -300,6 +316,10 @@ router.get('/meta', authenticateJWT, async (req: Request, res: Response, next: N
       etudiants,
       workingDays: WORKING_DAYS,
       timeSlots: TIME_SLOTS,
+      calendar: store.calendrier_universitaire,
+      grilles_horaires: deptFilter
+        ? store.grilles_horaires.filter((g) => g.departement_id === deptFilter)
+        : store.grilles_horaires,
     });
   } catch (err) {
     return next(err);
@@ -409,6 +429,110 @@ router.patch(
         disabledSeanceIds: result.disabledSeanceIds,
         notifiedTeachersCount: result.notifiedTeachersCount,
         notifiedStudentsCount: result.notifiedStudentsCount,
+      });
+    } catch (err) {
+      return next(err);
+    }
+  }
+);
+
+/**
+ * GET /api/edt/:id/conflicts
+ * E-05: Returns full conflict & warning report for an EDT before publication, with E-04 resolutions.
+ */
+router.get(
+  '/:id/conflicts',
+  authenticateJWT,
+  requireRole(ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN, ROLES.N3_RECTORAT),
+  async (req: Request<{ id: string }>, res: Response, next: NextFunction) => {
+    try {
+      const { id } = req.params;
+      const ctx = await loadTimetableContext();
+      const edt = ctx.maps.edts.get(id);
+      if (!edt) {
+        return res.status(404).json({ error: `Emploi du temps '${id}' introuvable` });
+      }
+      if (!canUserAccessEdt(edt, req.user!, ctx.departements, ctx.groupes)) {
+        return res.status(403).json({ error: 'Accès refusé à cet emploi du temps' });
+      }
+
+      const activeSeances = ctx.seances.filter(
+        (s) => getSeanceEdtId(s) === id && s.statut !== 'ANNULEE' && !s.archivee
+      );
+
+      const conflictsReport: Array<{
+        seance_id: string;
+        seance_label: string;
+        conflicts: Array<{ rule: string; resource: string; message: string }>;
+        resolutions: ReturnType<typeof computeConflictResolutions>;
+      }> = [];
+      const warningsReport: Array<{
+        seance_id: string;
+        warnings: ReturnType<typeof computeNonBlockingWarnings>;
+      }> = [];
+
+      for (const s of activeSeances) {
+        const candidate = {
+          emploi_du_temps_id: id,
+          section_id: s.section_id || edt.section_id || '',
+          module_id: s.module_id,
+          type: (s.type ?? 'CM') as 'CM' | 'TD' | 'TP' | 'EMD',
+          groupe_id: s.groupe_id,
+          enseignant_id: s.enseignant_id,
+          salle_code: s.salle_code,
+          jour_semaine: normalizeDay(s.jour_semaine ?? 'DIMANCHE'),
+          creneau_horaire: normalizeSlotString(s.creneau_horaire ?? '08:00-09:30'),
+        };
+
+        const issues: Array<{ rule: string; resource: string; message: string }> = detectConflicts(
+          ctx.seances,
+          candidate,
+          ctx.maps,
+          s.id
+        ).map((c) => ({
+          rule: c.resource === 'ENSEIGNANT' ? 'RG-04' : c.resource === 'SALLE' ? 'RG-05' : 'RG-06',
+          resource: c.resource,
+          message: c.message,
+        }));
+
+        const salleObj = ctx.maps.salles.get(s.salle_code.toUpperCase());
+        if (salleObj) {
+          const typeCheck = isRoomCompatibleWithSeanceType(candidate.type, salleObj.type);
+          if (!typeCheck.ok && typeCheck.reason) {
+            issues.push({ rule: 'RG-07', resource: 'SALLE', message: typeCheck.reason });
+          }
+          const reqCap = getRequiredCapacity(candidate.type, candidate.section_id, candidate.groupe_id, ctx.groupes);
+          if (salleObj.capacite < reqCap) {
+            issues.push({
+              rule: 'RG-07',
+              resource: 'SALLE',
+              message: `Capacité insuffisante : ${salleObj.code} (${salleObj.capacite}) < ${reqCap}`,
+            });
+          }
+        }
+
+        const mod = ctx.maps.modules.get(s.module_id);
+        if (issues.length > 0) {
+          conflictsReport.push({
+            seance_id: s.id,
+            seance_label: `${candidate.type} ${mod?.code ?? ''} · ${s.jour_semaine ?? ''} ${s.creneau_horaire ?? ''} (${s.salle_code})`,
+            conflicts: issues,
+            resolutions: computeConflictResolutions(ctx.seances, candidate, ctx.maps, s.id, 3),
+          });
+        }
+
+        const warns = computeNonBlockingWarnings(ctx.seances, candidate, ctx.maps, s.id);
+        if (warns.length > 0) {
+          warningsReport.push({ seance_id: s.id, warnings: warns });
+        }
+      }
+
+      return res.json({
+        edt_id: id,
+        blockingConflictsCount: conflictsReport.length,
+        canPublish: conflictsReport.length === 0,
+        conflicts: conflictsReport,
+        warnings: warningsReport,
       });
     } catch (err) {
       return next(err);
@@ -1140,9 +1264,22 @@ router.patch(
         }
       }
 
-      // Generate semester occurrences for all active seances of this EDT
+      // Generate semester occurrences for all active seances of this EDT (RG-20: exclude holidays/vacations, apply Ramadan grid)
       const dateDebut = updatedEdt.date_debut || SEMESTER_START_DATE;
       const dateFin = updatedEdt.date_fin || SEMESTER_END_DATE;
+      const cal = store.calendrier_universitaire;
+      const holidayDates = new Set(cal.jours_feries.map((h) => h.date.slice(0, 10)));
+      const isDateInVacation = (d: string) =>
+        cal.vacances.some((v) => d >= v.debut.slice(0, 10) && d <= v.fin.slice(0, 10));
+      const isDateInRamadan = (d: string) =>
+        Boolean(cal.ramadan_debut && cal.ramadan_fin && d >= cal.ramadan_debut.slice(0, 10) && d <= cal.ramadan_fin.slice(0, 10));
+
+      const normalGrid = store.grilles_horaires.find(
+        (g) => g.departement_id === edt.departement_id && g.type === 'NORMALE'
+      );
+      const ramadanGrid = store.grilles_horaires.find(
+        (g) => g.departement_id === edt.departement_id && g.type === 'RAMADAN'
+      );
       const occurrencesToInsert: SeanceOccurrence[] = [];
 
       for (const seance of activeSeances) {
@@ -1151,17 +1288,27 @@ router.patch(
           dateFin,
           seance.jour_semaine ?? 'DIMANCHE'
         );
+        const slotIdx = normalGrid?.creneaux.findIndex((c) => c.label === seance.creneau_horaire) ?? -1;
+
         for (const dateStr of dates) {
+          if (holidayDates.has(dateStr) || isDateInVacation(dateStr)) {
+            continue; // RG-20: never generate occurrence on public holidays or vacations
+          }
+          const inRamadan = isDateInRamadan(dateStr);
+          const ramadanSlot =
+            inRamadan && ramadanGrid && slotIdx >= 0 ? ramadanGrid.creneaux[slotIdx] : undefined;
+
           occurrencesToInsert.push({
             id: crypto.randomUUID(),
             seance_id: seance.id,
             date_seance: dateStr,
             jour_semaine: seance.jour_semaine ?? 'DIMANCHE',
-            creneau_horaire: seance.creneau_horaire ?? '08:00-09:30',
-            heure_debut: seance.heure_debut,
-            heure_fin: seance.heure_fin,
+            creneau_horaire: ramadanSlot?.label ?? seance.creneau_horaire ?? '08:00-09:30',
+            heure_debut: ramadanSlot?.debut ?? seance.heure_debut,
+            heure_fin: ramadanSlot?.fin ?? seance.heure_fin,
             salle_code: seance.salle_code,
             enseignant_id: seance.enseignant_id,
+            type_grille: inRamadan ? 'RAMADAN' : 'NORMALE',
             statut: 'PLANIFIEE',
           });
         }

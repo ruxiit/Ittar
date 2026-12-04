@@ -35,7 +35,7 @@ const config: AppConfig = {
     jwtExpiresIn: '12h',
     qrHmacSecret:
       process.env.QR_HMAC_SECRET ?? 'ittar-ubma-qr-hmac-secret-2026',
-    qrWindowSeconds: 30,
+    qrWindowSeconds: 20,
     qrGraceSeconds: 5,
     enforceQrTimeWindow: false,
   },
