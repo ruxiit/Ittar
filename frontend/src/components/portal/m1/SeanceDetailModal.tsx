@@ -23,6 +23,7 @@ interface SeanceDetailModalProps {
   meta: EdtMetaResponse | null;
   labels: M1Labels;
   editable: boolean;
+  weekContext?: { index: number; start: string; end: string } | null;
   canCancel?: boolean;
   isTeacher: boolean;
   mutating: boolean;
@@ -32,6 +33,21 @@ interface SeanceDetailModalProps {
   onOpenAttendance?: (seance: SeanceItem) => void;
   onUpdated: (updated: SeanceItem, warning?: string | null) => void;
   onError: (err: unknown) => void;
+}
+
+const UTC_DAY_NAMES = ['DIMANCHE', 'LUNDI', 'MARDI', 'MERCREDI', 'JEUDI', 'VENDREDI', 'SAMEDI'];
+
+function computeWeekDate(weekStart: string, jourSemaine: string): string {
+  const startMs = Date.parse(`${weekStart.slice(0, 10)}T00:00:00Z`);
+  if (!Number.isFinite(startMs)) return weekStart.slice(0, 10);
+  const target = jourSemaine.toUpperCase();
+  for (let i = 0; i < 7; i += 1) {
+    const d = new Date(startMs + i * 86400000);
+    if (UTC_DAY_NAMES[d.getUTCDay()] === target) {
+      return d.toISOString().slice(0, 10);
+    }
+  }
+  return weekStart.slice(0, 10);
 }
 
 function getTypePill(type: string): string {
@@ -47,6 +63,7 @@ export function SeanceDetailModal({
   meta,
   labels,
   editable,
+  weekContext = null,
   canCancel = editable,
   isTeacher,
   mutating,
@@ -62,6 +79,7 @@ export function SeanceDetailModal({
   const [activeField, setActiveField] = useState<EditableField>(null);
   const [slotDay, setSlotDay] = useState<string>(seance.jour_semaine);
   const [slotTime, setSlotTime] = useState<string>(seance.creneau_horaire);
+  const [weekMotif, setWeekMotif] = useState<string>(seance.motif_modification ?? '');
 
   const [availability, setAvailability] = useState<SlotAvailabilityResponse | null>(null);
   const [loadedKey, setLoadedKey] = useState<string>('');
@@ -71,7 +89,12 @@ export function SeanceDetailModal({
   const isCm = (draft.type ?? '').toUpperCase() === 'CM' || !draft.groupe_id;
   const isMaintenanceDisabled = Boolean(draft.room_maintenance_disabled);
   const edtId = edt?.id || draft.emploi_du_temps_id;
-  const availKey = `${edtId}|${draft.jour_semaine}|${draft.creneau_horaire}|${draft.module_id}|${draft.type}|${draft.groupe_id ?? ''}|${draft.id}`;
+  const weekDate = useMemo(() => {
+    if (!weekContext) return null;
+    if (draft.date_seance) return draft.date_seance.slice(0, 10);
+    return computeWeekDate(weekContext.start, draft.jour_semaine);
+  }, [draft.date_seance, draft.jour_semaine, weekContext]);
+  const availKey = `${edtId}|${draft.jour_semaine}|${draft.creneau_horaire}|${draft.module_id}|${draft.type}|${draft.groupe_id ?? ''}|${draft.id}|${weekDate ?? ''}`;
   const loadingAvail = Boolean(editable && activeField && loadedKey !== availKey);
 
   useEffect(() => {
@@ -87,6 +110,8 @@ export function SeanceDetailModal({
       exclude_seance_id: draft.id,
     });
     if (draft.groupe_id) params.set('groupe_id', draft.groupe_id);
+    if (weekDate) params.set('date_seance', weekDate);
+    if (draft.occurrence_id) params.set('exclude_occurrence_id', draft.occurrence_id);
 
     apiRequest<SlotAvailabilityResponse>(`/seances/availability?${params.toString()}`)
       .then((res) => {
@@ -110,28 +135,41 @@ export function SeanceDetailModal({
     draft.id,
     draft.jour_semaine,
     draft.module_id,
+    draft.occurrence_id,
     draft.type,
     editable,
     edtId,
+    weekDate,
   ]);
 
   const compatibleModules = useMemo(() => {
     if (!meta) return [];
+    const semModIds =
+      edt?.semestre_id && (meta.semestre_modules?.length ?? 0) > 0
+        ? new Set(
+            meta.semestre_modules!
+              .filter((sm) => sm.semestre_id === edt.semestre_id)
+              .map((sm) => sm.module_id)
+          )
+        : null;
     const seanceType = (draft.type ?? 'CM').toUpperCase();
     return meta.modules.filter((m) => {
       if (edt?.departement_id && m.departement_id !== edt.departement_id) return false;
+      if (semModIds && semModIds.size > 0 && !semModIds.has(m.id) && m.id !== draft.module_id) {
+        return false;
+      }
       if (seanceType === 'EMD') return true;
       if (seanceType === 'CM') return m.has_cm !== false;
       if (seanceType === 'TD') return m.has_td !== false;
       return m.has_tp === true;
     });
-  }, [draft.type, edt, meta]);
+  }, [draft.module_id, draft.type, edt, meta]);
 
   const patchField = async (
     payload: Partial<
       Pick<
         SeanceItem,
-        'jour_semaine' | 'creneau_horaire' | 'module_id' | 'groupe_id' | 'enseignant_id' | 'salle_code'
+        'jour_semaine' | 'creneau_horaire' | 'module_id' | 'groupe_id' | 'enseignant_id' | 'salle_code' | 'statut'
       >
     >
   ) => {
@@ -139,6 +177,45 @@ export function SeanceDetailModal({
     setSaving(true);
     setInlineError(null);
     try {
+      if (weekContext && edtId) {
+        const nextDay = payload.jour_semaine ?? draft.jour_semaine;
+        const nextDate = computeWeekDate(weekContext.start, nextDay);
+        const origDate =
+          draft.original_date ??
+          draft.date_seance?.slice(0, 10) ??
+          computeWeekDate(weekContext.start, seance.jour_semaine);
+
+        const res = await apiRequest<{ seance: SeanceItem }>(
+          `/edt/${encodeURIComponent(edtId)}/week-seance`,
+          {
+            method: 'PATCH',
+            body: JSON.stringify({
+              occurrence_id: draft.occurrence_id ?? undefined,
+              seance_id: draft.id,
+              original_date: origDate,
+              week_start: weekContext.start,
+              week_end: weekContext.end,
+              date_seance: nextDate,
+              ...(payload.jour_semaine ? { jour_semaine: payload.jour_semaine } : {}),
+              ...(payload.creneau_horaire ? { creneau_horaire: payload.creneau_horaire } : {}),
+              ...(payload.salle_code ? { salle_code: payload.salle_code } : {}),
+              ...(payload.enseignant_id ? { enseignant_id: payload.enseignant_id } : {}),
+              ...(payload.statut ? { statut: payload.statut } : {}),
+              ...(weekMotif.trim() ? { motif_modification: weekMotif.trim() } : {}),
+            }),
+          }
+        );
+        setDraft(res.seance);
+        setSlotDay(res.seance.jour_semaine);
+        setSlotTime(res.seance.creneau_horaire);
+        setLoadedKey('');
+        onUpdated(res.seance, labels.weekOverrideSavedSuccess);
+        if (payload.statut === 'ANNULEE') {
+          onClose();
+        }
+        return;
+      }
+
       const res = await apiRequest<{
         seance: SeanceItem;
         modeDegrade?: boolean;
@@ -270,16 +347,16 @@ export function SeanceDetailModal({
 
                 <button
                   type="button"
-                  disabled={!editable}
+                  disabled={!editable || Boolean(weekContext)}
                   onClick={() => handleToggleField('module')}
                   className={`flex w-full items-center justify-between gap-2 rounded-xl text-start ${
-                    editable ? 'cursor-pointer hover:text-[#00752E]' : ''
+                    editable && !weekContext ? 'cursor-pointer hover:text-[#00752E]' : ''
                   }`}
                 >
                   <h3 className="text-base font-bold text-[#1D1D1F]">
                     {draft.module_nom ?? draft.module_code}
                   </h3>
-                  {editable && <Pencil className="h-3.5 w-3.5 shrink-0 text-[#8E8E93]" />}
+                  {editable && !weekContext && <Pencil className="h-3.5 w-3.5 shrink-0 text-[#8E8E93]" />}
                 </button>
               </div>
 
@@ -292,6 +369,21 @@ export function SeanceDetailModal({
                 <X className="h-4 w-4" />
               </button>
             </div>
+
+            {weekContext && editable && (
+              <div className="mt-3 space-y-2 rounded-2xl border border-[#00752E]/20 bg-[#EAF6EE]/60 px-3 py-2.5">
+                <div className="text-[11px] font-semibold text-[#005C24]">
+                  {labels.weekLabel} S{weekContext.index} ({weekDate}) — {labels.weekEditBanner}
+                </div>
+                <input
+                  type="text"
+                  value={weekMotif}
+                  onChange={(e) => setWeekMotif(e.target.value)}
+                  placeholder={labels.weekMotifLabel}
+                  className="w-full rounded-xl border border-[#E5E5EA] bg-white px-2.5 py-1.5 text-xs text-[#1D1D1F] outline-none focus:border-[#00752E]"
+                />
+              </div>
+            )}
 
             {isMaintenanceDisabled && (
               <div className="mt-3 flex items-start justify-between gap-2 rounded-2xl border border-[#D97706]/35 bg-[#FEF3C7] px-3 py-2.5 text-[11px] text-[#92400E]">
@@ -386,7 +478,22 @@ export function SeanceDetailModal({
                   >
                     {draft.salle_code}
                   </span>
-                  {isMaintenanceDisabled && (
+                  {weekContext && editable && (
+              <div className="mt-3 space-y-2 rounded-2xl border border-[#00752E]/20 bg-[#EAF6EE]/60 px-3 py-2.5">
+                <div className="text-[11px] font-semibold text-[#005C24]">
+                  {labels.weekLabel} S{weekContext.index} ({weekDate}) — {labels.weekEditBanner}
+                </div>
+                <input
+                  type="text"
+                  value={weekMotif}
+                  onChange={(e) => setWeekMotif(e.target.value)}
+                  placeholder={labels.weekMotifLabel}
+                  className="w-full rounded-xl border border-[#E5E5EA] bg-white px-2.5 py-1.5 text-xs text-[#1D1D1F] outline-none focus:border-[#00752E]"
+                />
+              </div>
+            )}
+
+            {isMaintenanceDisabled && (
                     <span className="rounded bg-[#FEF3C7] px-1.5 py-0.5 text-[9px] font-bold text-[#92400E]">
                       {labels.maintenance}
                     </span>
@@ -419,11 +526,23 @@ export function SeanceDetailModal({
           </div>
 
           {(canCancel ||
+            (Boolean(weekContext) && editable) ||
             (isTeacher &&
               !isMaintenanceDisabled &&
               (draft.statut === 'PUBLIEE' || draft.statut === 'RATTRAPAGE') &&
               (onRequestRattrapage || onOpenAttendance))) && (
             <div className="mt-4 flex flex-wrap justify-end gap-2 border-t border-[#F0F0F5] pt-3">
+              {weekContext && editable && (
+                <button
+                  type="button"
+                  disabled={mutating || saving}
+                  onClick={() => void patchField({ statut: 'ANNULEE' })}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#FDECEB] px-4 py-1.5 text-xs font-semibold text-[#DC220B] hover:bg-[#FAD2CF]"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>{labels.cancel} ({labels.weekLabel} S{weekContext.index})</span>
+                </button>
+              )}
               {canCancel && (
                 <button
                   type="button"
@@ -546,16 +665,17 @@ export function SeanceDetailModal({
                 ) : (
                   (availability?.teachers ?? []).map((t) => {
                     const isCurrent = t.id === draft.enseignant_id;
+                    const forbiddenByRank = t.rankAllowed === false;
                     return (
                       <button
                         key={t.id}
                         type="button"
-                        disabled={t.busy || saving || loadingAvail}
+                        disabled={t.busy || forbiddenByRank || saving || loadingAvail}
                         onClick={() => handleSelectTeacher(t.id)}
-                        className={`flex w-full items-center justify-between rounded-2xl border px-3 py-2.5 text-start transition-colors ${
+                        className={`flex w-full items-center justify-between gap-2 rounded-2xl border px-3 py-2.5 text-start transition-colors ${
                           isCurrent
                             ? 'border-[#00752E] bg-[#EAF6EE] text-[#005C24]'
-                            : t.busy
+                            : t.busy || forbiddenByRank
                               ? 'cursor-not-allowed border-[#F0F0F5] bg-[#F5F5F7] opacity-45'
                               : 'border-[#E5E5EA] bg-[#FBFBFD] hover:border-[#00752E]'
                         }`}
@@ -564,13 +684,22 @@ export function SeanceDetailModal({
                           <span className="truncate text-xs font-semibold text-[#1D1D1F]">
                             {t.nom_complet}
                           </span>
+                          {t.grade && (
+                            <span className="shrink-0 rounded bg-[#F5F5F7] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#6E6E73]">
+                              {t.grade}
+                            </span>
+                          )}
                           {isCurrent && <Check className="h-3.5 w-3.5 shrink-0 text-[#00752E]" />}
                         </div>
-                        {t.busy && (
+                        {forbiddenByRank ? (
+                          <span className="shrink-0 rounded-full bg-[#FEF3C7] px-2 py-0.5 text-[10px] font-semibold text-[#92400E]">
+                            {t.rankReason ?? labels.teacherRankLabel}
+                          </span>
+                        ) : t.busy ? (
                           <span className="shrink-0 rounded-full bg-[#FDECEB] px-2 py-0.5 text-[10px] font-semibold text-[#DC220B]">
                             {labels.busy}
                           </span>
-                        )}
+                        ) : null}
                       </button>
                     );
                   })

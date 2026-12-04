@@ -123,7 +123,12 @@ export async function apiRequest<T>(
     // Invalidate cached GET entries when mutating data so subsequent reads reflect changes immediately.
     if (path.includes('/auth/')) {
       clearApiCache();
-    } else if (path.includes('/rooms/') || path.includes('/edt') || path.includes('/seances')) {
+    } else if (
+      path.includes('/rooms/') ||
+      path.includes('/edt') ||
+      path.includes('/seances') ||
+      path.includes('/academic')
+    ) {
       clearApiCache();
     } else {
       for (const key of Array.from(responseCache.keys())) {

@@ -11,6 +11,7 @@ interface RattrapageQueueProps {
   demandes: DemandeRattrapageItem[];
   canDecide: boolean;
   labels: M1Labels;
+  onApproveRequest?: (demande: DemandeRattrapageItem) => void;
   onUpdated: () => void;
   onError: (err: unknown) => void;
 }
@@ -19,6 +20,7 @@ export function RattrapageQueue({
   demandes,
   canDecide,
   labels,
+  onApproveRequest,
   onUpdated,
   onError,
 }: RattrapageQueueProps) {
@@ -74,9 +76,9 @@ export function RattrapageQueue({
                       : labels.typeRemplacement}
                   </span>
                   {' · '}
-                  {`${labels.days[d.jour_semaine ?? ''] ?? d.jour_semaine} ${d.creneau_horaire} · ${d.salle_code}${
-                    d.date_proposee ? ` · ${d.date_proposee}` : ''
-                  }`}
+                  {`${labels.days[d.jour_semaine ?? ''] ?? d.jour_semaine} ${d.creneau_horaire}${
+                    d.salle_code ? ` · ${d.salle_code}` : ` · ${labels.colRoom}: —`
+                  }${d.date_proposee ? ` · ${d.date_proposee}` : ''}`}
                   {' — '}
                   {d.motif_absence}
                 </div>
@@ -104,7 +106,13 @@ export function RattrapageQueue({
                   <button
                     type="button"
                     disabled={busyId === d.id}
-                    onClick={() => void handleDecision(d.id, 'APPROUVEE')}
+                    onClick={() => {
+                      if (onApproveRequest) {
+                        onApproveRequest(d);
+                      } else {
+                        void handleDecision(d.id, 'APPROUVEE');
+                      }
+                    }}
                     className="inline-flex items-center gap-1 rounded-full bg-[#00752E] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#005C24] disabled:opacity-50"
                   >
                     <Check className="h-3.5 w-3.5" />

@@ -152,6 +152,103 @@ export interface M1Labels {
   statuses: Record<string, string>;
   w1Steps: Record<string, string>;
   w4Steps: Record<string, string>;
+  structureView: string;
+  structureTitle: string;
+  semestersTab: string;
+  modulesTab: string;
+  teachersTab: string;
+  createSemesterBtn: string;
+  semesterCodeLabel: string;
+  semesterNameLabel: string;
+  semesterPeriodLabel: string;
+  semesterLevelLabel: string;
+  semesterStartLabel: string;
+  semesterEndLabel: string;
+  semesterModulesRequiredHint: string;
+  semesterModulesRequiredError: string;
+  semesterModulesLabel: string;
+  semesterSectionsLabel: string;
+  addSectionToSemesterBtn: string;
+  existingSectionOption: string;
+  newSectionOption: string;
+  sectionGroupCountLabel: string;
+  sectionCapacityLabel: string;
+  openTimetableBtn: string;
+  createTimetableForSectionBtn: string;
+  semesterCreatedSuccess: string;
+  semesterUpdatedSuccess: string;
+  sectionAddedSuccess: string;
+  createModuleBtn: string;
+  moduleCodeLabel: string;
+  moduleNameLabel: string;
+  moduleSpecialiteLabel: string;
+  moduleTypesLabel: string;
+  moduleTypesRequiredError: string;
+  moduleTeachersLabel: string;
+  moduleHoursLabel: string;
+  moduleSavedSuccess: string;
+  moduleTeachersSavedSuccess: string;
+  teacherRankLabel: string;
+  teacherStatusLabel: string;
+  teacherSpecialiteLabel: string;
+  teacherCmExceptionLabel: string;
+  teacherCmExceptionHint: string;
+  teacherRankSavedSuccess: string;
+  rankLabels: Record<string, string>;
+  allowedTypesPrefix: string;
+  weekEditBanner: string;
+  weekAddBanner: string;
+  weekModifiedBadge: string;
+  weekAddedBadge: string;
+  weekOverrideSavedSuccess: string;
+  weekSessionAddedSuccess: string;
+  weekMotifLabel: string;
+  weekDateLabel: string;
+  weekEditableHint: string;
+  rattrapageRoomAssignedByChefHint: string;
+  approveRattrapageTitle: string;
+  chooseRoomForRattrapageLabel: string;
+  confirmApproveWithRoomBtn: string;
+  roomRequiredError: string;
+  pendingRattrapagesOnGridHint: string;
+  teacherModulesLabel: string;
+  proposeModulesChangeBtn: string;
+  submitToDeanBtn: string;
+  pendingDeanApprovalBadge: string;
+  deanApprovalNotice: string;
+  teacherModulesProposedSuccess: string;
+  motifOptionalLabel: string;
+  noChangesDetectedError: string;
+  pdfSectionOption: string;
+  uploadPdfTitle: string;
+  uploadPdfHint: string;
+  pdfParsingLabel: string;
+  pdfDetectedMetadata: string;
+  pdfStudentsCountLabel: string;
+  pdfImportConfirmBtn: string;
+  pdfImportSuccess: string;
+  generateTimetableBtn: string;
+  generateModalTitle: string;
+  generateModalSubtitle: string;
+  generateStep1Title: string;
+  generateStep2Title: string;
+  generateStep3Title: string;
+  generatePrioritizeWishesLabel: string;
+  generateAllowEveningLabel: string;
+  generateStartBtn: string;
+  generatingLabel: string;
+  generateSuccessTitle: string;
+  generateConflictsZeroBadge: string;
+  generatePlacedStat: string;
+  generateWishesStat: string;
+  generateRank1Stat: string;
+  generateOpenDraftBtn: string;
+  generateDraftNote: string;
+  generateTeacherBreakdown: string;
+  generateUnplacedWarn: string;
+  generateModulesCountLabel: string;
+  generateOrUploadPdfHint: string;
+  generateCreateRevisionLabel: string;
 }
 
 export const M1_LABELS: Record<Lang, M1Labels> = {
@@ -318,6 +415,110 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
       VERIFICATION_AUTO: 'فحص التعارضات و R13',
       DECISION_N1: 'مصادقة رئيس القسم',
     },
+    structureView: 'الهيكلة البيداغوجية',
+    structureTitle: 'هيكلة السداسيات، المقاييس والأساتذة',
+    semestersTab: 'السداسيات والشعب',
+    modulesTab: 'المقاييس والأساتذة',
+    teachersTab: 'رتب الأساتذة والصلاحيات',
+    createSemesterBtn: 'إنشاء سداسي جديد',
+    semesterCodeLabel: 'رمز السداسي',
+    semesterNameLabel: 'التسمية',
+    semesterPeriodLabel: 'الفترة',
+    semesterLevelLabel: 'المستوى',
+    semesterStartLabel: 'تاريخ البداية',
+    semesterEndLabel: 'تاريخ النهاية',
+    semesterModulesRequiredHint: 'إجباري: يجب اختيار مقياس واحد على الأقل لإنشاء السداسي.',
+    semesterModulesRequiredError: 'لا يمكن إنشاء سداسي بدون تحديد مقياس واحد على الأقل.',
+    semesterModulesLabel: 'المقاييس المبرمجة في السداسي',
+    semesterSectionsLabel: 'الشعب (Sections) والأفواج',
+    addSectionToSemesterBtn: 'إضافة شعبة للسداسي',
+    existingSectionOption: 'ربط شعبة موجودة',
+    newSectionOption: 'إنشاء شعبة جديدة + أفواج',
+    sectionGroupCountLabel: 'عدد الأفواج',
+    sectionCapacityLabel: 'سعة الفوج',
+    openTimetableBtn: 'فتح الجدول',
+    createTimetableForSectionBtn: 'إنشاء جدول للشعبة',
+    semesterCreatedSuccess: 'تم إنشاء السداسي وتثبيت مقاييسه بنجاح.',
+    semesterUpdatedSuccess: 'تم تحديث مقاييس السداسي بنجاح.',
+    sectionAddedSuccess: 'تمت إضافة الشعبة إلى السداسي بنجاح.',
+    createModuleBtn: 'إضافة مقياس جديد',
+    moduleCodeLabel: 'رمز المقياس',
+    moduleNameLabel: 'اسم المقياس',
+    moduleSpecialiteLabel: 'التخصص',
+    moduleTypesLabel: 'أنواع الحصص المفعّلة',
+    moduleTypesRequiredError: 'يجب تفعيل نوع حصة واحد على الأقل (Cour أو TD أو TP).',
+    moduleTeachersLabel: 'الأساتذة المسؤولون عن المقياس',
+    moduleHoursLabel: 'الحجم الساعي',
+    moduleSavedSuccess: 'تم حفظ إعدادات المقياس بنجاح.',
+    moduleTeachersSavedSuccess: 'تم تحديث قائمة أساتذة المقياس.',
+    teacherRankLabel: 'الرتبة الجامعية',
+    teacherStatusLabel: 'الوضعية',
+    teacherSpecialiteLabel: 'التخصص',
+    teacherCmExceptionLabel: 'استثناء تدريس المحاضرة (CM) لـ MAA',
+    teacherCmExceptionHint: 'يسمح للأستاذ المساعد قسم أ (MAA) بتدريس المحاضرات بشكل استثنائي.',
+    teacherRankSavedSuccess: 'تم تحديث رتبة وصلاحيات الأستاذ بنجاح.',
+    rankLabels: {
+      PR: 'أستاذ التعليم العالي (PR)',
+      MCA: 'أستاذ محاضر أ (MCA)',
+      MCB: 'أستاذ محاضر ب (MCB)',
+      MAA: 'أستاذ مساعد أ (MAA)',
+      MAB: 'أستاذ مساعد ب (MAB)',
+      VACATAIRE: 'أستاذ متعاقد (Vacataire)',
+    },
+    allowedTypesPrefix: 'يُدرّس:',
+    weekEditBanner: 'تعديل خاص بهذا الأسبوع فقط — لن تتأثر الأسابيع الأخرى وسيصل إشعار للأستاذ والطلبة.',
+    weekAddBanner: 'إضافة حصة خاصة بهذا الأسبوع فقط — سيصل إشعار للأستاذ والطلبة فور الحفظ.',
+    weekModifiedBadge: 'معدّلة',
+    weekAddedBadge: 'حصة إضافية',
+    weekOverrideSavedSuccess: 'تم تعديل الحصة لهذا الأسبوع وإرسال إشعار للأستاذ والطلبة.',
+    weekSessionAddedSuccess: 'تمت إضافة الحصة لهذا الأسبوع وإرسال إشعار للأستاذ والطلبة.',
+    weekMotifLabel: 'ملاحظة / سبب التغيير (يصل في الإشعار)',
+    weekDateLabel: 'تاريخ الحصة في هذا الأسبوع',
+    weekEditableHint: 'يمكن لرئيس القسم تعديل أي حصة أو إضافة حصة في هذا الأسبوع مباشرة دون المساس ببقية الأسابيع.',
+    rattrapageRoomAssignedByChefHint: 'القاعة يختارها رئيس القسم عند قبول الطلب.',
+    approveRattrapageTitle: 'قبول الاستدراك واختيار القاعة',
+    chooseRoomForRattrapageLabel: 'اختر القاعة المناسبة (إجباري للقبول)',
+    confirmApproveWithRoomBtn: 'تأكيد القبول بالقاعة المختارة',
+    roomRequiredError: 'يجب اختيار قاعة متاحة لقبول الحصة الاستدراكية.',
+    pendingRattrapagesOnGridHint: 'طلبات الاستدراك المعلقة تظهر هنا للمعالجة حتى على الجداول المنشورة.',
+    teacherModulesLabel: 'المقاييس المسندة للأستاذ',
+    proposeModulesChangeBtn: 'تعديل المقاييس',
+    submitToDeanBtn: 'إرسال لمصادقة العميد',
+    pendingDeanApprovalBadge: 'بانتظار مصادقة العميد',
+    deanApprovalNotice: 'تغيير مقاييس الأستاذ يُرسل تلقائياً للعميد للمصادقة قبل التفعيل.',
+    teacherModulesProposedSuccess: 'تم إرسال اقتراح تغيير مقاييس الأستاذ إلى العميد للمصادقة.',
+    motifOptionalLabel: 'سبب التغيير (اختياري)',
+    noChangesDetectedError: 'لم يتم إجراء أي تغيير على قائمة مقاييس هذا الأستاذ.',
+    pdfSectionOption: 'استيراد PDF (طلبة وأفواج)',
+    uploadPdfTitle: 'رفع قائمة الطلبة (PDF)',
+    uploadPdfHint: 'استخراج تلقائي للأقسام والأفواج وأسماء الطلبة من ملف PDF.',
+    pdfParsingLabel: 'جاري تحليل ملف PDF واستخراج القوائم...',
+    pdfDetectedMetadata: 'البيانات المستخرجة',
+    pdfStudentsCountLabel: 'طالب',
+    pdfImportConfirmBtn: 'إنشاء القسم واستيراد الطلبة',
+    pdfImportSuccess: 'تم استيراد القسم والأفواج والطلبة بنجاح.',
+    generateTimetableBtn: 'توليد جدول تلقائي',
+    generateModalTitle: 'توليد جدول التوقيت التلقائي',
+    generateModalSubtitle: 'خوارزمية ذكية بدون تعارضات تُعطي الأولوية لرغبات الأساتذة وتُنشئ مسودة قابلة للتعديل.',
+    generateStep1Title: '1. السداسي والمقاييس الملزمة',
+    generateStep2Title: '2. القسم والأفواج (أو رفع PDF)',
+    generateStep3Title: '3. خيارات التوليد والتوزيع',
+    generatePrioritizeWishesLabel: 'إعطاء الأولوية لرغبات الأساتذة (المقياس والأوقات المفضلة)',
+    generateAllowEveningLabel: 'استخدام الحصص المسائية عند امتلاء الفترة الصباحية فقط',
+    generateStartBtn: 'بدء التوليد الذكي',
+    generatingLabel: 'جاري تشغيل الخوارزمية والتحقق من التعارضات...',
+    generateSuccessTitle: 'تم توليد الجدول بنجاح (مسودة قابلة للتعديل)',
+    generateConflictsZeroBadge: '0 تعارضات — تم التحقق بالكامل',
+    generatePlacedStat: 'الحصص المبرمجة',
+    generateWishesStat: 'رغبات محترمة',
+    generateRank1Stat: 'اختيار أول للأساتذة',
+    generateOpenDraftBtn: 'فتح المسودة للتعديل والمراجعة',
+    generateDraftNote: 'الجدول المحفوظ في وضع «مسودة» ويمكنك سحب أو تعديل أي حصة قبل النشر النهائي.',
+    generateTeacherBreakdown: 'توزيع الأحمال على الأساتذة',
+    generateUnplacedWarn: 'حصص تعذّر برمجتها (يرجى مراجعة القاعات أو الأساتذة)',
+    generateModulesCountLabel: 'المقاييس المبرمجة',
+    generateOrUploadPdfHint: 'اختر قسماً موجوداً أو ارفع ملف PDF لاستخراجه فوراً',
+    generateCreateRevisionLabel: 'إنشاء نسخة مسودة للتعديل إذا كان الجدول منشوراً',
   },
   fr: {
     titleChef: 'Emploi du temps',
@@ -481,6 +682,110 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
       VERIFICATION_AUTO: 'Conflits & R13',
       DECISION_N1: 'Décision N1',
     },
+    structureView: 'Structure',
+    structureTitle: 'Semestres, Modules & Rangs Enseignants',
+    semestersTab: 'Semestres & Sections',
+    modulesTab: 'Modules & Équipe',
+    teachersTab: 'Rangs & Habilitations',
+    createSemesterBtn: 'Nouveau semestre',
+    semesterCodeLabel: 'Code semestre',
+    semesterNameLabel: 'Intitulé',
+    semesterPeriodLabel: 'Période',
+    semesterLevelLabel: 'Niveau',
+    semesterStartLabel: 'Date début',
+    semesterEndLabel: 'Date fin',
+    semesterModulesRequiredHint: 'Obligatoire : sélectionnez au moins un module pour créer ce semestre.',
+    semesterModulesRequiredError: 'Impossible de créer un semestre sans sélectionner au moins un module.',
+    semesterModulesLabel: 'Modules du semestre',
+    semesterSectionsLabel: 'Sections & Groupes',
+    addSectionToSemesterBtn: 'Ajouter une section',
+    existingSectionOption: 'Associer une section existante',
+    newSectionOption: 'Créer une section + groupes',
+    sectionGroupCountLabel: 'Nombre de groupes',
+    sectionCapacityLabel: 'Capacité / groupe',
+    openTimetableBtn: 'Ouvrir EDT',
+    createTimetableForSectionBtn: 'Créer EDT',
+    semesterCreatedSuccess: 'Semestre créé et modules associés avec succès.',
+    semesterUpdatedSuccess: 'Modules du semestre mis à jour.',
+    sectionAddedSuccess: 'Section ajoutée au semestre.',
+    createModuleBtn: 'Nouveau module',
+    moduleCodeLabel: 'Code module',
+    moduleNameLabel: 'Intitulé du module',
+    moduleSpecialiteLabel: 'Spécialité',
+    moduleTypesLabel: 'Types de séances activés',
+    moduleTypesRequiredError: 'Activez au moins un type de séance (CM, TD ou TP).',
+    moduleTeachersLabel: 'Enseignants affectés au module',
+    moduleHoursLabel: 'Volume horaire',
+    moduleSavedSuccess: 'Paramètres du module enregistrés.',
+    moduleTeachersSavedSuccess: 'Équipe pédagogique du module mise à jour.',
+    teacherRankLabel: 'Grade universitaire',
+    teacherStatusLabel: 'Statut',
+    teacherSpecialiteLabel: 'Spécialité',
+    teacherCmExceptionLabel: 'Exception CM autorisée (MAA)',
+    teacherCmExceptionHint: 'Autorise exceptionnellement ce Maître-Assistant A (MAA) à assurer des cours magistraux (CM).',
+    teacherRankSavedSuccess: 'Grade et habilitations mis à jour.',
+    rankLabels: {
+      PR: 'Professeur (PR)',
+      MCA: 'Maître de Conférences A (MCA)',
+      MCB: 'Maître de Conférences B (MCB)',
+      MAA: 'Maître-Assistant A (MAA)',
+      MAB: 'Maître-Assistant B (MAB)',
+      VACATAIRE: 'Enseignant Vacataire / Contractuel',
+    },
+    allowedTypesPrefix: 'Assure :',
+    weekEditBanner: 'Modification limitée à cette semaine uniquement — les autres semaines restent inchangées et une notification sera envoyée.',
+    weekAddBanner: 'Séance ponctuelle ajoutée pour cette semaine uniquement — enseignant et étudiants seront notifiés.',
+    weekModifiedBadge: 'Modifiée',
+    weekAddedBadge: 'Ponctuelle',
+    weekOverrideSavedSuccess: 'Séance mise à jour pour cette semaine ; enseignant et étudiants notifiés.',
+    weekSessionAddedSuccess: 'Séance ajoutée pour cette semaine ; enseignant et étudiants notifiés.',
+    weekMotifLabel: 'Motif / note (envoyé dans la notification)',
+    weekDateLabel: 'Date de la séance dans cette semaine',
+    weekEditableHint: 'Le chef de département peut modifier ou ajouter une séance sur cette semaine sans impacter le reste du semestre.',
+    rattrapageRoomAssignedByChefHint: 'La salle sera choisie par le chef de département lors de la validation.',
+    approveRattrapageTitle: 'Valider le rattrapage & choisir une salle',
+    chooseRoomForRattrapageLabel: 'Sélectionner une salle disponible (obligatoire)',
+    confirmApproveWithRoomBtn: 'Valider avec cette salle',
+    roomRequiredError: 'Veuillez sélectionner une salle disponible pour valider ce rattrapage.',
+    pendingRattrapagesOnGridHint: 'Les demandes de rattrapage en attente restent visibles ici même sur un planning publié.',
+    teacherModulesLabel: 'Modules enseignés',
+    proposeModulesChangeBtn: 'Modifier ses modules',
+    submitToDeanBtn: 'Soumettre au Doyen',
+    pendingDeanApprovalBadge: 'En attente du Doyen',
+    deanApprovalNotice: 'Tout changement de modules nécessite la validation du Doyen.',
+    teacherModulesProposedSuccess: 'Proposition transmise au Doyen pour validation.',
+    motifOptionalLabel: 'Motif du changement (optionnel)',
+    noChangesDetectedError: 'Aucun changement détecté par rapport aux modules actuels.',
+    pdfSectionOption: 'Importer PDF',
+    uploadPdfTitle: 'Importer la liste PDF (Section / Groupes)',
+    uploadPdfHint: 'Extraction automatique des sections, groupes et noms d’étudiants.',
+    pdfParsingLabel: 'Analyse du PDF et extraction des groupes...',
+    pdfDetectedMetadata: 'Métadonnées détectées',
+    pdfStudentsCountLabel: 'étudiants',
+    pdfImportConfirmBtn: 'Créer la section & importer',
+    pdfImportSuccess: 'Section, groupes et étudiants importés avec succès.',
+    generateTimetableBtn: 'Générer l’emploi du temps',
+    generateModalTitle: 'Générateur automatique d’emploi du temps',
+    generateModalSubtitle: 'Algorithme sans conflit priorisant les vœux enseignants, enregistré en brouillon modifiable.',
+    generateStep1Title: '1. Semestre & modules obligatoires',
+    generateStep2Title: '2. Section & groupes (ou import PDF)',
+    generateStep3Title: '3. Paramètres de génération',
+    generatePrioritizeWishesLabel: 'Prioriser les vœux des enseignants (modules et créneaux préférés)',
+    generateAllowEveningLabel: 'Autoriser les créneaux du soir en dernier recours',
+    generateStartBtn: 'Lancer la génération',
+    generatingLabel: 'Calcul CSP & vérification zéro conflit en cours...',
+    generateSuccessTitle: 'Emploi du temps généré (Brouillon modifiable)',
+    generateConflictsZeroBadge: '0 conflit — vérifié mathématiquement',
+    generatePlacedStat: 'Séances placées',
+    generateWishesStat: 'Vœux honorés',
+    generateRank1Stat: 'Choix n°1',
+    generateOpenDraftBtn: 'Ouvrir le brouillon pour modifier',
+    generateDraftNote: 'Le planning est enregistré en BROUILLON : vous pouvez modifier, permuter ou ajuster avant publication.',
+    generateTeacherBreakdown: 'Répartition des charges enseignants',
+    generateUnplacedWarn: 'Séances non placées (vérifiez salles ou habilitations)',
+    generateModulesCountLabel: 'Modules inclus',
+    generateOrUploadPdfHint: 'Sélectionnez une section ou importez directement son PDF',
+    generateCreateRevisionLabel: 'Créer un brouillon de révision si un EDT est déjà publié',
   },
   en: {
     titleChef: 'Timetable',
@@ -644,6 +949,110 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
       VERIFICATION_AUTO: 'Conflicts & R13',
       DECISION_N1: 'N1 Decision',
     },
+    structureView: 'Academic Setup',
+    structureTitle: 'Semesters, Modules & Teacher Ranks',
+    semestersTab: 'Semesters & Sections',
+    modulesTab: 'Modules & Teachers',
+    teachersTab: 'Teacher Ranks',
+    createSemesterBtn: 'New semester',
+    semesterCodeLabel: 'Semester code',
+    semesterNameLabel: 'Name',
+    semesterPeriodLabel: 'Period',
+    semesterLevelLabel: 'Level',
+    semesterStartLabel: 'Start date',
+    semesterEndLabel: 'End date',
+    semesterModulesRequiredHint: 'Required: select at least one module to create a semester.',
+    semesterModulesRequiredError: 'Cannot create a semester without assigning at least one module.',
+    semesterModulesLabel: 'Modules included in semester',
+    semesterSectionsLabel: 'Sections & Groups',
+    addSectionToSemesterBtn: 'Add section to semester',
+    existingSectionOption: 'Attach existing section',
+    newSectionOption: 'Create new section + groups',
+    sectionGroupCountLabel: 'Number of groups',
+    sectionCapacityLabel: 'Group capacity',
+    openTimetableBtn: 'Open EDT',
+    createTimetableForSectionBtn: 'Create EDT',
+    semesterCreatedSuccess: 'Semester created with selected modules.',
+    semesterUpdatedSuccess: 'Semester modules updated.',
+    sectionAddedSuccess: 'Section added to semester.',
+    createModuleBtn: 'New module',
+    moduleCodeLabel: 'Module code',
+    moduleNameLabel: 'Module title',
+    moduleSpecialiteLabel: 'Specialty',
+    moduleTypesLabel: 'Enabled session types',
+    moduleTypesRequiredError: 'Enable at least one session type (CM, TD, or TP).',
+    moduleTeachersLabel: 'Assigned teachers',
+    moduleHoursLabel: 'Target hours',
+    moduleSavedSuccess: 'Module settings saved.',
+    moduleTeachersSavedSuccess: 'Module teaching team updated.',
+    teacherRankLabel: 'Academic rank',
+    teacherStatusLabel: 'Contract status',
+    teacherSpecialiteLabel: 'Specialty',
+    teacherCmExceptionLabel: 'Allow CM lecture exception (MAA)',
+    teacherCmExceptionHint: 'Grants an explicit exception allowing this MAA instructor to deliver CM lectures.',
+    teacherRankSavedSuccess: 'Teacher rank and permissions updated.',
+    rankLabels: {
+      PR: 'Professor (PR)',
+      MCA: 'Associate Professor A (MCA)',
+      MCB: 'Associate Professor B (MCB)',
+      MAA: 'Assistant Professor A (MAA)',
+      MAB: 'Assistant Professor B (MAB)',
+      VACATAIRE: 'Contract / Adjunct Lecturer (Vacataire)',
+    },
+    allowedTypesPrefix: 'Can teach:',
+    weekEditBanner: 'Week-specific edit — other weeks remain untouched and notifications will be sent to the instructor and students.',
+    weekAddBanner: 'Week-specific session — added to this week only and notifies the instructor and students.',
+    weekModifiedBadge: 'Edited',
+    weekAddedBadge: 'Extra',
+    weekOverrideSavedSuccess: 'Week session updated and instructor/students notified.',
+    weekSessionAddedSuccess: 'Week session added and instructor/students notified.',
+    weekMotifLabel: 'Change note / reason (included in notification)',
+    weekDateLabel: 'Session date in this week',
+    weekEditableHint: 'Department Head can edit or add sessions for this specific week without altering other weeks.',
+    rattrapageRoomAssignedByChefHint: 'Room assignment is selected by the Department Head upon approval.',
+    approveRattrapageTitle: 'Approve Makeup & Select Room',
+    chooseRoomForRattrapageLabel: 'Select an available compatible room (required)',
+    confirmApproveWithRoomBtn: 'Confirm Approval with Room',
+    roomRequiredError: 'Please select an available room to approve this makeup session.',
+    pendingRattrapagesOnGridHint: 'Pending makeup requests stay visible here for action even on published timetables.',
+    teacherModulesLabel: 'Assigned Modules',
+    proposeModulesChangeBtn: 'Edit modules',
+    submitToDeanBtn: 'Send to Dean',
+    pendingDeanApprovalBadge: 'Pending Dean approval',
+    deanApprovalNotice: 'Changes to a teacher’s modules require Dean approval before taking effect.',
+    teacherModulesProposedSuccess: 'Module change request sent to the Dean for approval.',
+    motifOptionalLabel: 'Reason for change (optional)',
+    noChangesDetectedError: 'No changes made compared to the teacher’s current modules.',
+    pdfSectionOption: 'Import PDF',
+    uploadPdfTitle: 'Upload Student Roster PDF',
+    uploadPdfHint: 'Automatically extracts sections, groups, and all student names.',
+    pdfParsingLabel: 'Parsing PDF and extracting groups...',
+    pdfDetectedMetadata: 'Detected metadata',
+    pdfStudentsCountLabel: 'students',
+    pdfImportConfirmBtn: 'Create Section & Import Students',
+    pdfImportSuccess: 'Section, groups, and students imported successfully.',
+    generateTimetableBtn: 'Generate Timetable',
+    generateModalTitle: 'Automatic Timetable Generator',
+    generateModalSubtitle: 'Zero-conflict solver prioritizing teacher wishes, saved as an editable draft.',
+    generateStep1Title: '1. Semester & Required Modules',
+    generateStep2Title: '2. Section & Groups (or PDF Upload)',
+    generateStep3Title: '3. Scheduling Options',
+    generatePrioritizeWishesLabel: 'Prioritize teacher wishes (ranked module & time preferences)',
+    generateAllowEveningLabel: 'Allow evening fallback slots if daytime slots are full',
+    generateStartBtn: 'Generate Draft Timetable',
+    generatingLabel: 'Running conflict-free CSP solver...',
+    generateSuccessTitle: 'Timetable Generated (Editable Draft)',
+    generateConflictsZeroBadge: '0 Conflicts — Fully Verified',
+    generatePlacedStat: 'Sessions Placed',
+    generateWishesStat: 'Wishes Honored',
+    generateRank1Stat: '1st Choice Matches',
+    generateOpenDraftBtn: 'Open Draft to Edit',
+    generateDraftNote: 'Saved as an editable DRAFT so you can drag, swap, or adjust any session before publishing.',
+    generateTeacherBreakdown: 'Teacher Workload Distribution',
+    generateUnplacedWarn: 'Unplaced Sessions (check room capacity or teacher assignments)',
+    generateModulesCountLabel: 'Active Modules',
+    generateOrUploadPdfHint: 'Select an existing section or upload a PDF student roster directly',
+    generateCreateRevisionLabel: 'Create a revision draft if a published timetable already exists',
   },
 };
 
@@ -671,6 +1080,19 @@ export function formatTimetableError(err: unknown, lang: Lang): string {
   const room = primary?.roomCode ?? (typeof payload?.code === 'string' ? payload.code : '');
   const teacher = primary?.teacherName ?? '';
   const group = primary?.groupCode ?? '';
+
+  if (reasonCode === 'SEMESTER_MODULES_REQUIRED') {
+    return M1_LABELS[lang].semesterModulesRequiredError;
+  }
+  if (reasonCode === 'MODULE_TYPE_REQUIRED' || reasonCode === 'MODULE_TYPES_REQUIRED') {
+    return M1_LABELS[lang].moduleTypesRequiredError;
+  }
+  if (reasonCode === 'ROOM_REQUIRED') {
+    return M1_LABELS[lang].roomRequiredError;
+  }
+  if (reasonCode === 'NO_CHANGES_DETECTED') {
+    return M1_LABELS[lang].noChangesDetectedError;
+  }
 
   if (reasonCode === 'ROOM_BUSY') {
     if (lang === 'ar') {

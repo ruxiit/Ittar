@@ -48,6 +48,36 @@ async function seed(): Promise<void> {
   const hasSpecialiteCols =
     (await hasColumn('utilisateurs', 'specialite')) &&
     (await hasColumn('modules', 'specialite'));
+  const hasRankCols =
+    (await hasColumn('utilisateurs', 'grade')) &&
+    (await hasColumn('utilisateurs', 'statut_enseignant')) &&
+    (await hasColumn('utilisateurs', 'departement_secondaire_id'));
+  const hasCmExceptionCol = await hasColumn('utilisateurs', 'peut_assurer_cm_exception');
+  const hasMeFlagsCol =
+    (await hasColumn('module_enseignants', 'peut_cm')) &&
+    (await hasColumn('module_enseignants', 'peut_td')) &&
+    (await hasColumn('module_enseignants', 'peut_tp'));
+  const hasV4ModuleCols =
+    (await hasColumn('modules', 'max_absences_non_justifiees')) &&
+    (await hasColumn('modules', 'max_absences_totales'));
+  const hasCdc2ModuleCols =
+    (await hasColumn('modules', 'absences_comptees')) &&
+    (await hasColumn('modules', 'nb_sections_cm'));
+  const hasV5Academic =
+    (await hasTable('semestres')) &&
+    (await hasTable('semestre_modules')) &&
+    (await hasTable('semestre_sections'));
+  const hasEdtSemestreIdCol = await hasColumn('emplois_du_temps', 'semestre_id');
+  const hasSeancePonctuelleCol = await hasColumn('seances', 'est_ponctuelle');
+  const hasCdc2Tables =
+    (await hasTable('calendrier_universitaire')) &&
+    (await hasTable('attributions_salles')) &&
+    (await hasTable('grilles_horaires')) &&
+    (await hasTable('parametres_departement')) &&
+    (await hasTable('inscriptions_dettes')) &&
+    (await hasTable('campagnes_voeux')) &&
+    (await hasTable('voeux'));
+  const hasV6Tables = await hasTable('demandes_affectation_modules');
 
   if (!v2Enabled) {
     console.warn(
@@ -132,6 +162,16 @@ async function seed(): Promise<void> {
     faculte_id: u.faculte_id,
     actif: u.actif,
     ...(hasSpecialiteCols ? { specialite: u.specialite ?? null } : {}),
+    ...(hasRankCols
+      ? {
+          grade: u.grade ?? 'MCB',
+          statut_enseignant: u.statut_enseignant ?? 'PERMANENT',
+          departement_secondaire_id: u.departement_secondaire_id ?? null,
+        }
+      : {}),
+    ...(hasCmExceptionCol
+      ? { peut_assurer_cm_exception: Boolean(u.peut_assurer_cm_exception) }
+      : {}),
   }));
 
   const { error: usersError } = await supabaseAdmin
@@ -144,7 +184,6 @@ async function seed(): Promise<void> {
     .from('inscriptions_etudiants')
     .upsert(
       data.etudiant_groupes.map((eg) => ({
-        id: eg.id,
         etudiant_id: eg.etudiant_id,
         groupe_id: eg.groupe_id,
         annee_universitaire: eg.annee_universitaire ?? ANNEE_UNIVERSITAIRE,
@@ -177,6 +216,20 @@ async function seed(): Promise<void> {
               volume_td: m.volume_td ?? 21,
               volume_tp: m.volume_tp ?? 0,
               ...(hasSpecialiteCols ? { specialite: m.specialite ?? null } : {}),
+              ...(hasV4ModuleCols
+                ? {
+                    max_absences_non_justifiees: m.max_absences_non_justifiees ?? 3,
+                    max_absences_totales: m.max_absences_totales ?? 5,
+                  }
+                : {}),
+              ...(hasCdc2ModuleCols
+                ? {
+                    absences_comptees: m.absences_comptees ?? true,
+                    nb_sections_cm: m.nb_sections_cm ?? 2,
+                    nb_groupes_td: m.nb_groupes_td ?? 6,
+                    nb_groupes_tp: m.nb_groupes_tp ?? 6,
+                  }
+                : {}),
             }
           : {}),
       })),
@@ -184,15 +237,83 @@ async function seed(): Promise<void> {
     );
   assertNoError(modError, 'upsert modules');
 
-  // 8. Module <-> Enseignants (v2)
+  // 7b. Semestres, Semestre <-> Modules & Semestre <-> Sections (v5)
+  const dbSemestreIdMap = new Map<string, string>();
+  if (hasV5Academic && data.semestres.length > 0) {
+    const { data: upsertedSems, error: semError } = await supabaseAdmin
+      .from('semestres')
+      .upsert(
+        data.semestres.map((sem) => ({
+          departement_id: sem.departement_id,
+          code: sem.code,
+          nom: sem.nom,
+          niveau: sem.niveau,
+          periode: sem.periode,
+          annee_universitaire: sem.annee_universitaire,
+          date_debut: sem.date_debut,
+          date_fin: sem.date_fin,
+          statut: sem.statut ?? 'ACTIF',
+          cree_par: sem.cree_par ?? null,
+        })),
+        { onConflict: 'departement_id,code,annee_universitaire' }
+      )
+      .select('id, departement_id, code, annee_universitaire');
+    assertNoError(semError, 'upsert semestres');
+
+    for (const seedSem of data.semestres) {
+      const matched = (upsertedSems ?? []).find(
+        (r) =>
+          r.departement_id === seedSem.departement_id &&
+          r.code === seedSem.code &&
+          r.annee_universitaire === seedSem.annee_universitaire
+      );
+      if (matched?.id) {
+        dbSemestreIdMap.set(seedSem.id, String(matched.id));
+      }
+    }
+
+    if (data.semestre_modules.length > 0) {
+      const { error: smError } = await supabaseAdmin
+        .from('semestre_modules')
+        .upsert(
+          data.semestre_modules.map((sm) => ({
+            semestre_id: dbSemestreIdMap.get(sm.semestre_id) ?? sm.semestre_id,
+            module_id: sm.module_id,
+          })),
+          { onConflict: 'semestre_id,module_id' }
+        );
+      assertNoError(smError, 'upsert semestre_modules');
+    }
+
+    if (data.semestre_sections.length > 0) {
+      const { error: ssError } = await supabaseAdmin
+        .from('semestre_sections')
+        .upsert(
+          data.semestre_sections.map((ss) => ({
+            semestre_id: dbSemestreIdMap.get(ss.semestre_id) ?? ss.semestre_id,
+            section_id: ss.section_id,
+          })),
+          { onConflict: 'semestre_id,section_id' }
+        );
+      assertNoError(ssError, 'upsert semestre_sections');
+    }
+  }
+
+  // 8. Module <-> Enseignants (v2 + v5 capabilities)
   if (v2Enabled) {
     const { error: meError } = await supabaseAdmin
       .from('module_enseignants')
       .upsert(
         data.module_enseignants.map((me) => ({
-          id: me.id,
           module_id: me.module_id,
           enseignant_id: me.enseignant_id,
+          ...(hasMeFlagsCol
+            ? {
+                peut_cm: Boolean(me.peut_cm),
+                peut_td: me.peut_td !== false,
+                peut_tp: Boolean(me.peut_tp),
+              }
+            : {}),
         })),
         { onConflict: 'module_id,enseignant_id' }
       );
@@ -204,7 +325,6 @@ async function seed(): Promise<void> {
     .from('module_groupes')
     .upsert(
       data.module_groupes.map((mg) => ({
-        id: mg.id,
         module_id: mg.module_id,
         groupe_id: mg.groupe_id,
         enseignant_id: mg.enseignant_id ?? null,
@@ -230,7 +350,29 @@ async function seed(): Promise<void> {
     );
   assertNoError(salleError, 'upsert salles');
 
-  // 11. Emplois du temps
+  // 11. Emplois du temps (archive conflicting slot rows before upserting canonical demo EDTs)
+  const { data: existingEdts } = await supabaseAdmin
+    .from('emplois_du_temps')
+    .select('id, code, section_id, semestre, annee_universitaire, statut');
+
+  for (const e of data.emplois_du_temps) {
+    const conflicts = (existingEdts ?? []).filter(
+      (ex) =>
+        ex.id !== e.id &&
+        (ex.code ?? '').toLowerCase() !== (e.code ?? '').toLowerCase() &&
+        ex.section_id === (e.section_id ?? null) &&
+        String(ex.semestre ?? '').toLowerCase() === (e.semestre ?? '').toLowerCase() &&
+        (ex.annee_universitaire ?? ANNEE_UNIVERSITAIRE) === (e.annee_universitaire ?? ANNEE_UNIVERSITAIRE) &&
+        (ex.statut === 'BROUILLON' || ex.statut === 'PUBLIE')
+    );
+    if (conflicts.length > 0) {
+      await supabaseAdmin
+        .from('emplois_du_temps')
+        .update({ statut: 'ARCHIVE' })
+        .in('id', conflicts.map((c) => c.id));
+    }
+  }
+
   const { error: edtError } = await supabaseAdmin
     .from('emplois_du_temps')
     .upsert(
@@ -250,6 +392,13 @@ async function seed(): Promise<void> {
               publie_par: e.publie_par ?? null,
               date_debut: e.date_debut ?? null,
               date_fin: e.date_fin ?? null,
+              ...(hasEdtSemestreIdCol
+                ? {
+                    semestre_id: e.semestre_id
+                      ? (dbSemestreIdMap.get(e.semestre_id) ?? e.semestre_id)
+                      : null,
+                  }
+                : {}),
             }
           : {}),
       })),
@@ -284,6 +433,7 @@ async function seed(): Promise<void> {
           heure_fin: s.heure_fin ?? null,
           r13_verifie: s.r13_verifie ?? true,
           qr_actif: s.qr_actif ?? false,
+          ...(hasSeancePonctuelleCol ? { est_ponctuelle: Boolean(s.est_ponctuelle) } : {}),
         }
       : {}),
   }));
@@ -310,7 +460,6 @@ async function seed(): Promise<void> {
       .from('seance_occurrences')
       .upsert(
         data.seance_occurrences.map((o) => ({
-          id: o.id,
           seance_id: o.seance_id,
           date_seance: o.date_seance,
           jour_semaine: o.jour_semaine,
@@ -331,6 +480,142 @@ async function seed(): Promise<void> {
       .from('demandes_rattrapage')
       .upsert(data.demandes_rattrapage, { onConflict: 'id' });
     assertNoError(ratError, 'upsert demandes_rattrapage');
+  }
+
+  // 13b. CDC2 / M0 Academic Planning & Teacher Wishes Tables
+  if (hasCdc2Tables) {
+    const cal = data.calendrier_universitaire;
+    const { error: calErr } = await supabaseAdmin
+      .from('calendrier_universitaire')
+      .upsert(
+        {
+          annee_universitaire: cal.annee_universitaire,
+          semestre_1_debut: cal.semestre_1_debut,
+          semestre_1_fin: cal.semestre_1_fin,
+          semestre_2_debut: cal.semestre_2_debut,
+          semestre_2_fin: cal.semestre_2_fin,
+          jours_feries: cal.jours_feries,
+          vacances: cal.vacances,
+          ramadan_debut: cal.ramadan_debut,
+          ramadan_fin: cal.ramadan_fin,
+          periode_emd_debut: cal.periode_emd_debut,
+          periode_emd_fin: cal.periode_emd_fin,
+          saisi_par: cal.saisi_par,
+        },
+        { onConflict: 'annee_universitaire' }
+      );
+    assertNoError(calErr, 'upsert calendrier_universitaire');
+
+    if (data.attributions_salles.length > 0) {
+      const { error: attrErr } = await supabaseAdmin
+        .from('attributions_salles')
+        .upsert(
+          data.attributions_salles.map((a) => ({
+            salle_code: a.salle_code,
+            departement_id: a.departement_id,
+            semestre: a.semestre,
+            annee_universitaire: a.annee_universitaire,
+            attribuee_par: a.attribuee_par,
+          })),
+          { onConflict: 'salle_code,departement_id,semestre,annee_universitaire' }
+        );
+      assertNoError(attrErr, 'upsert attributions_salles');
+    }
+
+    if (data.grilles_horaires.length > 0) {
+      const { error: grErr } = await supabaseAdmin
+        .from('grilles_horaires')
+        .upsert(
+          data.grilles_horaires.map((g) => ({
+            departement_id: g.departement_id,
+            type: g.type,
+            creneaux: g.creneaux,
+            pause_debut: g.pause_debut,
+            pause_duree_min: g.pause_duree_min,
+            updated_by: g.updated_by,
+          })),
+          { onConflict: 'departement_id,type' }
+        );
+      assertNoError(grErr, 'upsert grilles_horaires');
+    }
+
+    if (data.parametres_departement.length > 0) {
+      const { error: paramErr } = await supabaseAdmin
+        .from('parametres_departement')
+        .upsert(
+          data.parametres_departement.map((p) => ({
+            departement_id: p.departement_id,
+            seuil_absences: p.seuil_absences,
+            compter_absences_cm: p.compter_absences_cm,
+            ponderation_td: p.ponderation_td,
+            ponderation_tp: p.ponderation_tp,
+            charges_reference: p.charges_reference,
+            delai_justification_jours: p.delai_justification_jours,
+            fenetre_appel_min: p.fenetre_appel_min,
+            delai_detection_absent_min: p.delai_detection_absent_min,
+            updated_by: p.updated_by,
+          })),
+          { onConflict: 'departement_id' }
+        );
+      assertNoError(paramErr, 'upsert parametres_departement');
+    }
+
+    if (data.inscriptions_dettes.length > 0) {
+      const { error: detteErr } = await supabaseAdmin
+        .from('inscriptions_dettes')
+        .upsert(
+          data.inscriptions_dettes.map((d) => ({
+            etudiant_id: d.etudiant_id,
+            module_id: d.module_id,
+            groupe_dette_id: d.groupe_dette_id,
+            seance_choisie_id: d.seance_choisie_id,
+            annee_universitaire: d.annee_universitaire,
+          })),
+          { onConflict: 'etudiant_id,module_id' }
+        );
+      assertNoError(detteErr, 'upsert inscriptions_dettes');
+    }
+
+    if (data.campagnes_voeux.length > 0) {
+      const { error: campErr } = await supabaseAdmin
+        .from('campagnes_voeux')
+        .upsert(
+          data.campagnes_voeux.map((c) => ({
+            id: c.id,
+            departement_id: c.departement_id,
+            titre: c.titre,
+            semestre: c.semestre,
+            annee_universitaire: c.annee_universitaire,
+            date_ouverture: c.date_ouverture,
+            date_cloture: c.date_cloture,
+            statut: c.statut,
+            besoins: c.besoins,
+            relance_j2_envoyee: c.relance_j2_envoyee,
+            relance_j2_envoyee_a: c.relance_j2_envoyee_a,
+            created_by: c.created_by,
+          })),
+          { onConflict: 'id' }
+        );
+      assertNoError(campErr, 'upsert campagnes_voeux');
+    }
+
+    if (data.voeux.length > 0) {
+      const { error: voeuxErr } = await supabaseAdmin
+        .from('voeux')
+        .upsert(
+          data.voeux.map((v) => ({
+            campagne_id: v.campagne_id,
+            enseignant_id: v.enseignant_id,
+            choix: v.choix,
+            creneaux_preferes: v.creneaux_preferes,
+            creneaux_indisponibles: v.creneaux_indisponibles,
+            remarque: v.remarque ?? null,
+            soumis_a: v.soumis_a,
+          })),
+          { onConflict: 'campagne_id,enseignant_id' }
+        );
+      assertNoError(voeuxErr, 'upsert voeux');
+    }
   }
 
   // 14. QR Sessions, Presences, Justificatifs (M2)
@@ -496,7 +781,7 @@ async function seed(): Promise<void> {
 
   const { data: existingAuthList } = await supabaseAdmin.auth.admin.listUsers({
     page: 1,
-    perPage: 200,
+    perPage: 500,
   });
   const existingAuthEmails = new Set(
     (existingAuthList?.users ?? [])
@@ -531,10 +816,11 @@ async function seed(): Promise<void> {
   }
 
   console.log('[seed] Completed successfully:');
-  console.log(`  - Schema mode: ${v2Enabled ? 'v2 (full 22 tables)' : 'v1 (18 core tables — run migration_v2.sql for v2)'}`);
-  console.log(`  - ${data.facultes.length} Faculty, ${data.departements.length} Departments, ${data.groupes.length} Groups`);
+  console.log(`  - Schema mode: v2=${v2Enabled}, v5Academic=${hasV5Academic}, cdc2=${hasCdc2Tables}, v6DeanWorkflow=${hasV6Tables}`);
+  console.log(`  - ${data.facultes.length} Faculty, ${data.departements.length} Departments, ${data.sections.length} Sections, ${data.groupes.length} Groups`);
   console.log(`  - ${data.utilisateurs.length} DB Users (${data.etudiant_groupes.length} student enrollments)`);
-  console.log(`  - ${data.modules.length} Modules, ${data.salles.length} Rooms`);
+  console.log(`  - ${data.semestres.length} Semesters (${data.semestre_modules.length} module links), ${data.modules.length} Modules, ${data.salles.length} Rooms`);
+  console.log(`  - ${data.attributions_salles.length} Room Allocations, ${data.campagnes_voeux.length} M0 Campaigns, ${data.voeux.length} Teacher Wishes`);
   console.log(`  - ${data.emplois_du_temps.length} EDTs, ${data.seances.length} Seances`);
   console.log(`  - ${data.presences.length} Presences, ${data.ressources.length} Resources (${storageUploaded} private PDFs uploaded)`);
   console.log(`  - Supabase Auth test accounts: ${authCreated} created, ${authExisting} already present`);

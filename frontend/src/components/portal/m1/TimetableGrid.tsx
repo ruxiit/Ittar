@@ -16,12 +16,14 @@ interface TimetableGridProps {
   meta?: EdtMetaResponse | null;
   labels: M1Labels;
   editable: boolean;
+  weekContext?: { index: number; start: string; end: string } | null;
   isDepartmentHead?: boolean;
   isTeacher: boolean;
   mutatingId: string | null;
   pendingRattrapages?: DemandeRattrapageItem[];
   canDecideRattrapage?: boolean;
   decidingRattrapageId?: string | null;
+  onApproveRattrapage?: (demande: DemandeRattrapageItem) => void;
   onDecideRattrapage?: (id: string, statut: 'APPROUVEE' | 'REFUSEE') => void;
   onCellAdd: (day: string, slot: string) => void;
   onCancelSeance: (seanceId: string) => void;
@@ -93,12 +95,14 @@ export function TimetableGrid({
   meta = null,
   labels,
   editable,
+  weekContext = null,
   isDepartmentHead = false,
   isTeacher,
   mutatingId,
   pendingRattrapages = [],
   canDecideRattrapage = false,
   decidingRattrapageId = null,
+  onApproveRattrapage,
   onDecideRattrapage,
   onCellAdd,
   onCancelSeance,
@@ -301,9 +305,9 @@ export function TimetableGrid({
         key={s.id}
         role="button"
         tabIndex={0}
-        draggable={editable && !isMaintenanceDisabled && mutatingId !== s.id}
+        draggable={editable && !weekContext && !isMaintenanceDisabled && mutatingId !== s.id}
         onDragStart={(e) => {
-          if (!editable || isMaintenanceDisabled) return;
+          if (!editable || weekContext || isMaintenanceDisabled) return;
           e.dataTransfer.effectAllowed = 'move';
           e.dataTransfer.setData('text/plain', s.id);
           setDraggingId(s.id);
@@ -370,6 +374,16 @@ export function TimetableGrid({
               <span className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-bold ${style.pill}`}>
                 {typeLabel}
               </span>
+              {(s.est_ajout_ponctuel || s.est_ponctuelle) && (
+                <span className="shrink-0 rounded bg-[#EEF2FF] px-1 py-0.5 text-[9px] font-bold text-[#4338CA]">
+                  {labels.weekAddedBadge}
+                </span>
+              )}
+              {!s.est_ajout_ponctuel && s.est_modifiee && (
+                <span className="shrink-0 rounded bg-[#FEF3C7] px-1 py-0.5 text-[9px] font-bold text-[#92400E]">
+                  {labels.weekModifiedBadge}
+                </span>
+              )}
               {isMaintenanceDisabled && (
                 <span
                   title={labels.disabledMaintenanceBadge}
@@ -479,7 +493,7 @@ export function TimetableGrid({
     const isReplacement = d.type_demande === 'REMPLACEMENT';
     const targetLabel = d.groupe_code ?? labels.sectionWide;
     const teacherLabel = isReplacement ? d.remplacant_nom ?? d.enseignant_nom : d.enseignant_nom;
-    const roomLabel = d.salle_code ?? d.origine_salle ?? '';
+    const roomLabel = d.salle_code ?? '—';
 
     return (
       <div
@@ -504,7 +518,11 @@ export function TimetableGrid({
                 disabled={busy}
                 onClick={(e) => {
                   e.stopPropagation();
-                  onDecideRattrapage(d.id, 'APPROUVEE');
+                  if (onApproveRattrapage) {
+                    onApproveRattrapage(d);
+                  } else {
+                    onDecideRattrapage(d.id, 'APPROUVEE');
+                  }
                 }}
                 aria-label={labels.approve}
                 className="inline-flex items-center gap-0.5 rounded-full bg-[#00752E] px-2 py-0.5 text-[10px] font-semibold text-white transition-colors hover:bg-[#005C24] disabled:opacity-50"
@@ -766,7 +784,8 @@ export function TimetableGrid({
             meta={meta}
             labels={labels}
             editable={editable || (isDepartmentHead && Boolean(expanded.item.room_maintenance_disabled))}
-            canCancel={editable}
+            weekContext={weekContext}
+            canCancel={editable && !weekContext}
             isTeacher={isTeacher}
             mutating={mutatingId === expanded.item.id}
             onClose={() => setExpanded(null)}
@@ -870,7 +889,7 @@ export function TimetableGrid({
                 <div className="rounded-2xl bg-[#FBFBFD] px-3.5 py-2.5">
                   <div className="text-[10px] font-medium text-[#8E8E93]">{labels.colRoom}</div>
                   <div className="mt-0.5 font-mono text-xs font-bold text-[#1D1D1F]">
-                    {expanded.item.salle_code ?? expanded.item.origine_salle}
+                    {expanded.item.salle_code ?? '—'}
                   </div>
                   <div className="mt-0.5 text-[10px] text-[#6E6E73]">
                     {expanded.item.groupe_code ?? labels.sectionWide}
@@ -926,9 +945,13 @@ export function TimetableGrid({
                     type="button"
                     disabled={decidingRattrapageId === expanded.item.id}
                     onClick={() => {
-                      const id = expanded.item.id;
+                      const item = expanded.item;
                       setExpanded(null);
-                      onDecideRattrapage(id, 'APPROUVEE');
+                      if (onApproveRattrapage) {
+                        onApproveRattrapage(item);
+                      } else {
+                        onDecideRattrapage(item.id, 'APPROUVEE');
+                      }
                     }}
                     className="inline-flex items-center gap-1 rounded-full bg-[#00752E] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#005C24]"
                   >

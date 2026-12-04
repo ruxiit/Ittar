@@ -13,10 +13,13 @@ import { authenticateJWT, requireRole } from '../middleware/auth.middleware.js';
 import { logAudit } from '../services/audit.service.js';
 import { invalidateCache } from '../services/data-cache.service.js';
 import {
+  buildEffectiveSeancesForDate,
+  canTeacherTeachSeanceType,
   computeConflictResolutions,
   computeNonBlockingWarnings,
   computeSlotAvailability,
   detectConflicts,
+  detectOccurrenceConflicts,
   getRequiredCapacity,
   isRoomCompatibleWithSeanceType,
   isTeacherCompatibleWithModule,
@@ -25,6 +28,7 @@ import {
 import { checkRoomAvailability } from '../services/r13.service.js';
 import {
   enrichSeanceRecord,
+  loadCachedOccurrences,
   loadOccurrencesBySeances,
   loadTimetableContext,
   withTimetableWriteLock,
@@ -106,6 +110,14 @@ router.get(
         typeof req.query.exclude_seance_id === 'string'
           ? req.query.exclude_seance_id.trim()
           : undefined;
+      const excludeOccurrenceId =
+        typeof req.query.exclude_occurrence_id === 'string'
+          ? req.query.exclude_occurrence_id.trim()
+          : undefined;
+      const dateSeance =
+        typeof req.query.date_seance === 'string' && /^\d{4}-\d{2}-\d{2}/.test(req.query.date_seance.trim())
+          ? req.query.date_seance.trim().slice(0, 10)
+          : undefined;
 
       if (!edtId || !jourSemaine || !creneauHoraire) {
         return res.status(400).json({
@@ -130,6 +142,16 @@ router.get(
         return res.status(ownership.status).json({ error: ownership.error });
       }
 
+      const effectiveSeances = dateSeance
+        ? buildEffectiveSeancesForDate(
+            ctx.seances,
+            await loadCachedOccurrences(),
+            dateSeance,
+            ctx.maps,
+            { excludeOccurrenceId, excludeSeanceId }
+          )
+        : ctx.seances;
+
       const availability = computeSlotAvailability({
         edt,
         jourSemaine,
@@ -137,8 +159,8 @@ router.get(
         type,
         moduleId,
         groupeId,
-        excludeSeanceId,
-        seances: ctx.seances,
+        excludeSeanceId: dateSeance ? undefined : excludeSeanceId,
+        seances: effectiveSeances,
         groupesList: ctx.groupes,
         utilisateursList: ctx.utilisateurs,
         sallesList: ctx.salles,
@@ -337,6 +359,14 @@ router.post(
           error: `Le module ${mod.code} ne comporte pas de séances de type ${type}.`,
         });
       }
+      if (edt.semestre_id) {
+        const semModLinks = ctx.semestreModules.filter((sm) => sm.semestre_id === edt.semestre_id);
+        if (semModLinks.length > 0 && !semModLinks.some((sm) => sm.module_id === module_id)) {
+          return res.status(400).json({
+            error: `Le module ${mod.code} n'est pas inscrit dans le programme du semestre associé à cet emploi du temps.`,
+          });
+        }
+      }
 
       const sectionId =
         typeof body.section_id === 'string' && body.section_id.trim()
@@ -409,12 +439,19 @@ router.post(
         }
       }
 
-      const qualifiedForModule = ctx.moduleEnseignants.some(
+      const modLink = ctx.moduleEnseignants.find(
         (me) => me.module_id === module_id && me.enseignant_id === enseignant_id
       );
-      if (!qualifiedForModule) {
+      if (!modLink) {
         return res.status(400).json({
           error: `${teacher.nom_complet} n'est pas affecté(e) à l'enseignement du module ${mod.code}.`,
+        });
+      }
+      const rankCheck = canTeacherTeachSeanceType(teacher, type, modLink);
+      if (!rankCheck.ok) {
+        return res.status(400).json({
+          error: rankCheck.reason,
+          reasonCode: 'TEACHER_RANK_FORBIDS_TYPE',
         });
       }
 
@@ -1039,12 +1076,19 @@ router.patch(
           error: nextSpecialtyCheck.reason,
         });
       }
-      const qualified = ctx.moduleEnseignants.some(
+      const modLink = ctx.moduleEnseignants.find(
         (me) => me.module_id === nextModuleId && me.enseignant_id === nextEnseignantId
       );
-      if (!qualified) {
+      if (!modLink) {
         return res.status(400).json({
           error: `Cet enseignant n'est pas affecté au module ${mod.code}.`,
+        });
+      }
+      const nextRankCheck = canTeacherTeachSeanceType(nextTeacher, nextType, modLink);
+      if (!nextRankCheck.ok) {
+        return res.status(400).json({
+          error: nextRankCheck.reason,
+          reasonCode: 'TEACHER_RANK_FORBIDS_TYPE',
         });
       }
 

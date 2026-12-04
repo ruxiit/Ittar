@@ -140,8 +140,8 @@ export const ROLE_SIDEBAR_CONFIG: Record<CanonicalRole, RoleTheme> = {
     },
     items: {
       wishes: {
-        label: { ar: 'بطاقة الرغبات (M0)', fr: 'Fiche de vœux (M0)', en: 'Wish Form (M0)' },
-        desc: { ar: 'اختياراتي المرتبة وحجمي الساعي', fr: '3+ choix classés & charge', en: 'Ranked choices & load' },
+        label: { ar: 'رغبات التدريس', fr: "Préférences d'enseignement", en: 'Teaching Preferences' },
+        desc: { ar: 'اختر موادك المرتبة بسهولة', fr: '3+ matières par priorité', en: 'Ranked course choices' },
       },
       timetable: {
         label: { ar: 'جدولي الدراسي', fr: 'Mon Emploi du temps', en: 'My Schedule' },
@@ -256,8 +256,8 @@ export const ROLE_SIDEBAR_CONFIG: Record<CanonicalRole, RoleTheme> = {
         desc: { ar: 'تخصيص القاعات ومقارنة الأقسام', fr: 'Salles C-02 & comparatif TB-05', en: 'Rooms C-02 & TB-05' },
       },
       wishes: {
-        label: { ar: 'رغبات الأقسام (قراءة)', fr: 'Vœux & Charges (M0)', en: 'Wishes (Read-only)' },
-        desc: { ar: 'متابعة أعباء الأقسام', fr: 'Consultation charges', en: 'Read-only workload' },
+        label: { ar: 'المواد والرغبات', fr: 'Modules & Vœux (M0)', en: 'Modules & Wishes' },
+        desc: { ar: 'مصادقة مواد الأساتذة والأعباء', fr: 'Valider les modules & charges', en: 'Approve teacher modules & load' },
       },
       audit: {
         label: { ar: 'اعتماد الإقصاءات', fr: 'Validation Exclusions', en: 'Exclusion Approvals' },

@@ -19,9 +19,25 @@ interface SeanceWizardDrawerProps {
   labels: M1Labels;
   initialDay: string;
   initialSlot: string;
+  weekContext?: { index: number; start: string; end: string } | null;
   onClose: () => void;
   onCreated: (res: { modeDegrade?: boolean; warning?: string | null }) => void;
   onError: (err: unknown) => void;
+}
+
+const UTC_DAY_NAMES = ['DIMANCHE', 'LUNDI', 'MARDI', 'MERCREDI', 'JEUDI', 'VENDREDI', 'SAMEDI'];
+
+function computeWeekDate(weekStart: string, jourSemaine: string): string {
+  const startMs = Date.parse(`${weekStart.slice(0, 10)}T00:00:00Z`);
+  if (!Number.isFinite(startMs)) return weekStart.slice(0, 10);
+  const target = jourSemaine.toUpperCase();
+  for (let i = 0; i < 7; i += 1) {
+    const d = new Date(startMs + i * 86400000);
+    if (UTC_DAY_NAMES[d.getUTCDay()] === target) {
+      return d.toISOString().slice(0, 10);
+    }
+  }
+  return weekStart.slice(0, 10);
 }
 
 type WizardStep = 'type' | 'module' | 'target' | 'teacher' | 'room';
@@ -33,6 +49,7 @@ export function SeanceWizardDrawer({
   labels,
   initialDay,
   initialSlot,
+  weekContext = null,
   onClose,
   onCreated,
   onError,
@@ -45,6 +62,7 @@ export function SeanceWizardDrawer({
   const [moduleId, setModuleId] = useState<string>('');
   const [groupeId, setGroupeId] = useState<string | null>(null);
   const [teacherId, setTeacherId] = useState<string>('');
+  const [weekMotif, setWeekMotif] = useState<string>('');
 
   const [availability, setAvailability] = useState<SlotAvailabilityResponse | null>(null);
   const [loadedKey, setLoadedKey] = useState<string>('');
@@ -60,7 +78,12 @@ export function SeanceWizardDrawer({
   >([]);
   const [conflictMsg, setConflictMsg] = useState<string | null>(null);
 
-  const availKey = `${edt.id}|${day}|${slot}|${moduleId}|${type ?? ''}|${groupeId ?? ''}`;
+  const weekDate = useMemo(
+    () => (weekContext ? computeWeekDate(weekContext.start, day) : null),
+    [day, weekContext]
+  );
+
+  const availKey = `${edt.id}|${day}|${slot}|${moduleId}|${type ?? ''}|${groupeId ?? ''}|${weekDate ?? ''}`;
   const loadingAvail = open && loadedKey !== availKey;
 
   useEffect(() => {
@@ -75,6 +98,7 @@ export function SeanceWizardDrawer({
     if (moduleId) params.set('module_id', moduleId);
     if (type) params.set('type', type);
     if (groupeId) params.set('groupe_id', groupeId);
+    if (weekDate) params.set('date_seance', weekDate);
 
     apiRequest<SlotAvailabilityResponse>(`/seances/availability?${params.toString()}`)
       .then((res) => {
@@ -90,7 +114,7 @@ export function SeanceWizardDrawer({
     return () => {
       active = false;
     };
-  }, [open, edt.id, day, slot, moduleId, type, groupeId, availKey]);
+  }, [open, edt.id, day, slot, moduleId, type, groupeId, weekDate, availKey]);
 
   const currentSection = useMemo(
     () => meta.sections.find((s) => s.id === edt.section_id) ?? null,
@@ -98,9 +122,20 @@ export function SeanceWizardDrawer({
   );
 
   const compatibleModules = useMemo(() => {
-    const deptModules = meta.modules.filter(
-      (m) => !edt.departement_id || m.departement_id === edt.departement_id
-    );
+    const semModIds =
+      edt.semestre_id && (meta.semestre_modules?.length ?? 0) > 0
+        ? new Set(
+            meta.semestre_modules!
+              .filter((sm) => sm.semestre_id === edt.semestre_id)
+              .map((sm) => sm.module_id)
+          )
+        : null;
+
+    const deptModules = meta.modules.filter((m) => {
+      if (edt.departement_id && m.departement_id !== edt.departement_id) return false;
+      if (semModIds && semModIds.size > 0 && !semModIds.has(m.id)) return false;
+      return true;
+    });
     if (!type) return deptModules;
     return deptModules.filter((m) => {
       if (type === 'EMD') return true;
@@ -108,7 +143,7 @@ export function SeanceWizardDrawer({
       if (type === 'TD') return m.has_td !== false;
       return m.has_tp === true;
     });
-  }, [edt.departement_id, meta.modules, type]);
+  }, [edt.departement_id, edt.semestre_id, meta.modules, meta.semestre_modules, type]);
 
   const selectedModule = useMemo(
     () => meta.modules.find((m) => m.id === moduleId) ?? null,
@@ -178,11 +213,24 @@ export function SeanceWizardDrawer({
     setConflictMsg(null);
     setResolutions([]);
     try {
-      const res = await apiRequest<{ modeDegrade?: boolean; warning?: string | null }>(
-        '/seances',
-        {
-          method: 'POST',
-          body: JSON.stringify({
+      const targetEndpoint = weekContext
+        ? `/edt/${encodeURIComponent(edt.id)}/week-seances`
+        : '/seances';
+      const payload = weekContext
+        ? {
+            date_seance: computeWeekDate(weekContext.start, targetDay),
+            week_start: weekContext.start,
+            week_end: weekContext.end,
+            jour_semaine: targetDay,
+            creneau_horaire: targetSlot,
+            module_id: moduleId,
+            type,
+            groupe_id: type === 'CM' || type === 'EMD' ? null : groupeId,
+            enseignant_id: teacherId,
+            salle_code: roomCode,
+            ...(weekMotif.trim() ? { motif_modification: weekMotif.trim() } : {}),
+          }
+        : {
             emploi_du_temps_id: edt.id,
             section_id: edt.section_id,
             module_id: moduleId,
@@ -192,7 +240,13 @@ export function SeanceWizardDrawer({
             type,
             jour_semaine: targetDay,
             creneau_horaire: targetSlot,
-          }),
+          };
+
+      const res = await apiRequest<{ modeDegrade?: boolean; warning?: string | null }>(
+        targetEndpoint,
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
         }
       );
       onCreated(res);
@@ -291,6 +345,21 @@ export function SeanceWizardDrawer({
               ))}
             </select>
           </div>
+
+          {weekContext && (
+            <div className="space-y-2 rounded-2xl border border-[#00752E]/20 bg-[#EAF6EE]/60 p-3">
+              <div className="text-[11px] font-semibold text-[#005C24]">
+                {labels.weekLabel} S{weekContext.index} ({weekDate}) — {labels.weekAddBanner}
+              </div>
+              <input
+                type="text"
+                value={weekMotif}
+                onChange={(e) => setWeekMotif(e.target.value)}
+                placeholder={labels.weekMotifLabel}
+                className="w-full rounded-xl border border-[#E5E5EA] bg-white px-3 py-1.5 text-xs text-[#1D1D1F] outline-none focus:border-[#00752E]"
+              />
+            </div>
+          )}
 
           {/* Minimal Step Breadcrumb */}
           <div className="flex flex-wrap items-center gap-1.5">
@@ -437,28 +506,43 @@ export function SeanceWizardDrawer({
                     {labels.noQualifiedTeachers}
                   </p>
                 ) : (
-                  availability.teachers.map((t) => (
-                    <button
-                      key={t.id}
-                      type="button"
-                      disabled={t.busy || loadingAvail}
-                      onClick={() => handleSelectTeacher(t.id)}
-                      className={`flex w-full items-center justify-between rounded-2xl border px-3.5 py-2.5 text-start transition-colors ${
-                        t.busy
-                          ? 'cursor-not-allowed border-[#F0F0F5] bg-[#F5F5F7] opacity-45'
-                          : 'border-[#E5E5EA] bg-[#FBFBFD] hover:border-[#00752E] hover:bg-[#EAF6EE]/40'
-                      }`}
-                    >
-                      <span className="text-xs font-semibold text-[#1D1D1F]">
-                        {t.nom_complet}
-                      </span>
-                      {t.busy && (
-                        <span className="max-w-[50%] truncate rounded-full bg-[#FDECEB] px-2 py-0.5 text-[10px] font-semibold text-[#DC220B]">
-                          {labels.busy} · {t.busyReason}
-                        </span>
-                      )}
-                    </button>
-                  ))
+                  availability.teachers.map((t) => {
+                    const forbiddenByRank = t.rankAllowed === false;
+                    const disabled = t.busy || forbiddenByRank || loadingAvail;
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        disabled={disabled}
+                        onClick={() => handleSelectTeacher(t.id)}
+                        className={`flex w-full items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 text-start transition-colors ${
+                          disabled
+                            ? 'cursor-not-allowed border-[#F0F0F5] bg-[#F5F5F7] opacity-50'
+                            : 'border-[#E5E5EA] bg-[#FBFBFD] hover:border-[#00752E] hover:bg-[#EAF6EE]/40'
+                        }`}
+                      >
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span className="truncate text-xs font-semibold text-[#1D1D1F]">
+                            {t.nom_complet}
+                          </span>
+                          {t.grade && (
+                            <span className="shrink-0 rounded bg-[#F5F5F7] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#6E6E73]">
+                              {t.grade}
+                            </span>
+                          )}
+                        </div>
+                        {forbiddenByRank ? (
+                          <span className="max-w-[50%] truncate rounded-full bg-[#FEF3C7] px-2 py-0.5 text-[10px] font-semibold text-[#92400E]">
+                            {t.rankReason ?? labels.teacherRankLabel}
+                          </span>
+                        ) : t.busy ? (
+                          <span className="max-w-[50%] truncate rounded-full bg-[#FDECEB] px-2 py-0.5 text-[10px] font-semibold text-[#DC220B]">
+                            {labels.busy} · {t.busyReason}
+                          </span>
+                        ) : null}
+                      </button>
+                    );
+                  })
                 )}
               </div>
             )}

@@ -33,6 +33,9 @@ import type {
   Seance,
   SeanceOccurrence,
   Section,
+  Semestre,
+  SemestreModule,
+  SemestreSection,
   SessionQR,
   Utilisateur,
   VoeuEnseignant,
@@ -65,6 +68,9 @@ export interface DemoDataset {
   groupes: Groupe[];
   utilisateurs: Utilisateur[];
   etudiant_groupes: InscriptionEtudiant[];
+  semestres: Semestre[];
+  semestre_modules: SemestreModule[];
+  semestre_sections: SemestreSection[];
   modules: Module[];
   module_enseignants: ModuleEnseignant[];
   module_groupes: ModuleGroupe[];
@@ -337,13 +343,36 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
     { email: 'prof.algo@ubma.dz', prenom: 'Kamel', nom: 'Bouzid', nom_complet: 'Dr. Kamel Bouzid', departement_id: DEPT_INFO_ID, departement_secondaire_id: null as string | null, specialite: 'Algorithmique', statut_enseignant: 'PERMANENT' as const, grade: 'MCA' as const },
     { email: 'prof.bdd@ubma.dz', prenom: 'Nadia', nom: 'Khelifi', nom_complet: 'Dr. Nadia Khelifi', departement_id: DEPT_INFO_ID, departement_secondaire_id: null as string | null, specialite: 'Bases de Données', statut_enseignant: 'PERMANENT' as const, grade: 'MCB' as const },
     { email: 'prof.sys@ubma.dz', prenom: 'Mourad', nom: 'Zerrouki', nom_complet: 'Dr. Mourad Zerrouki', departement_id: DEPT_INFO_ID, departement_secondaire_id: null as string | null, specialite: 'Systèmes', statut_enseignant: 'PERMANENT' as const, grade: 'MCB' as const },
-    { email: 'prof.res@ubma.dz', prenom: 'Samira', nom: 'Brahimi', nom_complet: 'Dr. Samira Brahimi', departement_id: DEPT_INFO_ID, departement_secondaire_id: null as string | null, specialite: 'Réseaux', statut_enseignant: 'PERMANENT' as const, grade: 'MAA' as const },
-    { email: 'prof.ia@ubma.dz', prenom: 'Farid', nom: 'Haddad', nom_complet: 'Pr. Farid Haddad', departement_id: DEPT_INFO_ID, departement_secondaire_id: null as string | null, specialite: 'Intelligence Artificielle', statut_enseignant: 'PERMANENT' as const, grade: 'PR' as const },
-    { email: 'prof.gl@ubma.dz', prenom: 'Leila', nom: 'Messaoudi', nom_complet: 'Dr. Leila Messaoudi', departement_id: DEPT_INFO_ID, departement_secondaire_id: DEPT_MATH_ID, specialite: 'Algorithmique', statut_enseignant: 'PERMANENT' as const, grade: 'MCB' as const },
-    { email: 'prof.analyse@ubma.dz', prenom: 'Rachid', nom: 'Toumi', nom_complet: 'Pr. Rachid Toumi', departement_id: DEPT_MATH_ID, departement_secondaire_id: null as string | null, specialite: 'Analyse Numérique', statut_enseignant: 'PERMANENT' as const, grade: 'PR' as const },
-    { email: 'prof.proba@ubma.dz', prenom: 'Houda', nom: 'Belkacem', nom_complet: 'Dr. Houda Belkacem', departement_id: DEPT_MATH_ID, departement_secondaire_id: null as string | null, specialite: 'Probabilités', statut_enseignant: 'PERMANENT' as const, grade: 'MCA' as const },
-    { email: 'vac.info@ubma.dz', prenom: 'Youssef', nom: 'Guendouz', nom_complet: 'M. Youssef Guendouz (Vacataire)', departement_id: DEPT_INFO_ID, departement_secondaire_id: null as string | null, specialite: 'Réseaux', statut_enseignant: 'VACATAIRE' as const, grade: 'VACATAIRE' as const },
-    { email: 'vac.math@ubma.dz', prenom: 'Amira', nom: 'Ferhat', nom_complet: 'Mme Amira Ferhat (Vacataire)', departement_id: DEPT_MATH_ID, departement_secondaire_id: null as string | null, specialite: 'Analyse Numérique', statut_enseignant: 'VACATAIRE' as const, grade: 'VACATAIRE' as const },
+    { email: 'prof.res@ubma.dz', prenom: 'Samira', nom: 'Brahimi', nom_complet: 'Dr. Samira Brahimi', departement_id: DEPT_INFO_ID, departement_secondaire_id: null as string | null, specialite: 'Réseaux', statut_enseignant: 'PERMANENT' as const, grade: 'MAA' as const, peut_assurer_cm_exception: true },
+    { email: 'prof.ia@ubma.dz', prenom: 'Farid', nom: 'Haddad', nom_complet: 'Pr. Farid Haddad', departement_id: DEPT_INFO_ID, departement_secondaire_id: null as string | null, specialite: 'Intelligence Artificielle', statut_enseignant: 'PERMANENT' as const, grade: 'PR' as const, peut_assurer_cm_exception: false },
+    { email: 'prof.gl@ubma.dz', prenom: 'Leila', nom: 'Messaoudi', nom_complet: 'Dr. Leila Messaoudi', departement_id: DEPT_INFO_ID, departement_secondaire_id: DEPT_MATH_ID, specialite: 'Algorithmique', statut_enseignant: 'PERMANENT' as const, grade: 'MCB' as const, peut_assurer_cm_exception: false },
+    { email: 'prof.analyse@ubma.dz', prenom: 'Rachid', nom: 'Toumi', nom_complet: 'Pr. Rachid Toumi', departement_id: DEPT_MATH_ID, departement_secondaire_id: null as string | null, specialite: 'Analyse Numérique', statut_enseignant: 'PERMANENT' as const, grade: 'PR' as const, peut_assurer_cm_exception: false },
+    { email: 'prof.proba@ubma.dz', prenom: 'Houda', nom: 'Belkacem', nom_complet: 'Dr. Houda Belkacem', departement_id: DEPT_MATH_ID, departement_secondaire_id: null as string | null, specialite: 'Probabilités', statut_enseignant: 'PERMANENT' as const, grade: 'MCA' as const, peut_assurer_cm_exception: false },
+    { email: 'vac.info@ubma.dz', prenom: 'Youssef', nom: 'Guendouz', nom_complet: 'M. Youssef Guendouz (Vacataire)', departement_id: DEPT_INFO_ID, departement_secondaire_id: null as string | null, specialite: 'Réseaux', statut_enseignant: 'VACATAIRE' as const, grade: 'VACATAIRE' as const, peut_assurer_cm_exception: false },
+    { email: 'vac.math@ubma.dz', prenom: 'Amira', nom: 'Ferhat', nom_complet: 'Mme Amira Ferhat (Vacataire)', departement_id: DEPT_MATH_ID, departement_secondaire_id: null as string | null, specialite: 'Analyse Numérique', statut_enseignant: 'VACATAIRE' as const, grade: 'VACATAIRE' as const, peut_assurer_cm_exception: false },
+    { email: 'mab.info@ubma.dz', prenom: 'Karim', nom: 'Mansouri', nom_complet: 'M. Karim Mansouri (MAB)', departement_id: DEPT_INFO_ID, departement_secondaire_id: null as string | null, specialite: 'Algorithmique', statut_enseignant: 'PERMANENT' as const, grade: 'MAB' as const, peut_assurer_cm_exception: false },
+    { email: 'maa.algo@ubma.dz', prenom: 'Salima', nom: 'Boudjemaa', nom_complet: 'Mme Salima Boudjemaa (MAA)', departement_id: DEPT_INFO_ID, departement_secondaire_id: null as string | null, specialite: 'Algorithmique', statut_enseignant: 'PERMANENT' as const, grade: 'MAA' as const, peut_assurer_cm_exception: false },
+    // Expanded Large University Mock Teachers (indices 12..31)
+    { email: 'prof.ai1@ubma.dz', prenom: 'Nabil', nom: 'Bouchareb', nom_complet: 'Pr. Nabil Bouchareb', departement_id: DEPT_INFO_ID, departement_secondaire_id: null as string | null, specialite: 'Intelligence Artificielle', statut_enseignant: 'PERMANENT' as const, grade: 'PR' as const, peut_assurer_cm_exception: false },
+    { email: 'prof.ai2@ubma.dz', prenom: 'Meriem', nom: 'Chouiter', nom_complet: 'Dr. Meriem Chouiter', departement_id: DEPT_INFO_ID, departement_secondaire_id: null as string | null, specialite: 'Intelligence Artificielle', statut_enseignant: 'PERMANENT' as const, grade: 'MCA' as const, peut_assurer_cm_exception: false },
+    { email: 'prof.ai3@ubma.dz', prenom: 'Walid', nom: 'Benmerabet', nom_complet: 'Dr. Walid Benmerabet', departement_id: DEPT_INFO_ID, departement_secondaire_id: null as string | null, specialite: 'Intelligence Artificielle', statut_enseignant: 'PERMANENT' as const, grade: 'MCB' as const, peut_assurer_cm_exception: false },
+    { email: 'prof.ai4@ubma.dz', prenom: 'Rania', nom: 'Kherroubi', nom_complet: 'Mme Rania Kherroubi', departement_id: DEPT_INFO_ID, departement_secondaire_id: null as string | null, specialite: 'Intelligence Artificielle', statut_enseignant: 'PERMANENT' as const, grade: 'MAA' as const, peut_assurer_cm_exception: true },
+    { email: 'prof.ai5@ubma.dz', prenom: 'Sofiane', nom: 'Chekkal', nom_complet: 'M. Sofiane Chekkal', departement_id: DEPT_INFO_ID, departement_secondaire_id: null as string | null, specialite: 'Intelligence Artificielle', statut_enseignant: 'PERMANENT' as const, grade: 'MAB' as const, peut_assurer_cm_exception: false },
+    { email: 'vac.ai1@ubma.dz', prenom: 'Imane', nom: 'Djeffal', nom_complet: 'Mme Imane Djeffal (Vacataire)', departement_id: DEPT_INFO_ID, departement_secondaire_id: null as string | null, specialite: 'Intelligence Artificielle', statut_enseignant: 'VACATAIRE' as const, grade: 'VACATAIRE' as const, peut_assurer_cm_exception: false },
+    { email: 'prof.algo2@ubma.dz', prenom: 'Tarek', nom: 'Merabtene', nom_complet: 'Dr. Tarek Merabtene', departement_id: DEPT_INFO_ID, departement_secondaire_id: null as string | null, specialite: 'Algorithmique', statut_enseignant: 'PERMANENT' as const, grade: 'MCA' as const, peut_assurer_cm_exception: false },
+    { email: 'prof.algo3@ubma.dz', prenom: 'Asma', nom: 'Larbi', nom_complet: 'Dr. Asma Larbi', departement_id: DEPT_INFO_ID, departement_secondaire_id: null as string | null, specialite: 'Algorithmique', statut_enseignant: 'PERMANENT' as const, grade: 'MCB' as const, peut_assurer_cm_exception: false },
+    { email: 'prof.algo4@ubma.dz', prenom: 'Hichem', nom: 'Drici', nom_complet: 'M. Hichem Drici', departement_id: DEPT_INFO_ID, departement_secondaire_id: null as string | null, specialite: 'Algorithmique', statut_enseignant: 'PERMANENT' as const, grade: 'MAA' as const, peut_assurer_cm_exception: false },
+    { email: 'prof.sys2@ubma.dz', prenom: 'Adel', nom: 'Belaid', nom_complet: 'Dr. Adel Belaid', departement_id: DEPT_INFO_ID, departement_secondaire_id: null as string | null, specialite: 'Systèmes', statut_enseignant: 'PERMANENT' as const, grade: 'MCA' as const, peut_assurer_cm_exception: false },
+    { email: 'prof.sys3@ubma.dz', prenom: 'Kenza', nom: 'Fodil', nom_complet: 'Mme Kenza Fodil', departement_id: DEPT_INFO_ID, departement_secondaire_id: null as string | null, specialite: 'Systèmes', statut_enseignant: 'PERMANENT' as const, grade: 'MAA' as const, peut_assurer_cm_exception: true },
+    { email: 'prof.sys4@ubma.dz', prenom: 'Oussama', nom: 'Guezzane', nom_complet: 'M. Oussama Guezzane', departement_id: DEPT_INFO_ID, departement_secondaire_id: null as string | null, specialite: 'Systèmes', statut_enseignant: 'PERMANENT' as const, grade: 'MAB' as const, peut_assurer_cm_exception: false },
+    { email: 'prof.bdd2@ubma.dz', prenom: 'Lynda', nom: 'Hamidi', nom_complet: 'Dr. Lynda Hamidi', departement_id: DEPT_INFO_ID, departement_secondaire_id: null as string | null, specialite: 'Bases de Données', statut_enseignant: 'PERMANENT' as const, grade: 'MCA' as const, peut_assurer_cm_exception: false },
+    { email: 'prof.bdd3@ubma.dz', prenom: 'Bilal', nom: 'Ait Ali', nom_complet: 'M. Bilal Ait Ali', departement_id: DEPT_INFO_ID, departement_secondaire_id: null as string | null, specialite: 'Bases de Données', statut_enseignant: 'PERMANENT' as const, grade: 'MAA' as const, peut_assurer_cm_exception: false },
+    { email: 'prof.res2@ubma.dz', prenom: 'Yassine', nom: 'Boukhari', nom_complet: 'Dr. Yassine Boukhari', departement_id: DEPT_INFO_ID, departement_secondaire_id: null as string | null, specialite: 'Réseaux', statut_enseignant: 'PERMANENT' as const, grade: 'MCA' as const, peut_assurer_cm_exception: false },
+    { email: 'prof.res3@ubma.dz', prenom: 'Souad', nom: 'Taleb', nom_complet: 'Dr. Souad Taleb', departement_id: DEPT_INFO_ID, departement_secondaire_id: null as string | null, specialite: 'Réseaux', statut_enseignant: 'PERMANENT' as const, grade: 'MCB' as const, peut_assurer_cm_exception: false },
+    { email: 'prof.gl2@ubma.dz', prenom: 'Mehdi', nom: 'Meziani', nom_complet: 'Pr. Mehdi Meziani', departement_id: DEPT_INFO_ID, departement_secondaire_id: null as string | null, specialite: 'Génie Logiciel', statut_enseignant: 'PERMANENT' as const, grade: 'PR' as const, peut_assurer_cm_exception: false },
+    { email: 'prof.gl3@ubma.dz', prenom: 'Nesrine', nom: 'Amrane', nom_complet: 'Dr. Nesrine Amrane', departement_id: DEPT_INFO_ID, departement_secondaire_id: null as string | null, specialite: 'Génie Logiciel', statut_enseignant: 'PERMANENT' as const, grade: 'MCB' as const, peut_assurer_cm_exception: false },
+    { email: 'prof.mathia1@ubma.dz', prenom: 'Samir', nom: 'Boudiaf', nom_complet: 'Pr. Samir Boudiaf', departement_id: DEPT_INFO_ID, departement_secondaire_id: DEPT_MATH_ID, specialite: 'Mathématiques IA', statut_enseignant: 'PERMANENT' as const, grade: 'PR' as const, peut_assurer_cm_exception: false },
+    { email: 'prof.mathia2@ubma.dz', prenom: 'Ines', nom: 'Khellaf', nom_complet: 'Dr. Ines Khellaf', departement_id: DEPT_INFO_ID, departement_secondaire_id: DEPT_MATH_ID, specialite: 'Mathématiques IA', statut_enseignant: 'PERMANENT' as const, grade: 'MAA' as const, peut_assurer_cm_exception: false },
   ];
 
   const teacherIds: string[] = [];
@@ -368,6 +397,7 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
       specialite: t.specialite,
       statut_enseignant: t.statut_enseignant,
       grade: t.grade,
+      peut_assurer_cm_exception: t.peut_assurer_cm_exception ?? false,
       actif: true,
     });
   });
@@ -580,22 +610,412 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
       volume_td: 21,
       volume_tp: 0,
     },
+    // Expanded Modules (indices 6..19): S1 Intelligence Artificielle + L2/L3/M1 Info & IA
+    {
+      id: deterministicUuid(8, 7),
+      code: 'ALGO1',
+      nom: 'Algorithmique & Structures de Données 1',
+      intitule: 'Algorithmique & Structures de Données 1',
+      departement_id: DEPT_INFO_ID,
+      enseignant_id: teacherIds[18],
+      responsable_id: teacherIds[18],
+      niveau: 'L1',
+      specialite: 'Algorithmique',
+      semestre: 'S1',
+      coefficient: 4,
+      credits: 6,
+      seuil_absence_pct: 20,
+      has_cm: true,
+      has_td: true,
+      has_tp: true,
+      volume_cm: 21,
+      volume_td: 21,
+      volume_tp: 21,
+    },
+    {
+      id: deterministicUuid(8, 8),
+      code: 'PROG-PY',
+      nom: "Programmation Python pour l'IA",
+      intitule: "Programmation Python pour l'IA",
+      departement_id: DEPT_INFO_ID,
+      enseignant_id: teacherIds[12],
+      responsable_id: teacherIds[12],
+      niveau: 'L1',
+      specialite: 'Intelligence Artificielle',
+      semestre: 'S1',
+      coefficient: 3,
+      credits: 5,
+      seuil_absence_pct: 20,
+      has_cm: true,
+      has_td: false,
+      has_tp: true,
+      volume_cm: 21,
+      volume_td: 0,
+      volume_tp: 21,
+    },
+    {
+      id: deterministicUuid(8, 9),
+      code: 'ARCHI1',
+      nom: 'Architecture des Ordinateurs 1',
+      intitule: 'Architecture des Ordinateurs 1',
+      departement_id: DEPT_INFO_ID,
+      enseignant_id: teacherIds[21],
+      responsable_id: teacherIds[21],
+      niveau: 'L1',
+      specialite: 'Systèmes',
+      semestre: 'S1',
+      coefficient: 3,
+      credits: 4,
+      seuil_absence_pct: 20,
+      has_cm: true,
+      has_td: true,
+      has_tp: false,
+      volume_cm: 21,
+      volume_td: 21,
+      volume_tp: 0,
+    },
+    {
+      id: deterministicUuid(8, 10),
+      code: 'MATH-IA1',
+      nom: "Algèbre & Analyse pour l'IA",
+      intitule: "Algèbre & Analyse pour l'IA",
+      departement_id: DEPT_INFO_ID,
+      enseignant_id: teacherIds[30],
+      responsable_id: teacherIds[30],
+      niveau: 'L1',
+      specialite: 'Mathématiques IA',
+      semestre: 'S1',
+      coefficient: 3,
+      credits: 5,
+      seuil_absence_pct: 20,
+      has_cm: true,
+      has_td: true,
+      has_tp: false,
+      volume_cm: 21,
+      volume_td: 21,
+      volume_tp: 0,
+    },
+    {
+      id: deterministicUuid(8, 11),
+      code: 'LOGIQUE',
+      nom: 'Logique Mathématique & Raisonnement',
+      intitule: 'Logique Mathématique & Raisonnement',
+      departement_id: DEPT_INFO_ID,
+      enseignant_id: teacherIds[13],
+      responsable_id: teacherIds[13],
+      niveau: 'L1',
+      specialite: 'Intelligence Artificielle',
+      semestre: 'S1',
+      coefficient: 2,
+      credits: 4,
+      seuil_absence_pct: 20,
+      has_cm: true,
+      has_td: true,
+      has_tp: false,
+      volume_cm: 21,
+      volume_td: 21,
+      volume_tp: 0,
+    },
+    {
+      id: deterministicUuid(8, 12),
+      code: 'BDD1',
+      nom: 'Fondements des Bases de Données',
+      intitule: 'Fondements des Bases de Données',
+      departement_id: DEPT_INFO_ID,
+      enseignant_id: teacherIds[24],
+      responsable_id: teacherIds[24],
+      niveau: 'L1',
+      specialite: 'Bases de Données',
+      semestre: 'S1',
+      coefficient: 3,
+      credits: 5,
+      seuil_absence_pct: 20,
+      has_cm: true,
+      has_td: true,
+      has_tp: true,
+      volume_cm: 21,
+      volume_td: 21,
+      volume_tp: 21,
+    },
+    {
+      id: deterministicUuid(8, 13),
+      code: 'ML1',
+      nom: 'Apprentissage Automatique (Machine Learning)',
+      intitule: 'Apprentissage Automatique (Machine Learning)',
+      departement_id: DEPT_INFO_ID,
+      enseignant_id: teacherIds[12],
+      responsable_id: teacherIds[12],
+      niveau: 'L3',
+      specialite: 'Intelligence Artificielle',
+      semestre: 'S5',
+      coefficient: 4,
+      credits: 6,
+      seuil_absence_pct: 20,
+      has_cm: true,
+      has_td: true,
+      has_tp: true,
+      volume_cm: 21,
+      volume_td: 21,
+      volume_tp: 21,
+    },
+    {
+      id: deterministicUuid(8, 14),
+      code: 'DL1',
+      nom: 'Réseaux de Neurones & Deep Learning',
+      intitule: 'Réseaux de Neurones & Deep Learning',
+      departement_id: DEPT_INFO_ID,
+      enseignant_id: teacherIds[13],
+      responsable_id: teacherIds[13],
+      niveau: 'M1',
+      specialite: 'Intelligence Artificielle',
+      semestre: 'S1',
+      coefficient: 4,
+      credits: 6,
+      seuil_absence_pct: 20,
+      has_cm: true,
+      has_td: false,
+      has_tp: true,
+      volume_cm: 21,
+      volume_td: 0,
+      volume_tp: 21,
+    },
+    {
+      id: deterministicUuid(8, 15),
+      code: 'NLP1',
+      nom: 'Traitement Automatique du Langage',
+      intitule: 'Traitement Automatique du Langage',
+      departement_id: DEPT_INFO_ID,
+      enseignant_id: teacherIds[14],
+      responsable_id: teacherIds[14],
+      niveau: 'M1',
+      specialite: 'Intelligence Artificielle',
+      semestre: 'S1',
+      coefficient: 3,
+      credits: 5,
+      seuil_absence_pct: 20,
+      has_cm: true,
+      has_td: true,
+      has_tp: true,
+      volume_cm: 21,
+      volume_td: 21,
+      volume_tp: 21,
+    },
+    {
+      id: deterministicUuid(8, 16),
+      code: 'GL1',
+      nom: 'Génie Logiciel & Modélisation UML',
+      intitule: 'Génie Logiciel & Modélisation UML',
+      departement_id: DEPT_INFO_ID,
+      enseignant_id: teacherIds[28],
+      responsable_id: teacherIds[28],
+      niveau: 'L3',
+      specialite: 'Génie Logiciel',
+      semestre: 'S5',
+      coefficient: 3,
+      credits: 5,
+      seuil_absence_pct: 20,
+      has_cm: true,
+      has_td: true,
+      has_tp: true,
+      volume_cm: 21,
+      volume_td: 21,
+      volume_tp: 21,
+    },
+    {
+      id: deterministicUuid(8, 17),
+      code: 'SEC-INFO',
+      nom: 'Sécurité des Systèmes & Cryptographie',
+      intitule: 'Sécurité des Systèmes & Cryptographie',
+      departement_id: DEPT_INFO_ID,
+      enseignant_id: teacherIds[26],
+      responsable_id: teacherIds[26],
+      niveau: 'M1',
+      specialite: 'Réseaux',
+      semestre: 'S1',
+      coefficient: 3,
+      credits: 5,
+      seuil_absence_pct: 20,
+      has_cm: true,
+      has_td: true,
+      has_tp: true,
+      volume_cm: 21,
+      volume_td: 21,
+      volume_tp: 21,
+    },
+    {
+      id: deterministicUuid(8, 18),
+      code: 'WEB1',
+      nom: 'Développement Web & Architectures API',
+      intitule: 'Développement Web & Architectures API',
+      departement_id: DEPT_INFO_ID,
+      enseignant_id: teacherIds[28],
+      responsable_id: teacherIds[28],
+      niveau: 'L2',
+      specialite: 'Génie Logiciel',
+      semestre: 'S3',
+      coefficient: 3,
+      credits: 5,
+      seuil_absence_pct: 20,
+      has_cm: true,
+      has_td: false,
+      has_tp: true,
+      volume_cm: 21,
+      volume_td: 0,
+      volume_tp: 21,
+    },
+    {
+      id: deterministicUuid(8, 19),
+      code: 'CLOUD1',
+      nom: 'Cloud Computing & Virtualisation',
+      intitule: 'Cloud Computing & Virtualisation',
+      departement_id: DEPT_INFO_ID,
+      enseignant_id: teacherIds[26],
+      responsable_id: teacherIds[26],
+      niveau: 'M1',
+      specialite: 'Réseaux',
+      semestre: 'S2',
+      coefficient: 3,
+      credits: 5,
+      seuil_absence_pct: 20,
+      has_cm: true,
+      has_td: true,
+      has_tp: true,
+      volume_cm: 21,
+      volume_td: 21,
+      volume_tp: 21,
+    },
+    {
+      id: deterministicUuid(8, 20),
+      code: 'VISION1',
+      nom: 'Vision par Ordinateur',
+      intitule: 'Vision par Ordinateur',
+      departement_id: DEPT_INFO_ID,
+      enseignant_id: teacherIds[12],
+      responsable_id: teacherIds[12],
+      niveau: 'M1',
+      specialite: 'Intelligence Artificielle',
+      semestre: 'S2',
+      coefficient: 3,
+      credits: 5,
+      seuil_absence_pct: 20,
+      has_cm: true,
+      has_td: false,
+      has_tp: true,
+      volume_cm: 21,
+      volume_td: 0,
+      volume_tp: 21,
+    },
   ];
 
   // 6b. Qualified Teachers per Module (strictly matching teacher specialty/domain!)
   const moduleTeacherPairs: Array<[number, number]> = [
-    [0, 0], [0, 5], // ALGO3 (Algorithmique): Bouzid, Messaoudi
-    [1, 1],         // BDD2 (Bases de Données): Khelifi
-    [2, 2],         // SYS2 (Systèmes): Zerrouki
-    [3, 3],         // RES1 (Réseaux): Brahimi
-    [4, 6],         // ANA3 (Analyse Numérique): Toumi
-    [5, 7],         // PROB2 (Probabilités): Belkacem
+    [0, 0], [0, 5], [0, 10], [0, 11], // ALGO3 (Algorithmique): preserve existing test matrix
+    [1, 1],                           // BDD2 (Bases de Données): keep PROF_BDD on BDD2 (not ALGO3)
+    [2, 2],                           // SYS2 (Systèmes)
+    [3, 3], [3, 8],                   // RES1 (Réseaux)
+    [4, 6], [4, 9],                   // ANA3 (Analyse Numérique)
+    [5, 7],                           // PROB2 (Probabilités)
+    // Rich qualified teams for expanded modules [6..19]
+    [6, 18], [6, 19], [6, 20], [6, 10], [6, 11], // ALGO1
+    [7, 12], [7, 13], [7, 14], [7, 15], [7, 16], [7, 17], // PROG-PY
+    [8, 21], [8, 22], [8, 23], [8, 2],           // ARCHI1
+    [9, 30], [9, 31],                            // MATH-IA1
+    [10, 13], [10, 14], [10, 15], [10, 16],      // LOGIQUE
+    [11, 24], [11, 25], [11, 1],                 // BDD1
+    [12, 12], [12, 13], [12, 14], [12, 15], [12, 16], [12, 17], // ML1
+    [13, 12], [13, 13], [13, 14], [13, 16],      // DL1
+    [14, 14], [14, 15], [14, 16], [14, 17],      // NLP1
+    [15, 28], [15, 29],                          // GL1
+    [16, 26], [16, 27], [16, 3],                 // SEC-INFO
+    [17, 28], [17, 29],                          // WEB1
+    [18, 26], [18, 27], [18, 8],                 // CLOUD1
+    [19, 12], [19, 13], [19, 15], [19, 17],      // VISION1
   ];
-  const module_enseignants: ModuleEnseignant[] = moduleTeacherPairs.map(([mIdx, tIdx], idx) => ({
-    id: deterministicUuid(21, idx + 1),
-    module_id: modules[mIdx].id,
-    enseignant_id: teacherIds[tIdx],
-  }));
+  const module_enseignants: ModuleEnseignant[] = moduleTeacherPairs.map(([mIdx, tIdx], idx) => {
+    const mod = modules[mIdx];
+    const teacher = utilisateurs.find((u) => u.id === teacherIds[tIdx]);
+    const grade = (teacher?.grade ?? 'MCB').toUpperCase();
+    const canCmByRank =
+      grade === 'PR' ||
+      grade === 'MCA' ||
+      grade === 'MCB' ||
+      (grade === 'MAA' && Boolean(teacher?.peut_assurer_cm_exception));
+    return {
+      id: deterministicUuid(21, idx + 1),
+      module_id: mod.id,
+      enseignant_id: teacherIds[tIdx],
+      peut_cm: Boolean(mod.has_cm) && canCmByRank,
+      peut_td: Boolean(mod.has_td),
+      peut_tp: Boolean(mod.has_tp),
+    };
+  });
+
+  // 6c. Semestres & mandatory Module / Section links
+  const SEM_INFO_S5_ID = deterministicUuid(35, 1);
+  const SEM_MATH_S5_ID = deterministicUuid(35, 2);
+  const SEM_IA_S1_ID = deterministicUuid(35, 3);
+  const semestres: Semestre[] = [
+    {
+      id: SEM_INFO_S5_ID,
+      departement_id: DEPT_INFO_ID,
+      code: 'S5',
+      nom: 'Semestre 5 — L3 Informatique',
+      niveau: 'L3',
+      periode: 'AUTOMNE',
+      annee_universitaire: ANNEE_UNIVERSITAIRE,
+      date_debut: SEMESTER_START_DATE,
+      date_fin: SEMESTER_END_DATE,
+      statut: 'ACTIF',
+      cree_par: CHEF_DEPT_ID,
+    },
+    {
+      id: SEM_MATH_S5_ID,
+      departement_id: DEPT_MATH_ID,
+      code: 'S5',
+      nom: 'Semestre 5 — L3 Mathématiques',
+      niveau: 'L3',
+      periode: 'AUTOMNE',
+      annee_universitaire: ANNEE_UNIVERSITAIRE,
+      date_debut: SEMESTER_START_DATE,
+      date_fin: SEMESTER_END_DATE,
+      statut: 'ACTIF',
+      cree_par: CHEF_MATH_ID,
+    },
+    {
+      id: SEM_IA_S1_ID,
+      departement_id: DEPT_INFO_ID,
+      code: 'S1-IA',
+      nom: 'Semestre 1 — Intelligence Artificielle',
+      niveau: 'L1',
+      periode: 'AUTOMNE',
+      annee_universitaire: '2026-2027',
+      date_debut: SEMESTER_START_DATE,
+      date_fin: SEMESTER_END_DATE,
+      statut: 'ACTIF',
+      cree_par: CHEF_DEPT_ID,
+    },
+  ];
+
+  const semestre_modules: SemestreModule[] = [
+    { id: deterministicUuid(36, 1), semestre_id: SEM_INFO_S5_ID, module_id: modules[0].id },
+    { id: deterministicUuid(36, 2), semestre_id: SEM_INFO_S5_ID, module_id: modules[1].id },
+    { id: deterministicUuid(36, 3), semestre_id: SEM_INFO_S5_ID, module_id: modules[2].id },
+    { id: deterministicUuid(36, 4), semestre_id: SEM_INFO_S5_ID, module_id: modules[3].id },
+    { id: deterministicUuid(36, 5), semestre_id: SEM_MATH_S5_ID, module_id: modules[4].id },
+    { id: deterministicUuid(36, 6), semestre_id: SEM_MATH_S5_ID, module_id: modules[5].id },
+    { id: deterministicUuid(36, 7), semestre_id: SEM_IA_S1_ID, module_id: modules[6].id },
+    { id: deterministicUuid(36, 8), semestre_id: SEM_IA_S1_ID, module_id: modules[7].id },
+    { id: deterministicUuid(36, 9), semestre_id: SEM_IA_S1_ID, module_id: modules[8].id },
+    { id: deterministicUuid(36, 10), semestre_id: SEM_IA_S1_ID, module_id: modules[9].id },
+    { id: deterministicUuid(36, 11), semestre_id: SEM_IA_S1_ID, module_id: modules[10].id },
+    { id: deterministicUuid(36, 12), semestre_id: SEM_IA_S1_ID, module_id: modules[11].id },
+  ];
+
+  const semestre_sections: SemestreSection[] = [
+    { id: deterministicUuid(37, 1), semestre_id: SEM_INFO_S5_ID, section_id: SEC_INFO_A_ID },
+    { id: deterministicUuid(37, 2), semestre_id: SEM_INFO_S5_ID, section_id: SEC_INFO_B_ID },
+    { id: deterministicUuid(37, 3), semestre_id: SEM_MATH_S5_ID, section_id: SEC_MATH_A_ID },
+  ];
 
   // 7. Module <-> Groupes associations (ALGO3 -> F05 only, BDD2 -> F06 only for M3 200 vs 403 demo)
   const module_groupes: ModuleGroupe[] = [
@@ -631,6 +1051,27 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
     { id: deterministicUuid(10, 10), code: 'SALLE-M03', nom: 'Salle Math 03', batiment: 'Bloc Mathématiques', capacite: 35, type: 'TD', equipements: ['TABLEAU'], statut: 'DISPONIBLE', statut_r13: 'DISPONIBLE' },
     { id: deterministicUuid(10, 11), code: 'SALLE-I04', nom: 'Salle Info 04', batiment: 'Bloc Informatique', capacite: 40, type: 'TD', equipements: ['PROJECTEUR', 'TABLEAU'], statut: 'DISPONIBLE', statut_r13: 'DISPONIBLE' },
     { id: deterministicUuid(10, 12), code: 'SALLE-M04', nom: 'Laboratoire Math TP', batiment: 'Bloc Mathématiques', capacite: 32, type: 'TP', equipements: ['PC_32', 'TABLEAU'], statut: 'DISPONIBLE', statut_r13: 'DISPONIBLE' },
+    // Large Campus Expansion (rooms 13..32)
+    { id: deterministicUuid(10, 13), code: 'AMPHI-C', nom: 'Amphithéâtre C', batiment: 'Nouveau Pôle', capacite: 220, type: 'AMPHI', equipements: ['PROJECTEUR', 'MICRO', 'WIFI'], statut: 'DISPONIBLE', statut_r13: 'DISPONIBLE' },
+    { id: deterministicUuid(10, 14), code: 'AMPHI-D', nom: 'Amphithéâtre D', batiment: 'Nouveau Pôle', capacite: 180, type: 'AMPHI', equipements: ['PROJECTEUR', 'MICRO', 'WIFI'], statut: 'DISPONIBLE', statut_r13: 'DISPONIBLE' },
+    { id: deterministicUuid(10, 15), code: 'AMPHI-E', nom: 'Amphithéâtre E', batiment: 'Bloc Central', capacite: 140, type: 'AMPHI', equipements: ['PROJECTEUR', 'WIFI'], statut: 'DISPONIBLE', statut_r13: 'DISPONIBLE' },
+    { id: deterministicUuid(10, 16), code: 'SALLE-I05', nom: 'Salle Info 05', batiment: 'Bloc Informatique', capacite: 40, type: 'TD', equipements: ['PROJECTEUR', 'TABLEAU'], statut: 'DISPONIBLE', statut_r13: 'DISPONIBLE' },
+    { id: deterministicUuid(10, 17), code: 'SALLE-I06', nom: 'Salle Info 06', batiment: 'Bloc Informatique', capacite: 40, type: 'TD', equipements: ['PROJECTEUR', 'TABLEAU'], statut: 'DISPONIBLE', statut_r13: 'DISPONIBLE' },
+    { id: deterministicUuid(10, 18), code: 'SALLE-I07', nom: 'Salle Info 07', batiment: 'Bloc Informatique', capacite: 38, type: 'TD', equipements: ['TABLEAU'], statut: 'DISPONIBLE', statut_r13: 'DISPONIBLE' },
+    { id: deterministicUuid(10, 19), code: 'SALLE-I08', nom: 'Salle Info 08', batiment: 'Nouveau Pôle', capacite: 45, type: 'TD', equipements: ['PROJECTEUR', 'TABLEAU'], statut: 'DISPONIBLE', statut_r13: 'DISPONIBLE' },
+    { id: deterministicUuid(10, 20), code: 'SALLE-I09', nom: 'Salle Info 09', batiment: 'Nouveau Pôle', capacite: 45, type: 'TD', equipements: ['PROJECTEUR', 'TABLEAU'], statut: 'DISPONIBLE', statut_r13: 'DISPONIBLE' },
+    { id: deterministicUuid(10, 21), code: 'SALLE-I10', nom: 'Salle Info 10', batiment: 'Nouveau Pôle', capacite: 40, type: 'TD', equipements: ['TABLEAU'], statut: 'DISPONIBLE', statut_r13: 'DISPONIBLE' },
+    { id: deterministicUuid(10, 22), code: 'SALLE-I11', nom: 'Salle Info 11', batiment: 'Nouveau Pôle', capacite: 35, type: 'TD', equipements: ['TABLEAU'], statut: 'DISPONIBLE', statut_r13: 'DISPONIBLE' },
+    { id: deterministicUuid(10, 23), code: 'SALLE-I12', nom: 'Salle Info 12', batiment: 'Nouveau Pôle', capacite: 35, type: 'TD', equipements: ['TABLEAU'], statut: 'DISPONIBLE', statut_r13: 'DISPONIBLE' },
+    { id: deterministicUuid(10, 24), code: 'LABO-01', nom: 'Labo IA & Python 01', batiment: 'Nouveau Pôle', capacite: 32, type: 'TP', equipements: ['PC_32', 'GPU', 'WIFI'], statut: 'DISPONIBLE', statut_r13: 'DISPONIBLE' },
+    { id: deterministicUuid(10, 25), code: 'LABO-02', nom: 'Labo IA & Python 02', batiment: 'Nouveau Pôle', capacite: 32, type: 'TP', equipements: ['PC_32', 'GPU', 'WIFI'], statut: 'DISPONIBLE', statut_r13: 'DISPONIBLE' },
+    { id: deterministicUuid(10, 26), code: 'LABO-03', nom: 'Labo Données & Systèmes 03', batiment: 'Bloc Informatique', capacite: 32, type: 'TP', equipements: ['PC_32', 'WIFI'], statut: 'DISPONIBLE', statut_r13: 'DISPONIBLE' },
+    { id: deterministicUuid(10, 27), code: 'LABO-04', nom: 'Labo Données & Systèmes 04', batiment: 'Bloc Informatique', capacite: 32, type: 'TP', equipements: ['PC_32', 'WIFI'], statut: 'DISPONIBLE', statut_r13: 'DISPONIBLE' },
+    { id: deterministicUuid(10, 28), code: 'LABO-05', nom: 'Labo Réseaux & Sécurité 05', batiment: 'Bloc Informatique', capacite: 30, type: 'TP', equipements: ['PC_30', 'CISCO'], statut: 'DISPONIBLE', statut_r13: 'DISPONIBLE' },
+    { id: deterministicUuid(10, 29), code: 'LABO-06', nom: 'Labo Génie Logiciel 06', batiment: 'Nouveau Pôle', capacite: 34, type: 'TP', equipements: ['PC_34', 'PROJECTEUR'], statut: 'DISPONIBLE', statut_r13: 'DISPONIBLE' },
+    { id: deterministicUuid(10, 30), code: 'LABO-07', nom: 'Labo Cloud & Vision 07', batiment: 'Nouveau Pôle', capacite: 30, type: 'TP', equipements: ['PC_30', 'PROJECTEUR'], statut: 'DISPONIBLE', statut_r13: 'DISPONIBLE' },
+    { id: deterministicUuid(10, 31), code: 'SALLE-M05', nom: 'Salle Math 05', batiment: 'Bloc Mathématiques', capacite: 40, type: 'TD', equipements: ['TABLEAU'], statut: 'DISPONIBLE', statut_r13: 'DISPONIBLE' },
+    { id: deterministicUuid(10, 32), code: 'SALLE-M06', nom: 'Salle Math 06', batiment: 'Bloc Mathématiques', capacite: 40, type: 'TD', equipements: ['TABLEAU'], statut: 'DISPONIBLE', statut_r13: 'DISPONIBLE' },
   ];
 
   // 9. Emplois du temps (Section B is BROUILLON for N1 demo; Section A & Math A are PUBLIE)
@@ -642,6 +1083,7 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
     {
       id: EDT_SEC_B_ID,
       code: 'EDT-INFO-SECB-S5',
+      semestre_id: SEM_INFO_S5_ID,
       semestre: 'S5',
       periode: 'AUTOMNE',
       annee_universitaire: ANNEE_UNIVERSITAIRE,
@@ -658,6 +1100,7 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
     {
       id: EDT_SEC_A_ID,
       code: 'EDT-INFO-SECA-S5',
+      semestre_id: SEM_INFO_S5_ID,
       semestre: 'S5',
       periode: 'AUTOMNE',
       annee_universitaire: ANNEE_UNIVERSITAIRE,
@@ -674,6 +1117,7 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
     {
       id: EDT_MATH_A_ID,
       code: 'EDT-MATH-SECA-S5',
+      semestre_id: SEM_MATH_S5_ID,
       semestre: 'S5',
       periode: 'AUTOMNE',
       annee_universitaire: ANNEE_UNIVERSITAIRE,
@@ -1312,8 +1756,34 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
     updated_at: '2026-09-01T08:00:00.000Z',
   };
 
-  const infoRooms = ['AMPHI-A', 'AMPHI-B', 'SALLE-I01', 'SALLE-I02', 'SALLE-I03', 'SALLE-TP1', 'SALLE-TP2'];
-  const mathRooms = ['AMPHI-A', 'AMPHI-B', 'SALLE-M01', 'SALLE-M02', 'SALLE-M03'];
+  const infoRooms = [
+    'AMPHI-A',
+    'AMPHI-B',
+    'AMPHI-C',
+    'AMPHI-D',
+    'AMPHI-E',
+    'SALLE-I01',
+    'SALLE-I02',
+    'SALLE-I03',
+    'SALLE-I05',
+    'SALLE-I06',
+    'SALLE-I07',
+    'SALLE-I08',
+    'SALLE-I09',
+    'SALLE-I10',
+    'SALLE-I11',
+    'SALLE-I12',
+    'SALLE-TP1',
+    'SALLE-TP2',
+    'LABO-01',
+    'LABO-02',
+    'LABO-03',
+    'LABO-04',
+    'LABO-05',
+    'LABO-06',
+    'LABO-07',
+  ];
+  const mathRooms = ['AMPHI-A', 'AMPHI-B', 'SALLE-M01', 'SALLE-M02', 'SALLE-M03', 'SALLE-M05', 'SALLE-M06'];
   const attributions_salles: AttributionSalle[] = [
     ...infoRooms.map((code, idx) => ({
       id: deterministicUuid(25, idx + 1),
@@ -1325,7 +1795,7 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
       created_at: '2026-09-05T09:00:00.000Z',
     })),
     ...mathRooms.map((code, idx) => ({
-      id: deterministicUuid(25, 20 + idx + 1),
+      id: deterministicUuid(25, 40 + idx + 1),
       salle_code: code,
       departement_id: DEPT_MATH_ID,
       semestre: 'S5',
@@ -1596,6 +2066,94 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
       remarque: '',
       soumis_a: '2026-09-06T16:15:00.000Z',
     },
+    {
+      id: deterministicUuid(30, 8),
+      campagne_id: CAMP_INFO_ID,
+      enseignant_id: teacherIds[10], // M. Karim Mansouri (MAB)
+      choix: [
+        { rang: 1, module_id: modules[0].id, specialite: 'Algorithmique', niveau: 'L3', type: 'TD', creneaux_preferes: ['DIMANCHE 14:30-16:00'], creneaux_indisponibles: [] },
+        { rang: 2, module_id: modules[0].id, specialite: 'Algorithmique', niveau: 'L3', type: 'TP', creneaux_preferes: ['LUNDI 14:30-16:00'], creneaux_indisponibles: [] },
+        { rang: 3, module_id: modules[0].id, specialite: 'Algorithmique', niveau: 'L3', type: 'TD', creneaux_preferes: ['MERCREDI 08:00-09:30'], creneaux_indisponibles: [] },
+      ],
+      creneaux_preferes: ['DIMANCHE 14:30-16:00'],
+      creneaux_indisponibles: [],
+      remarque: 'Grade MAB : TD/TP uniquement',
+      soumis_a: '2026-09-07T09:00:00.000Z',
+    },
+    {
+      id: deterministicUuid(30, 9),
+      campagne_id: CAMP_INFO_ID,
+      enseignant_id: teacherIds[11], // Mme Salima Boudjemaa (MAA)
+      choix: [
+        { rang: 1, module_id: modules[0].id, specialite: 'Algorithmique', niveau: 'L3', type: 'TD', creneaux_preferes: ['MARDI 14:30-16:00'], creneaux_indisponibles: [] },
+        { rang: 2, module_id: modules[0].id, specialite: 'Algorithmique', niveau: 'L3', type: 'TP', creneaux_preferes: ['JEUDI 09:30-11:00'], creneaux_indisponibles: [] },
+        { rang: 3, module_id: modules[0].id, specialite: 'Algorithmique', niveau: 'L3', type: 'TD', creneaux_preferes: ['SAMEDI 11:00-12:30'], creneaux_indisponibles: [] },
+      ],
+      creneaux_preferes: ['MARDI 14:30-16:00'],
+      creneaux_indisponibles: [],
+      remarque: 'Grade MAA : TD/TP (CM sur dérogation)',
+      soumis_a: '2026-09-07T09:30:00.000Z',
+    },
+    // Wishes for expanded permanent INFO teachers (indices 12..31 except vacataire idx 17)
+    // Keeping teacherIds[5] (prof.gl@ubma.dz) as the ONLY unsubmitted INFO retardataire!
+    ...[
+      { idx: 12, mods: [7, 12, 13], types: ['CM', 'CM', 'TP'] as const, pref: ['DIMANCHE 08:00-09:30', 'LUNDI 09:30-11:00'], unavail: ['JEUDI 14:30-16:00'] },
+      { idx: 13, mods: [10, 13, 7], types: ['CM', 'TP', 'TP'] as const, pref: ['LUNDI 08:00-09:30', 'MARDI 11:00-12:30'], unavail: ['SAMEDI 16:00-17:30'] },
+      { idx: 14, mods: [14, 12, 10], types: ['CM', 'TD', 'TD'] as const, pref: ['DIMANCHE 11:00-12:30', 'MERCREDI 08:00-09:30'], unavail: [] },
+      { idx: 15, mods: [7, 10, 12], types: ['CM', 'TD', 'TP'] as const, pref: ['MARDI 08:00-09:30', 'JEUDI 09:30-11:00'], unavail: ['DIMANCHE 16:00-17:30'] },
+      { idx: 16, mods: [7, 12, 14], types: ['TP', 'TD', 'TP'] as const, pref: ['MERCREDI 09:30-11:00', 'JEUDI 11:00-12:30'], unavail: [] },
+      { idx: 18, mods: [6, 6, 6], types: ['CM', 'TD', 'TP'] as const, pref: ['DIMANCHE 09:30-11:00', 'LUNDI 11:00-12:30'], unavail: ['JEUDI 16:00-17:30'] },
+      { idx: 19, mods: [6, 6, 6], types: ['CM', 'TD', 'TP'] as const, pref: ['LUNDI 08:00-09:30', 'MARDI 09:30-11:00'], unavail: [] },
+      { idx: 20, mods: [6, 6, 6], types: ['TD', 'TP', 'TD'] as const, pref: ['MARDI 14:30-16:00', 'MERCREDI 13:00-14:30'], unavail: ['SAMEDI 08:00-09:30'] },
+      { idx: 21, mods: [8, 8, 8], types: ['CM', 'TD', 'TD'] as const, pref: ['DIMANCHE 13:00-14:30', 'LUNDI 14:30-16:00'], unavail: [] },
+      { idx: 22, mods: [8, 8, 8], types: ['CM', 'TD', 'TD'] as const, pref: ['SAMEDI 09:30-11:00', 'MERCREDI 08:00-09:30'], unavail: [] },
+      { idx: 23, mods: [8, 8, 8], types: ['TD', 'TD', 'TD'] as const, pref: ['JEUDI 08:00-09:30', 'DIMANCHE 14:30-16:00'], unavail: ['LUNDI 16:00-17:30'] },
+      { idx: 24, mods: [11, 11, 11], types: ['CM', 'TD', 'TP'] as const, pref: ['LUNDI 09:30-11:00', 'MARDI 13:00-14:30'], unavail: [] },
+      { idx: 25, mods: [11, 11, 11], types: ['TD', 'TP', 'TD'] as const, pref: ['MERCREDI 11:00-12:30', 'JEUDI 13:00-14:30'], unavail: [] },
+      { idx: 26, mods: [16, 18, 16], types: ['CM', 'CM', 'TP'] as const, pref: ['DIMANCHE 11:00-12:30', 'MARDI 08:00-09:30'], unavail: [] },
+      { idx: 27, mods: [16, 18, 16], types: ['TD', 'TP', 'CM'] as const, pref: ['SAMEDI 11:00-12:30', 'MERCREDI 14:30-16:00'], unavail: [] },
+      { idx: 28, mods: [15, 17, 15], types: ['CM', 'CM', 'TP'] as const, pref: ['LUNDI 13:00-14:30', 'JEUDI 08:00-09:30'], unavail: [] },
+      { idx: 29, mods: [15, 17, 15], types: ['TD', 'TP', 'CM'] as const, pref: ['MARDI 11:00-12:30', 'MERCREDI 09:30-11:00'], unavail: [] },
+      { idx: 30, mods: [9, 9, 9], types: ['CM', 'TD', 'TD'] as const, pref: ['DIMANCHE 08:00-09:30', 'MERCREDI 11:00-12:30'], unavail: ['JEUDI 16:00-17:30'] },
+      { idx: 31, mods: [9, 9, 9], types: ['TD', 'TD', 'TD'] as const, pref: ['LUNDI 14:30-16:00', 'SAMEDI 09:30-11:00'], unavail: [] },
+    ].map((w, k) => ({
+      id: deterministicUuid(30, 10 + k),
+      campagne_id: CAMP_INFO_ID,
+      enseignant_id: teacherIds[w.idx],
+      choix: [
+        {
+          rang: 1,
+          module_id: modules[w.mods[0]].id,
+          specialite: modules[w.mods[0]].specialite ?? 'Informatique',
+          niveau: modules[w.mods[0]].niveau ?? 'L1',
+          type: w.types[0],
+          creneaux_preferes: [w.pref[0]],
+          creneaux_indisponibles: w.unavail,
+        },
+        {
+          rang: 2,
+          module_id: modules[w.mods[1]].id,
+          specialite: modules[w.mods[1]].specialite ?? 'Informatique',
+          niveau: modules[w.mods[1]].niveau ?? 'L1',
+          type: w.types[1],
+          creneaux_preferes: [w.pref[1]],
+          creneaux_indisponibles: w.unavail,
+        },
+        {
+          rang: 3,
+          module_id: modules[w.mods[2]].id,
+          specialite: modules[w.mods[2]].specialite ?? 'Informatique',
+          niveau: modules[w.mods[2]].niveau ?? 'L1',
+          type: w.types[2],
+          creneaux_preferes: w.pref,
+          creneaux_indisponibles: w.unavail,
+        },
+      ],
+      creneaux_preferes: w.pref,
+      creneaux_indisponibles: w.unavail,
+      remarque: '',
+      soumis_a: '2026-09-07T10:00:00.000Z',
+    })),
   ];
 
   const affectations: AffectationCharge[] = [];
@@ -1608,6 +2166,9 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
     groupes,
     utilisateurs,
     etudiant_groupes,
+    semestres,
+    semestre_modules,
+    semestre_sections,
     modules,
     module_enseignants,
     module_groupes,
