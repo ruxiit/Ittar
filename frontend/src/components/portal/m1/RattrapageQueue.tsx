@@ -15,6 +15,14 @@ interface RattrapageQueueProps {
   onError: (err: unknown) => void;
 }
 
+function formatShortTimestamp(iso?: string | null): string | null {
+  if (!iso) return null;
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return null;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(dt.getMonth() + 1)}-${pad(dt.getDate())} ${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
+}
+
 export function RattrapageQueue({
   demandes,
   canDecide,
@@ -73,23 +81,33 @@ export function RattrapageQueue({
                     : `${labels.replacementTeacherLabel}: ${d.remplacant_nom ?? ''}`}
                   {' — '}
                   {d.motif_absence}
+                  {d.commentaire_decision ? ` · ${d.commentaire_decision}` : ''}
                 </div>
                 <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                  {d.timeline.map((step, idx) => (
-                    <span
-                      key={step.step}
-                      className={`inline-flex items-center gap-1 text-[10px] font-medium ${
-                        step.status === 'completed'
-                          ? 'text-[#00752E]'
-                          : step.status === 'rejected'
-                            ? 'text-[#DC220B]'
-                            : 'text-[#D97706]'
-                      }`}
-                    >
-                      {idx > 0 && <span className="text-[#D1D5DB]">→</span>}
-                      <span>{step.label}</span>
-                    </span>
-                  ))}
+                  {d.timeline.map((step, idx) => {
+                    const ts = formatShortTimestamp(step.date);
+                    return (
+                      <span
+                        key={step.step}
+                        title={step.actor ?? undefined}
+                        className={`inline-flex items-center gap-1 text-[10px] font-medium ${
+                          step.status === 'completed'
+                            ? 'text-[#00752E]'
+                            : step.status === 'rejected'
+                              ? 'text-[#DC220B]'
+                              : 'text-[#D97706]'
+                        }`}
+                      >
+                        {idx > 0 && <span className="text-[#D1D5DB]">→</span>}
+                        <span>{labels.w4Steps[step.step] ?? step.label}</span>
+                        {ts && (
+                          <span className="font-mono text-[9px] opacity-75">
+                            ({ts})
+                          </span>
+                        )}
+                      </span>
+                    );
+                  })}
                 </div>
               </div>
 

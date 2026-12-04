@@ -152,7 +152,7 @@ function PortalWorkspace() {
   const activeSectionMeta = roleTheme.items[activeTab];
 
   return (
-    <div dir={dir} className="flex min-h-screen bg-[#FBFBFD] text-[#1D1D1F]">
+    <div dir={dir} className="flex min-h-screen bg-[#FBFBFD] text-[#1D1D1F] print:block print:min-h-0 print:bg-white">
       {/* Role-Tailored Sidebar (Desktop Sticky + Mobile Drawer) */}
       <RoleSidebar
         user={authUser}
@@ -164,7 +164,7 @@ function PortalWorkspace() {
       />
 
       {/* Main Content Area */}
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex min-w-0 flex-1 flex-col print:block">
         {/* Compact Mobile Top Bar */}
         <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-2 border-b border-[#E5E5EA] bg-white/90 px-3 backdrop-blur-xl lg:hidden print:hidden">
           <div className="flex min-w-0 items-center gap-2">

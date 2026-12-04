@@ -3,8 +3,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Check, Loader2, X } from 'lucide-react';
 import { apiRequest } from '@/lib/api';
+import { useLanguage } from '@/i18n/LanguageProvider';
 import type { M1Labels } from './labels';
-import { ALL_TIME_SLOTS, WORKING_DAYS } from './labels';
+import { ALL_TIME_SLOTS, WORKING_DAYS, formatTimetableError } from './labels';
 import type {
   EdtItem,
   EdtMetaResponse,
@@ -37,6 +38,7 @@ export function SeanceWizardDrawer({
   onCreated,
   onError,
 }: SeanceWizardDrawerProps) {
+  const { lang } = useLanguage();
   const [day, setDay] = useState(initialDay);
   const [slot, setSlot] = useState(initialSlot);
   const [step, setStep] = useState<WizardStep>('type');
@@ -49,6 +51,7 @@ export function SeanceWizardDrawer({
   const [availability, setAvailability] = useState<SlotAvailabilityResponse | null>(null);
   const [loadedKey, setLoadedKey] = useState<string>('');
   const [saving, setSaving] = useState(false);
+  const [inlineError, setInlineError] = useState<string | null>(null);
 
   const availKey = `${edt.id}|${day}|${slot}|${moduleId}|${type ?? ''}|${groupeId ?? ''}`;
   const loadingAvail = open && loadedKey !== availKey;
@@ -116,7 +119,20 @@ export function SeanceWizardDrawer({
 
   if (!open) return null;
 
+  const handleSlotChange = (nextDay: string, nextSlot: string) => {
+    setDay(nextDay);
+    setSlot(nextSlot);
+    setAvailability(null);
+    setInlineError(null);
+    setType(null);
+    setModuleId('');
+    setGroupeId(null);
+    setTeacherId('');
+    setStep('type');
+  };
+
   const handleSelectType = (nextType: SeanceType) => {
+    setInlineError(null);
     setType(nextType);
     setModuleId('');
     setGroupeId(null);
@@ -125,6 +141,7 @@ export function SeanceWizardDrawer({
   };
 
   const handleSelectModule = (nextModuleId: string) => {
+    setInlineError(null);
     setModuleId(nextModuleId);
     setTeacherId('');
     if (type === 'CM') {
@@ -137,12 +154,14 @@ export function SeanceWizardDrawer({
   };
 
   const handleSelectGroup = (nextGroupeId: string) => {
+    setInlineError(null);
     setGroupeId(nextGroupeId);
     setTeacherId('');
     setStep('teacher');
   };
 
   const handleSelectTeacher = (nextTeacherId: string) => {
+    setInlineError(null);
     setTeacherId(nextTeacherId);
     setStep('room');
   };
@@ -152,6 +171,7 @@ export function SeanceWizardDrawer({
     if (type !== 'CM' && !groupeId) return;
 
     setSaving(true);
+    setInlineError(null);
     try {
       const res = await apiRequest<{ modeDegrade?: boolean; warning?: string | null }>(
         '/seances',
@@ -173,6 +193,7 @@ export function SeanceWizardDrawer({
       onCreated(res);
       onClose();
     } catch (err) {
+      setInlineError(formatTimetableError(err, lang));
       onError(err);
     } finally {
       setSaving(false);
@@ -216,12 +237,21 @@ export function SeanceWizardDrawer({
         </div>
 
         <div className="space-y-4 p-5">
+          {inlineError && (
+            <div
+              role="alert"
+              className="whitespace-pre-line rounded-xl border border-[#DC220B]/20 bg-[#FDECEB] px-3 py-2 text-[11px] font-medium text-[#991B1B]"
+            >
+              {inlineError}
+            </div>
+          )}
+
           {/* Slot Selector (Always Editable) */}
           <div className="grid grid-cols-2 gap-2.5">
             <select
               aria-label={labels.colDay}
               value={day}
-              onChange={(e) => setDay(e.target.value)}
+              onChange={(e) => handleSlotChange(e.target.value, slot)}
               className="rounded-xl border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-2 text-xs font-semibold text-[#1D1D1F] outline-none focus:border-[#00752E]"
             >
               {WORKING_DAYS.map((d) => (
@@ -233,7 +263,7 @@ export function SeanceWizardDrawer({
             <select
               aria-label={labels.colTime}
               value={slot}
-              onChange={(e) => setSlot(e.target.value)}
+              onChange={(e) => handleSlotChange(day, e.target.value)}
               className="rounded-xl border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-2 font-mono text-xs font-semibold text-[#1D1D1F] outline-none focus:border-[#00752E]"
             >
               {ALL_TIME_SLOTS.map((s) => (
@@ -254,7 +284,12 @@ export function SeanceWizardDrawer({
                   key={st.id}
                   type="button"
                   disabled={!clickable}
-                  onClick={() => clickable && setStep(st.id)}
+                  onClick={() => {
+                    if (clickable) {
+                      setInlineError(null);
+                      setStep(st.id);
+                    }
+                  }}
                   className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors ${
                     active
                       ? 'bg-[#1D1D1F] text-white'
@@ -284,14 +319,24 @@ export function SeanceWizardDrawer({
 
           {/* Step Body */}
           <div className="max-h-72 overflow-y-auto pr-0.5">
+            {loadingAvail && (
+              <div className="mb-2 flex items-center gap-2 rounded-xl bg-[#F5F5F7] px-3 py-1.5 text-[11px] font-medium text-[#6E6E73]">
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-[#00752E]" />
+                <span>...</span>
+              </div>
+            )}
+
             {step === 'type' && (
-              <div className="space-y-2">
+              <div className="space-y-2.5">
                 <div className="grid grid-cols-3 gap-2.5">
                   {(['CM', 'TD', 'TP'] as SeanceType[]).map((t) => {
+                    const validDay = availability?.validDay !== false;
                     const allowed =
-                      t === 'CM'
+                      !loadingAvail &&
+                      validDay &&
+                      (t === 'CM'
                         ? availability?.cmAllowed !== false
-                        : availability?.tdTpAllowed !== false;
+                        : availability?.tdTpAllowed !== false);
                     const reason =
                       t === 'CM'
                         ? availability?.cmBlockedReason
@@ -309,8 +354,8 @@ export function SeanceWizardDrawer({
                         }`}
                       >
                         <span className="font-mono text-base font-bold text-[#1D1D1F]">{labels.sessionTypes[t]}</span>
-                        {!allowed && reason && (
-                          <span className="mt-1 line-clamp-2 text-[10px] text-[#DC220B]">
+                        {!loadingAvail && !allowed && reason && (
+                          <span className="mt-1 line-clamp-2 rounded-full bg-[#FDECEB] px-2 py-0.5 text-[10px] font-semibold text-[#DC220B]">
                             {labels.busy}
                           </span>
                         )}
@@ -318,6 +363,22 @@ export function SeanceWizardDrawer({
                     );
                   })}
                 </div>
+                {!loadingAvail && (availability?.cmBlockedReason || availability?.tdTpBlockedReason) && (
+                  <div className="space-y-1 rounded-xl border border-[#D97706]/25 bg-[#FFFBEB] px-3 py-2 text-[11px] text-[#92400E]">
+                    {availability?.cmBlockedReason && (
+                      <div>
+                        <strong className="font-mono">{labels.sessionTypes.CM}:</strong>{' '}
+                        {availability.cmBlockedReason}
+                      </div>
+                    )}
+                    {availability?.tdTpBlockedReason && (
+                      <div>
+                        <strong className="font-mono">{labels.sessionTypes.TD}/{labels.sessionTypes.TP}:</strong>{' '}
+                        {availability.tdTpBlockedReason}
+                      </div>
+                    )}
+                  </div>
+                )}
                 {type === 'CM' && (
                   <p className="text-[11px] text-[#6E6E73]">{labels.cmExclusiveHint}</p>
                 )}
@@ -335,8 +396,9 @@ export function SeanceWizardDrawer({
                     <button
                       key={mod.id}
                       type="button"
+                      disabled={loadingAvail}
                       onClick={() => handleSelectModule(mod.id)}
-                      className="flex w-full items-center justify-between rounded-2xl border border-[#E5E5EA] bg-[#FBFBFD] px-3.5 py-2.5 text-start transition-colors hover:border-[#00752E] hover:bg-[#EAF6EE]/40"
+                      className="flex w-full items-center justify-between rounded-2xl border border-[#E5E5EA] bg-[#FBFBFD] px-3.5 py-2.5 text-start transition-colors hover:border-[#00752E] hover:bg-[#EAF6EE]/40 disabled:opacity-50"
                     >
                       <span className="text-xs font-semibold text-[#1D1D1F]">
                         {mod.nom ?? mod.intitule ?? mod.code}
@@ -356,10 +418,10 @@ export function SeanceWizardDrawer({
                   <button
                     key={grp.id}
                     type="button"
-                    disabled={grp.busy}
+                    disabled={loadingAvail || grp.busy}
                     onClick={() => handleSelectGroup(grp.id)}
-                    className={`flex w-full items-center justify-between rounded-2xl border px-3.5 py-2.5 text-start transition-colors ${
-                      grp.busy
+                    className={`flex w-full items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 text-start transition-colors ${
+                      loadingAvail || grp.busy
                         ? 'cursor-not-allowed border-[#F0F0F5] bg-[#F5F5F7] opacity-45'
                         : 'border-[#E5E5EA] bg-[#FBFBFD] hover:border-[#00752E] hover:bg-[#EAF6EE]/40'
                     }`}
@@ -369,8 +431,9 @@ export function SeanceWizardDrawer({
                       <div className="text-[11px] text-[#6E6E73]">{grp.nom}</div>
                     </div>
                     {grp.busy ? (
-                      <span className="rounded-full bg-[#FDECEB] px-2 py-0.5 text-[10px] font-semibold text-[#DC220B]">
+                      <span className="max-w-[55%] truncate rounded-full bg-[#FDECEB] px-2 py-0.5 text-[10px] font-semibold text-[#DC220B]">
                         {labels.busy}
+                        {grp.busyReason ? ` · ${grp.busyReason}` : ''}
                       </span>
                     ) : (
                       <span className="font-mono text-[11px] text-[#6E6E73]">
@@ -393,10 +456,10 @@ export function SeanceWizardDrawer({
                     <button
                       key={t.id}
                       type="button"
-                      disabled={t.busy}
+                      disabled={loadingAvail || t.busy}
                       onClick={() => handleSelectTeacher(t.id)}
-                      className={`flex w-full items-center justify-between rounded-2xl border px-3.5 py-2.5 text-start transition-colors ${
-                        t.busy
+                      className={`flex w-full items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 text-start transition-colors ${
+                        loadingAvail || t.busy
                           ? 'cursor-not-allowed border-[#F0F0F5] bg-[#F5F5F7] opacity-45'
                           : 'border-[#E5E5EA] bg-[#FBFBFD] hover:border-[#00752E] hover:bg-[#EAF6EE]/40'
                       }`}
@@ -405,8 +468,9 @@ export function SeanceWizardDrawer({
                         {t.nom_complet}
                       </span>
                       {t.busy && (
-                        <span className="max-w-[50%] truncate rounded-full bg-[#FDECEB] px-2 py-0.5 text-[10px] font-semibold text-[#DC220B]">
-                          {labels.busy} · {t.busyReason}
+                        <span className="max-w-[55%] truncate rounded-full bg-[#FDECEB] px-2 py-0.5 text-[10px] font-semibold text-[#DC220B]">
+                          {labels.busy}
+                          {t.busyReason ? ` · ${t.busyReason}` : ''}
                         </span>
                       )}
                     </button>
@@ -416,32 +480,44 @@ export function SeanceWizardDrawer({
             )}
 
             {step === 'room' && (
-              <div className="grid grid-cols-2 gap-2">
-                {(availability?.rooms ?? []).map((r) => (
-                  <button
-                    key={r.code}
-                    type="button"
-                    disabled={r.disabled || saving}
-                    onClick={() => void handleSelectRoom(r.code)}
-                    className={`flex flex-col justify-between rounded-2xl border p-3 text-start transition-colors ${
-                      r.disabled
-                        ? 'cursor-not-allowed border-[#F0F0F5] bg-[#F5F5F7] opacity-45'
-                        : 'border-[#E5E5EA] bg-[#FBFBFD] hover:border-[#00752E] hover:bg-[#EAF6EE]/40'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="font-mono text-xs font-bold text-[#1D1D1F]">
-                        {r.code}
-                      </span>
-                      <span className="font-mono text-[10px] text-[#6E6E73]">
-                        {r.capacite} {labels.seats}
-                      </span>
-                    </div>
-                    <div className="mt-1 truncate text-[11px] text-[#6E6E73]">
-                      {r.maintenance ? labels.maintenance : r.disabled ? r.disabledReason : r.nom}
-                    </div>
-                  </button>
-                ))}
+              <div className="space-y-2">
+                {saving && (
+                  <div className="flex items-center gap-2 rounded-xl bg-[#EAF6EE] px-3 py-2 text-xs font-semibold text-[#00752E]">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <span>{labels.saving}</span>
+                  </div>
+                )}
+                <div className="grid grid-cols-2 gap-2">
+                  {(availability?.rooms ?? []).map((r) => (
+                    <button
+                      key={r.code}
+                      type="button"
+                      disabled={loadingAvail || r.disabled || saving}
+                      onClick={() => void handleSelectRoom(r.code)}
+                      className={`flex flex-col justify-between rounded-2xl border p-3 text-start transition-colors ${
+                        loadingAvail || r.disabled || saving
+                          ? 'cursor-not-allowed border-[#F0F0F5] bg-[#F5F5F7] opacity-45'
+                          : 'border-[#E5E5EA] bg-[#FBFBFD] hover:border-[#00752E] hover:bg-[#EAF6EE]/40'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="font-mono text-xs font-bold text-[#1D1D1F]">
+                          {r.code}
+                        </span>
+                        <span className="font-mono text-[10px] text-[#6E6E73]">
+                          {r.capacite} {labels.seats}
+                        </span>
+                      </div>
+                      <div
+                        className={`mt-1 truncate text-[11px] ${
+                          r.disabled ? 'font-medium text-[#DC220B]' : 'text-[#6E6E73]'
+                        }`}
+                      >
+                        {r.maintenance ? labels.maintenance : r.disabled ? r.disabledReason : r.nom}
+                      </div>
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
           </div>

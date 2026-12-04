@@ -82,22 +82,36 @@ export function SemesterOverview({
           {labels.semesterWeeksTitle} ({weeks.length})
         </div>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
-          {weeks.map((w) => (
-            <div
-              key={w.index}
-              className="rounded-2xl border border-[#E5E5EA] bg-white px-3 py-2.5"
-            >
-              <div className="font-mono text-[11px] font-bold text-[#00752E]">
-                S{w.index}
+          {weeks.map((w) => {
+            const makeupCount = seances.filter((s) => {
+              if (s.statut !== 'RATTRAPAGE' || !s.date_seance) return false;
+              const d = s.date_seance.slice(0, 10);
+              return d >= w.start && d <= w.end;
+            }).length;
+            return (
+              <div
+                key={w.index}
+                className="rounded-2xl border border-[#E5E5EA] bg-white px-3 py-2.5"
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="font-mono text-[11px] font-bold text-[#00752E]">
+                    S{w.index}
+                  </span>
+                  {makeupCount > 0 && (
+                    <span className="rounded-full bg-[#FEF3C7] px-1.5 py-0.5 font-mono text-[9px] font-bold text-[#92400E]">
+                      +{makeupCount}
+                    </span>
+                  )}
+                </div>
+                <div className="mt-0.5 font-mono text-[10px] text-[#6E6E73]">
+                  {w.start.slice(5)} → {w.end.slice(5)}
+                </div>
+                <div className="mt-1 font-mono text-[10px] font-semibold text-[#1D1D1F]">
+                  {seances.filter((s) => s.statut !== 'RATTRAPAGE').length} {labels.sessionsUnit}
+                </div>
               </div>
-              <div className="mt-0.5 font-mono text-[10px] text-[#6E6E73]">
-                {w.start.slice(5)} → {w.end.slice(5)}
-              </div>
-              <div className="mt-1 font-mono text-[10px] font-semibold text-[#1D1D1F]">
-                {seances.filter((s) => s.statut !== 'RATTRAPAGE').length} {labels.colStatus === 'الحالة' ? 'حصة' : 'séances'}
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
 

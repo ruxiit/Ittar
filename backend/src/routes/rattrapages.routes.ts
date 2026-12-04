@@ -280,6 +280,8 @@ router.post(
           return res.status(409).json({
             error: 'Salle en maintenance (R13) : créneau refusé.',
             resource: 'SALLE',
+            reasonCode: 'MAINTENANCE',
+            code: checkRoom,
             message: 'Salle en maintenance (R13) : créneau refusé.',
           });
         }
@@ -350,6 +352,7 @@ router.post(
           return res.status(409).json({
             error: conflicts[0].message,
             resource: conflicts[0].resource,
+            reasonCode: conflicts[0].reasonCode,
             message: conflicts[0].message,
             conflicts,
           });
@@ -401,6 +404,7 @@ router.post(
           return res.status(409).json({
             error: conflicts[0].message,
             resource: conflicts[0].resource,
+            reasonCode: conflicts[0].reasonCode,
             message: conflicts[0].message,
             conflicts,
           });
@@ -562,6 +566,8 @@ router.patch(
             return res.status(409).json({
               error: 'Impossible de valider : la salle est passée en maintenance (R13).',
               resource: 'SALLE',
+              reasonCode: 'MAINTENANCE',
+              code: targetRoom,
             });
           }
           const targetSalle = ctx.maps.salles.get(targetRoom);
@@ -596,6 +602,7 @@ router.patch(
             return res.status(409).json({
               error: conflicts[0].message,
               resource: conflicts[0].resource,
+              reasonCode: conflicts[0].reasonCode,
               message: conflicts[0].message,
               conflicts,
             });
@@ -680,6 +687,32 @@ router.patch(
             }
           }
         } else if (demande.remplacant_id) {
+          const conflicts = detectConflicts(
+            ctx.seances,
+            {
+              emploi_du_temps_id: demande.emploi_du_temps_id,
+              section_id: orig.section_id,
+              module_id: orig.module_id,
+              type: (orig.type ?? 'CM') as 'CM' | 'TD' | 'TP',
+              groupe_id: orig.groupe_id,
+              enseignant_id: demande.remplacant_id,
+              salle_code: orig.salle_code,
+              jour_semaine: normalizeDay(orig.jour_semaine ?? 'DIMANCHE'),
+              creneau_horaire: normalizeSlotString(orig.creneau_horaire ?? '08:00-09:30'),
+            },
+            ctx.maps,
+            orig.id
+          );
+          if (conflicts.length > 0) {
+            return res.status(409).json({
+              error: conflicts[0].message,
+              resource: conflicts[0].resource,
+              reasonCode: conflicts[0].reasonCode,
+              message: conflicts[0].message,
+              conflicts,
+            });
+          }
+
           // REMPLACEMENT: update teacher on seance
           if (isSupabaseActive() && supabaseAdmin) {
             await supabaseAdmin
@@ -755,12 +788,37 @@ router.patch(
       });
 
       if (decision === 'APPROUVEE') {
+        if (demande.type_demande === 'REMPLACEMENT' && demande.remplacant_id) {
+          const absentTeacherName =
+            ctx.maps.utilisateurs.get(demande.enseignant_id)?.nom_complet ?? "l'enseignant";
+          await createNotif({
+            destinataire_id: demande.remplacant_id,
+            titre: `Affectation de remplacement (${mod?.code ?? ''})`,
+            message: `Vous êtes affecté(e) en remplacement de ${absentTeacherName} pour ${mod?.code ?? 'la séance'} (${orig.jour_semaine ?? ''} ${orig.creneau_horaire ?? ''} en ${orig.salle_code}).`,
+            type: 'RATTRAPAGE',
+            severite: 'INFO',
+            metadata: { demande_id: id, seance_id: orig.id },
+          });
+        }
+
+        const isRemplacement = demande.type_demande === 'REMPLACEMENT';
+        const rempName =
+          demande.remplacant_id
+            ? ctx.maps.utilisateurs.get(demande.remplacant_id)?.nom_complet ?? 'un remplaçant'
+            : 'un remplaçant';
+        const studentNotifTitle = isRemplacement
+          ? `Remplacement d'enseignant (${mod?.code ?? ''})`
+          : `Séance de rattrapage programmée (${mod?.code ?? ''})`;
+        const studentNotifMessage = isRemplacement
+          ? `${mod?.code ?? 'Séance'} : ${rempName} assurera le cours le ${orig.jour_semaine ?? ''} ${orig.creneau_horaire ?? ''} en ${orig.salle_code}.`
+          : `${mod?.code ?? 'Séance'} : ${demande.jour_semaine ?? orig.jour_semaine} ${demande.creneau_horaire ?? orig.creneau_horaire} en ${demande.salle_code ?? orig.salle_code}.`;
+
         const students = await getSeanceRecipientStudentIds(orig, ctx.groupes);
         for (const sid of students) {
           await createNotif({
             destinataire_id: sid,
-            titre: `Séance de rattrapage programmée (${mod?.code ?? ''})`,
-            message: `${mod?.code ?? 'Séance'} : ${demande.jour_semaine ?? orig.jour_semaine} ${demande.creneau_horaire ?? orig.creneau_horaire} en ${demande.salle_code ?? orig.salle_code}.`,
+            titre: studentNotifTitle,
+            message: studentNotifMessage,
             type: 'RATTRAPAGE',
             severite: 'INFO',
             metadata: { demande_id: id, seance_id: createdSeance?.id ?? orig.id },

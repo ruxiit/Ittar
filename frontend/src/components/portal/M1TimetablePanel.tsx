@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Download,
   Lock,
+  Pencil,
   Plus,
   Printer,
   RefreshCw,
@@ -43,6 +44,7 @@ import { SemesterOverview } from './m1/SemesterOverview';
 import { RattrapageModal } from './m1/RattrapageModal';
 import { RattrapageQueue } from './m1/RattrapageQueue';
 import { RoomStatusModal } from './m1/RoomStatusModal';
+import { SeanceDetailModal } from './m1/SeanceDetailModal';
 
 export interface M1TimetablePanelProps {
   userRole: string;
@@ -62,6 +64,20 @@ function getStatusVariant(statut: string): StatusVariant {
   if (upper === 'PUBLIEE' || upper === 'PUBLIE') return 'green';
   if (upper === 'ANNULEE') return 'red';
   return 'orange';
+}
+
+function slotSortMinutes(slot: string): number {
+  const m = slot.replace(/\s+/g, '').match(/^(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})$/);
+  if (!m) return Number.MAX_SAFE_INTEGER;
+  return Number(m[1]) * 60 + Number(m[2]);
+}
+
+function formatShortTimestamp(iso?: string | null): string | null {
+  if (!iso) return null;
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return null;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(dt.getMonth() + 1)}-${pad(dt.getDate())} ${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
 }
 
 export function M1TimetablePanel({
@@ -112,6 +128,7 @@ export function M1TimetablePanel({
   const [newEdtSectionId, setNewEdtSectionId] = useState('');
   const [newEdtSemestre, setNewEdtSemestre] = useState('S5');
   const [roomsModalOpen, setRoomsModalOpen] = useState(false);
+  const [tableSelectedSeance, setTableSelectedSeance] = useState<SeanceItem | null>(null);
 
   const triggerRefresh = useCallback(() => setRefreshTick((n) => n + 1), []);
 
@@ -146,7 +163,12 @@ export function M1TimetablePanel({
         setMeta(metaRes);
         setDemandes(ratRes.demandes ?? []);
         setStats(statsRes);
-        setSelectedEdtId((prev) => (prev && list.some((e) => e.id === prev) ? prev : list[0]?.id ?? ''));
+        setSelectedEdtId((prev) => {
+          if ((isTeacher || isStudent) && prev === 'ALL' && list.length > 0) return 'ALL';
+          if (prev && list.some((e) => e.id === prev)) return prev;
+          if ((isTeacher || isStudent) && list.length > 0) return 'ALL';
+          return list[0]?.id ?? '';
+        });
         setNewEdtSectionId((prev) => prev || metaRes.sections[0]?.id || '');
       } catch (err) {
         if (active) showError(err);
@@ -158,19 +180,22 @@ export function M1TimetablePanel({
     return () => {
       active = false;
     };
-  }, [isN1, isN2, isN3, isTeacher, refreshTick, showError, userId, userRole]);
+  }, [isN1, isN2, isN3, isStudent, isTeacher, refreshTick, showError, userId, userRole]);
 
   // Load Seances & W1 Timeline for selected EDT
   useEffect(() => {
     if (!selectedEdtId) return;
     let active = true;
+    const isAllMode = selectedEdtId === 'ALL';
     Promise.all([
       apiRequest<{ seances: SeanceItem[] }>(
-        `/seances?edt_id=${encodeURIComponent(selectedEdtId)}`
+        isAllMode ? '/seances' : `/seances?edt_id=${encodeURIComponent(selectedEdtId)}`
       ),
-      apiRequest<{ steps: TimelineStep[] }>(
-        `/edt/${encodeURIComponent(selectedEdtId)}/timeline`
-      ).catch(() => ({ steps: [] })),
+      isAllMode
+        ? Promise.resolve({ steps: [] as TimelineStep[] })
+        : apiRequest<{ steps: TimelineStep[] }>(
+            `/edt/${encodeURIComponent(selectedEdtId)}/timeline`
+          ).catch(() => ({ steps: [] })),
     ])
       .then(([seancesRes, timelineRes]) => {
         if (!active) return;
@@ -187,9 +212,11 @@ export function M1TimetablePanel({
   }, [selectedEdtId, refreshTick, showError]);
 
   const selectedEdt = useMemo(
-    () => edts.find((e) => e.id === selectedEdtId) ?? null,
+    () => (selectedEdtId === 'ALL' ? null : edts.find((e) => e.id === selectedEdtId) ?? null),
     [edts, selectedEdtId]
   );
+
+  const printEdt = selectedEdt ?? edts[0] ?? null;
 
   const isLocked = Boolean(
     selectedEdt && (selectedEdt.est_verrouille || selectedEdt.statut === 'PUBLIE')
@@ -264,10 +291,53 @@ export function M1TimetablePanel({
     [selectedEdtPendingRattrapages, visibleSeances]
   );
 
-  const gridSlots = useMemo(
-    () => (showEvening || hasEveningSessions ? [...ALL_TIME_SLOTS] : [...DAY_SLOTS]),
-    [hasEveningSessions, showEvening]
-  );
+  const gridSlots = useMemo(() => {
+    const base: string[] =
+      showEvening || hasEveningSessions ? [...ALL_TIME_SLOTS] : [...DAY_SLOTS];
+    const known = new Set(base.map((s) => s.replace(/\s+/g, '')));
+    let added = false;
+    for (const s of visibleSeances) {
+      const normalized = (s.creneau_horaire ?? '').replace(/\s+/g, '');
+      if (normalized && !known.has(normalized)) {
+        known.add(normalized);
+        base.push(normalized);
+        added = true;
+      }
+    }
+    if (added) {
+      base.sort((a, b) => slotSortMinutes(a) - slotSortMinutes(b) || a.localeCompare(b));
+    }
+    return base;
+  }, [hasEveningSessions, showEvening, visibleSeances]);
+
+  const pickDefaultWizardSlot = useCallback((): { day: string; slot: string } => {
+    for (const d of WORKING_DAYS) {
+      for (const sl of DAY_SLOTS) {
+        const cellItems = activeSeances.filter(
+          (s) =>
+            (s.jour_semaine ?? '').trim().toUpperCase() === d &&
+            (s.creneau_horaire ?? '').replace(/\s+/g, '') === sl
+        );
+        if (cellItems.length === 0) {
+          return { day: d, slot: sl };
+        }
+      }
+    }
+    for (const d of WORKING_DAYS) {
+      for (const sl of DAY_SLOTS) {
+        const cellItems = activeSeances.filter(
+          (s) =>
+            (s.jour_semaine ?? '').trim().toUpperCase() === d &&
+            (s.creneau_horaire ?? '').replace(/\s+/g, '') === sl
+        );
+        const hasCm = cellItems.some((s) => (s.type ?? '').toUpperCase() === 'CM' || !s.groupe_id);
+        if (!hasCm) {
+          return { day: d, slot: sl };
+        }
+      }
+    }
+    return { day: WORKING_DAYS[0], slot: DAY_SLOTS[0] };
+  }, [activeSeances]);
 
   const maintenanceRoomsCount = useMemo(
     () =>
@@ -435,7 +505,10 @@ export function M1TimetablePanel({
     if (!selectedEdtId) return;
     setExporting(true);
     try {
-      await apiDownloadBlob(`/edt/${encodeURIComponent(selectedEdtId)}/export.ics`, 'ittar-edt.ics');
+      const targetId = selectedEdtId === 'ALL' ? 'all' : selectedEdtId;
+      const filename =
+        selectedEdt?.code ? `ittar-${selectedEdt.code}.ics` : 'ittar-edt.ics';
+      await apiDownloadBlob(`/edt/${encodeURIComponent(targetId)}/export.ics`, filename);
     } catch (err) {
       showError(err);
     } finally {
@@ -452,33 +525,33 @@ export function M1TimetablePanel({
   return (
     <section
       dir={dir}
-      className="w-full min-w-0 space-y-4 rounded-3xl border border-[#E5E5EA] bg-white p-4 sm:p-6 print:rounded-none print:border-none print:p-0"
+      className="timetable-print-sheet w-full min-w-0 space-y-4 rounded-3xl border border-[#E5E5EA] bg-white p-4 sm:p-6 print:space-y-1.5 print:rounded-none print:border-none print:p-0"
     >
       {/* Official UBMA Print Header */}
-      <div className="hidden items-center justify-between gap-4 border-b-2 border-[#1D1D1F] pb-4 print:flex">
-        <Image src="/ubma-logo.png" alt="UBMA" width={64} height={64} unoptimized className="h-16 w-16 object-contain" />
+      <div className="hidden items-center justify-between gap-3 border-b-2 border-[#1D1D1F] pb-2 print:flex">
+        <Image src="/ubma-logo.png" alt="UBMA" width={64} height={64} unoptimized className="h-11 w-11 object-contain" />
         <div className="min-w-0 flex-1 text-center">
-          <div className="text-xs font-bold text-[#1D1D1F]">{labels.printUniName}</div>
-          <div className="mt-0.5 text-[11px] font-medium text-[#6E6E73]">
+          <div className="text-[10px] font-bold leading-tight text-[#1D1D1F]">{labels.printUniName}</div>
+          <div className="text-[9.5px] font-medium leading-tight text-[#6E6E73]">
             {labels.printFacultyPrefix}
-            {selectedEdt?.departement_nom ? ` · ${selectedEdt.departement_nom}` : ''}
+            {printEdt?.departement_nom ? ` · ${printEdt.departement_nom}` : ''}
           </div>
-          <h1 className="mt-1 text-lg font-extrabold text-[#1D1D1F]">{labels.printDocTitle}</h1>
-          <div className="mt-1.5 inline-flex flex-wrap items-center justify-center gap-3 rounded-full border border-[#E5E5EA] px-4 py-1 text-[11px] font-semibold">
+          <h1 className="mt-0.5 text-sm font-extrabold leading-tight text-[#1D1D1F]">{labels.printDocTitle}</h1>
+          <div className="mt-1 inline-flex flex-wrap items-center justify-center gap-2 rounded-full border border-[#D1D5DB] px-3 py-0.5 text-[10px] font-semibold">
             <span>
-              {labels.printSectionLabel}: <strong>{selectedEdt?.section_nom ?? selectedEdt?.section_code ?? '—'}</strong>
+              {labels.printSectionLabel}: <strong>{printEdt?.section_nom ?? printEdt?.section_code ?? '—'}</strong>
             </span>
             <span>|</span>
             <span>
-              {labels.printSemesterLabel}: <strong className="font-mono text-[#00752E]">{selectedEdt?.semestre ?? 'S5'}</strong>
+              {labels.printSemesterLabel}: <strong className="font-mono text-[#00752E]">{printEdt?.semestre ?? 'S5'}</strong>
             </span>
             <span>|</span>
             <span>
-              {labels.printYearLabel}: <strong className="font-mono">{selectedEdt?.annee_universitaire ?? '2026-2027'}</strong>
+              {labels.printYearLabel}: <strong className="font-mono">{printEdt?.annee_universitaire ?? '2026-2027'}</strong>
             </span>
           </div>
         </div>
-        <Image src="/faculties/technology.png" alt="FSI" width={64} height={64} unoptimized className="h-16 w-16 object-contain" />
+        <Image src="/faculties/technology.png" alt="FSI" width={64} height={64} unoptimized className="h-11 w-11 object-contain" />
       </div>
 
       {/* Minimal Header */}
@@ -552,9 +625,7 @@ export function M1TimetablePanel({
             {studioEditable && (
               <button
                 type="button"
-                onClick={() =>
-                  setWizardTarget({ day: WORKING_DAYS[0], slot: DAY_SLOTS[0] })
-                }
+                onClick={() => setWizardTarget(pickDefaultWizardSlot())}
                 className="inline-flex items-center gap-1 rounded-full bg-[#F5F5F7] px-3 py-1.5 text-xs font-semibold text-[#1D1D1F] hover:bg-[#EAEAEF]"
               >
                 <Plus className="h-3.5 w-3.5" />
@@ -599,6 +670,9 @@ export function M1TimetablePanel({
               }}
               className="rounded-full border border-[#E5E5EA] bg-[#F5F5F7] px-3.5 py-1.5 text-xs font-semibold text-[#1D1D1F] outline-none focus:border-[#00752E]"
             >
+              {(isTeacher || isStudent) && edts.length > 0 && (
+                <option value="ALL">{labels.allMyEdts}</option>
+              )}
               {edts.map((edt) => (
                 <option key={edt.id} value={edt.id}>
                   {edt.section_code ?? edt.code} · {edt.semestre} ({edt.statut === 'PUBLIE' ? labels.lockedBadge : labels.draftBadge})
@@ -723,31 +797,43 @@ export function M1TimetablePanel({
       {/* Compact W1 Timeline (N1 / N2) */}
       {(isN1 || isN2) && timeline.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-[#FBFBFD] px-3.5 py-2 text-[11px] print:hidden">
-          {timeline.map((step, idx) => (
-            <div key={step.step} className="flex items-center gap-1.5">
-              {idx > 0 && <span className="text-[#D1D5DB]">→</span>}
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  step.status === 'completed'
-                    ? 'bg-[#00752E]'
-                    : step.status === 'warning'
-                      ? 'bg-[#D97706]'
-                      : step.status === 'current'
-                        ? 'bg-[#0284C7]'
-                        : 'bg-[#D1D5DB]'
-                }`}
-              />
-              <span
-                className={
-                  step.status === 'completed'
-                    ? 'font-semibold text-[#1D1D1F]'
-                    : 'text-[#6E6E73]'
-                }
+          {timeline.map((step, idx) => {
+            const ts = formatShortTimestamp(step.date);
+            return (
+              <div
+                key={step.step}
+                title={step.actor ?? undefined}
+                className="flex items-center gap-1.5"
               >
-                {labels.w1Steps[step.step] ?? step.label}
-              </span>
-            </div>
-          ))}
+                {idx > 0 && <span className="text-[#D1D5DB]">→</span>}
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    step.status === 'completed'
+                      ? 'bg-[#00752E]'
+                      : step.status === 'warning'
+                        ? 'bg-[#D97706]'
+                        : step.status === 'current'
+                          ? 'bg-[#0284C7]'
+                          : 'bg-[#D1D5DB]'
+                  }`}
+                />
+                <span
+                  className={
+                    step.status === 'completed'
+                      ? 'font-semibold text-[#1D1D1F]'
+                      : 'text-[#6E6E73]'
+                  }
+                >
+                  {labels.w1Steps[step.step] ?? step.label}
+                </span>
+                {ts && (
+                  <span className="font-mono text-[10px] text-[#8E8E93]">
+                    ({ts})
+                  </span>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
 
@@ -769,7 +855,7 @@ export function M1TimetablePanel({
             ) : (
               <CheckCircle2 className="h-4 w-4 shrink-0" />
             )}
-            <span>{banner.message}</span>
+            <span className="whitespace-pre-line">{banner.message}</span>
           </div>
           <button type="button" onClick={() => setBanner(null)} aria-label={labels.close}>
             <X className="h-3.5 w-3.5" />
@@ -779,7 +865,7 @@ export function M1TimetablePanel({
 
       {r13Offline && isN1 && (
         <div className="rounded-2xl bg-[#FEF3C7] px-4 py-2 text-xs font-medium text-[#92400E] print:hidden">
-          Mode Dégradé (R13)
+          {labels.r13DegradedWarning}
         </div>
       )}
 
@@ -792,6 +878,7 @@ export function M1TimetablePanel({
           meta={meta}
           labels={labels}
           editable={studioEditable}
+          isDepartmentHead={isN1}
           isTeacher={isTeacher}
           mutatingId={mutatingId}
           pendingRattrapages={selectedEdtPendingRattrapages}
@@ -818,7 +905,7 @@ export function M1TimetablePanel({
 
       {viewMode === 'semester' && (
         <SemesterOverview
-          edt={selectedEdt}
+          edt={printEdt}
           seances={visibleSeances}
           modules={meta?.modules ?? []}
           labels={labels}
@@ -826,72 +913,120 @@ export function M1TimetablePanel({
       )}
 
       {viewMode === 'table' && (
-        <div className="overflow-x-auto rounded-3xl border border-[#E5E5EA]">
-          <table className="w-full text-start text-xs">
+        <div className="overflow-x-auto rounded-3xl border border-[#E5E5EA] print:overflow-visible print:rounded-lg print:border-[#D1D5DB]">
+          <table className="w-full text-start text-xs print:text-[9px]">
             <thead className="border-b border-[#E5E5EA] bg-[#FBFBFD] text-[#6E6E73]">
               <tr>
-                <th className="px-3.5 py-2.5 text-start">{labels.colDay}</th>
-                <th className="px-3.5 py-2.5 text-start">{labels.colTime}</th>
-                <th className="px-3.5 py-2.5 text-start">{labels.colType}</th>
-                <th className="px-3.5 py-2.5 text-start">{labels.colModule}</th>
-                <th className="px-3.5 py-2.5 text-start">{labels.colTarget}</th>
-                <th className="px-3.5 py-2.5 text-start">{labels.colTeacher}</th>
-                <th className="px-3.5 py-2.5 text-start">{labels.colRoom}</th>
-                <th className="px-3.5 py-2.5 text-start">{labels.colStatus}</th>
-                {(studioEditable || isTeacher) && (
-                  <th className="px-3.5 py-2.5 text-end">{labels.colActions}</th>
+                <th className="px-3.5 py-2.5 text-start print:px-1.5 print:py-1">{labels.colDay}</th>
+                <th className="px-3.5 py-2.5 text-start print:px-1.5 print:py-1">{labels.colTime}</th>
+                <th className="px-3.5 py-2.5 text-start print:px-1.5 print:py-1">{labels.colType}</th>
+                <th className="px-3.5 py-2.5 text-start print:px-1.5 print:py-1">{labels.colModule}</th>
+                <th className="px-3.5 py-2.5 text-start print:px-1.5 print:py-1">{labels.colTarget}</th>
+                <th className="px-3.5 py-2.5 text-start print:px-1.5 print:py-1">{labels.colTeacher}</th>
+                <th className="px-3.5 py-2.5 text-start print:px-1.5 print:py-1">{labels.colRoom}</th>
+                <th className="px-3.5 py-2.5 text-start print:px-1.5 print:py-1">{labels.colStatus}</th>
+                {(studioEditable || isTeacher || isN1) && (
+                  <th className="px-3.5 py-2.5 text-end print:hidden">{labels.colActions}</th>
                 )}
               </tr>
             </thead>
             <tbody className="divide-y divide-[#F0F0F5]">
               {visibleSeances.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="px-4 py-8 text-center text-[#6E6E73]">
+                  <td
+                    colSpan={studioEditable || isTeacher || isN1 ? 9 : 8}
+                    className="px-4 py-8 text-center text-[#6E6E73]"
+                  >
                     {labels.noSessions}
                   </td>
                 </tr>
               ) : (
-                visibleSeances.map((s) => (
-                  <tr key={s.id} className="hover:bg-[#FBFBFD]">
-                    <td className="px-3.5 py-2.5 font-medium">
-                      {labels.days[s.jour_semaine] ?? s.jour_semaine}
-                    </td>
-                    <td className="px-3.5 py-2.5 font-mono">{s.creneau_horaire}</td>
-                    <td className="px-3.5 py-2.5 font-mono font-bold">{s.type}</td>
-                    <td className="px-3.5 py-2.5 font-semibold">{s.module_code}</td>
-                    <td className="px-3.5 py-2.5">{s.groupe_code ?? labels.sectionWide}</td>
-                    <td className="px-3.5 py-2.5">{s.enseignant_nom}</td>
-                    <td className="px-3.5 py-2.5 font-mono">{s.salle_code}</td>
-                    <td className="px-3.5 py-2.5">
-                      <StatusBadge variant={getStatusVariant(s.statut)}>
-                        {labels.statuses[s.statut] ?? s.statut}
-                      </StatusBadge>
-                    </td>
-                    {(studioEditable || isTeacher) && (
-                      <td className="px-3.5 py-2.5 text-end">
-                        {studioEditable && (
-                          <button
-                            type="button"
-                            onClick={() => void handleCancelSeance(s.id)}
-                            className="text-[#8E8E93] hover:text-[#DC220B]"
-                            aria-label={labels.cancel}
-                          >
-                            <Trash2 className="inline h-3.5 w-3.5" />
-                          </button>
-                        )}
-                        {isTeacher && (s.statut === 'PUBLIEE' || s.statut === 'RATTRAPAGE') && (
-                          <button
-                            type="button"
-                            onClick={() => setRattrapageSeance(s)}
-                            className="rounded-full bg-[#E0F2FE] px-2.5 py-1 text-[11px] font-semibold text-[#0369A1]"
-                          >
-                            {labels.rattrapageBtn}
-                          </button>
-                        )}
+                visibleSeances.map((s) => {
+                  const isMaint = Boolean(s.room_maintenance_disabled);
+                  return (
+                    <tr
+                      key={s.id}
+                      className={
+                        isMaint
+                          ? 'bg-[#FFFBEB]/60 hover:bg-[#FEF3C7]/50'
+                          : 'hover:bg-[#FBFBFD]'
+                      }
+                    >
+                      <td className="px-3.5 py-2.5 font-medium print:px-1.5 print:py-1">
+                        {labels.days[s.jour_semaine] ?? s.jour_semaine}
                       </td>
-                    )}
-                  </tr>
-                ))
+                      <td className="px-3.5 py-2.5 font-mono print:px-1.5 print:py-1">
+                        {s.creneau_horaire}
+                      </td>
+                      <td className="px-3.5 py-2.5 font-mono font-bold print:px-1.5 print:py-1">
+                        {s.type}
+                      </td>
+                      <td className="px-3.5 py-2.5 font-semibold print:px-1.5 print:py-1">
+                        {s.module_code}
+                      </td>
+                      <td className="px-3.5 py-2.5 print:px-1.5 print:py-1">
+                        {s.groupe_code ?? labels.sectionWide}
+                      </td>
+                      <td className="px-3.5 py-2.5 print:px-1.5 print:py-1">{s.enseignant_nom}</td>
+                      <td
+                        className={`px-3.5 py-2.5 font-mono print:px-1.5 print:py-1 ${
+                          isMaint ? 'font-bold text-[#B45309] line-through' : ''
+                        }`}
+                      >
+                        {s.salle_code}
+                      </td>
+                      <td className="px-3.5 py-2.5 print:px-1.5 print:py-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <StatusBadge variant={getStatusVariant(s.statut)}>
+                            {labels.statuses[s.statut] ?? s.statut}
+                          </StatusBadge>
+                          {isMaint && (
+                            <StatusBadge variant="orange">
+                              {labels.disabledMaintenanceBadge}
+                            </StatusBadge>
+                          )}
+                        </div>
+                      </td>
+                      {(studioEditable || isTeacher || isN1) && (
+                        <td className="px-3.5 py-2.5 text-end print:hidden">
+                          <div className="inline-flex items-center justify-end gap-2">
+                            {isN1 && isMaint && (
+                              <button
+                                type="button"
+                                onClick={() => setTableSelectedSeance(s)}
+                                className="inline-flex items-center gap-1 rounded-full bg-[#FEF3C7] px-2.5 py-1 text-[11px] font-semibold text-[#92400E] hover:bg-[#FDE68A]"
+                              >
+                                <Pencil className="h-3 w-3" />
+                                <span>{labels.reassignRoomBtn}</span>
+                              </button>
+                            )}
+                            {studioEditable && (
+                              <button
+                                type="button"
+                                onClick={() => void handleCancelSeance(s.id)}
+                                className="text-[#8E8E93] hover:text-[#DC220B]"
+                                aria-label={labels.cancel}
+                              >
+                                <Trash2 className="inline h-3.5 w-3.5" />
+                              </button>
+                            )}
+                            {isTeacher &&
+                              !isMaint &&
+                              (s.statut === 'PUBLIEE' || s.statut === 'RATTRAPAGE') && (
+                                <button
+                                  type="button"
+                                  onClick={() => setRattrapageSeance(s)}
+                                  className="rounded-full bg-[#E0F2FE] px-2.5 py-1 text-[11px] font-semibold text-[#0369A1]"
+                                >
+                                  {labels.rattrapageBtn}
+                                </button>
+                              )}
+                          </div>
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -927,7 +1062,7 @@ export function M1TimetablePanel({
             if (res.modeDegrade && res.warning) {
               setBanner({ variant: 'warning', message: res.warning });
             } else {
-              setBanner({ variant: 'success', message: labels.save });
+              setBanner({ variant: 'success', message: labels.createdSuccess });
             }
             triggerRefresh();
             onDataChanged?.();
@@ -939,12 +1074,14 @@ export function M1TimetablePanel({
       {/* W4 Modal (A2) */}
       {meta && (
         <RattrapageModal
+          key={rattrapageSeance?.id ?? 'closed'}
           seance={rattrapageSeance}
           meta={meta}
           userId={userId}
           labels={labels}
           onClose={() => setRattrapageSeance(null)}
           onSubmitted={() => {
+            setBanner({ variant: 'success', message: labels.rattrapageSubmittedSuccess });
             triggerRefresh();
             onDataChanged?.();
           }}
@@ -1063,6 +1200,39 @@ export function M1TimetablePanel({
               variant: payload.statut === 'MAINTENANCE' ? 'warning' : 'success',
               message: formatRoomStatusBanner(payload, lang),
             });
+            triggerRefresh();
+            onDataChanged?.();
+          }}
+          onError={showError}
+        />
+      )}
+
+      {/* List-View Seance Detail Modal (for reassigning disabled rooms directly from table view) */}
+      {tableSelectedSeance && (
+        <SeanceDetailModal
+          key={tableSelectedSeance.id}
+          seance={tableSelectedSeance}
+          edt={
+            edts.find((e) => e.id === tableSelectedSeance.emploi_du_temps_id) ?? selectedEdt
+          }
+          meta={meta}
+          labels={labels}
+          editable={
+            studioEditable || (isN1 && Boolean(tableSelectedSeance.room_maintenance_disabled))
+          }
+          canCancel={studioEditable}
+          isTeacher={isTeacher}
+          mutating={mutatingId === tableSelectedSeance.id}
+          onClose={() => setTableSelectedSeance(null)}
+          onCancelSeance={(id) => void handleCancelSeance(id)}
+          onRequestRattrapage={(s) => setRattrapageSeance(s)}
+          onUpdated={(updated, warning) => {
+            setTableSelectedSeance(updated);
+            if (warning) {
+              setBanner({ variant: 'warning', message: warning });
+            } else {
+              setBanner({ variant: 'success', message: labels.save });
+            }
             triggerRefresh();
             onDataChanged?.();
           }}

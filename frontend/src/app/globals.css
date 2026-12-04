@@ -74,14 +74,30 @@ body {
 @media print {
   @page {
     size: A4 landscape;
-    margin: 10mm;
+    margin: 6mm;
   }
 
   html,
   body {
+    height: auto !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
     background-color: #ffffff !important;
     color: #1d1d1f !important;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
+  }
+
+  .timetable-print-sheet {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .timetable-print-sheet table,
+  .timetable-print-sheet tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
 }

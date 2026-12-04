@@ -3,8 +3,9 @@
 import React, { useMemo, useState } from 'react';
 import { X } from 'lucide-react';
 import { apiRequest } from '@/lib/api';
+import { useLanguage } from '@/i18n/LanguageProvider';
 import type { M1Labels } from './labels';
-import { ALL_TIME_SLOTS, WORKING_DAYS } from './labels';
+import { ALL_TIME_SLOTS, WORKING_DAYS, formatTimetableError } from './labels';
 import type { EdtMetaResponse, SeanceItem } from './types';
 
 interface RattrapageModalProps {
@@ -26,6 +27,7 @@ export function RattrapageModal({
   onSubmitted,
   onError,
 }: RattrapageModalProps) {
+  const { lang } = useLanguage();
   const [typeDemande, setTypeDemande] = useState<'RATTRAPAGE' | 'REMPLACEMENT'>('RATTRAPAGE');
   const [motif, setMotif] = useState('');
   const [jour, setJour] = useState<string>(WORKING_DAYS[0]);
@@ -34,6 +36,7 @@ export function RattrapageModal({
   const [salleCode, setSalleCode] = useState('');
   const [remplacantId, setRemplacantId] = useState('');
   const [saving, setSaving] = useState(false);
+  const [inlineError, setInlineError] = useState<string | null>(null);
 
   const qualifiedReplacements = useMemo(() => {
     if (!seance) return [];
@@ -62,6 +65,7 @@ export function RattrapageModal({
     if (!motif.trim() || saving) return;
 
     setSaving(true);
+    setInlineError(null);
     try {
       await apiRequest('/rattrapages', {
         method: 'POST',
@@ -87,6 +91,7 @@ export function RattrapageModal({
       onSubmitted();
       onClose();
     } catch (err) {
+      setInlineError(formatTimetableError(err, lang));
       onError(err);
     } finally {
       setSaving(false);
@@ -124,7 +129,10 @@ export function RattrapageModal({
             <button
               key={t}
               type="button"
-              onClick={() => setTypeDemande(t)}
+              onClick={() => {
+                setInlineError(null);
+                setTypeDemande(t);
+              }}
               className={`rounded-xl py-1.5 text-xs font-semibold transition-colors ${
                 typeDemande === t
                   ? 'bg-white text-[#1D1D1F] shadow-2xs'
@@ -135,6 +143,15 @@ export function RattrapageModal({
             </button>
           ))}
         </div>
+
+        {inlineError && (
+          <div
+            role="alert"
+            className="whitespace-pre-line rounded-xl border border-[#DC220B]/20 bg-[#FDECEB] px-3 py-2 text-[11px] font-medium text-[#991B1B]"
+          >
+            {inlineError}
+          </div>
+        )}
 
         <input
           type="text"

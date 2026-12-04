@@ -129,6 +129,9 @@ export interface SeanceItem {
   enseignant_nom: string | null;
   salle_nom: string | null;
   salle_batiment?: string | null;
+  salle_statut?: string | null;
+  room_maintenance_disabled?: boolean;
+  motif_annulation?: string | null;
   occurrences?: SeanceOccurrenceItem[];
 }
 

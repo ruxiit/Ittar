@@ -127,7 +127,7 @@ export async function loadTimetableContext(): Promise<FullTimetableContext> {
         return {
           ...s,
           section_id: s.section_id ?? fb?.section_id ?? '',
-          groupe_id: fb ? fb.groupe_id : s.groupe_id,
+          groupe_id: s.groupe_id !== undefined ? s.groupe_id : (fb?.groupe_id ?? null),
         };
       });
     }
@@ -166,6 +166,9 @@ export function enrichSeanceRecord(seance: Seance, maps: EngineMaps): Record<str
   const grp = seance.groupe_id ? maps.groupes.get(seance.groupe_id) : undefined;
   const ens = maps.utilisateurs.get(seance.enseignant_id);
   const salle = maps.salles.get(seance.salle_code.toUpperCase());
+  const salleStatut = (salle?.statut_r13 ?? salle?.statut ?? 'DISPONIBLE').toUpperCase();
+  const roomMaintenanceDisabled =
+    salleStatut === 'MAINTENANCE' || salleStatut === 'INDISPONIBLE';
 
   return {
     ...seance,
@@ -180,6 +183,8 @@ export function enrichSeanceRecord(seance: Seance, maps: EngineMaps): Record<str
     enseignant_nom: ens?.nom_complet ?? null,
     salle_nom: salle?.nom ?? null,
     salle_batiment: salle?.batiment ?? null,
+    salle_statut: salleStatut,
+    room_maintenance_disabled: roomMaintenanceDisabled,
     r13_verifie: seance.r13_verifie ?? true,
   };
 }

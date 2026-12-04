@@ -83,11 +83,12 @@ export function filterVisibleSeances(
   seances: Seance[],
   edts: EmploiDuTemps[],
   user: AuthUser,
-  groupes: Groupe[]
+  groupes: Groupe[],
+  departements: Departement[] = store.departements
 ): Seance[] {
   const edtMap = new Map(edts.map((e) => [e.id, e]));
   const visibleEdtIds = new Set(
-    filterVisibleEdts(edts, user, store.departements, groupes).map((e) => e.id)
+    filterVisibleEdts(edts, user, departements, groupes).map((e) => e.id)
   );
 
   const userGroupSet = new Set(user.group_ids ?? []);

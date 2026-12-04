@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowLeftRight, Check, Plus, X } from 'lucide-react';
+import { ArrowLeftRight, Check, Pencil, Plus, Wrench, X } from 'lucide-react';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import type { M1Labels } from './labels';
 import { WORKING_DAYS } from './labels';
@@ -16,6 +16,7 @@ interface TimetableGridProps {
   meta?: EdtMetaResponse | null;
   labels: M1Labels;
   editable: boolean;
+  isDepartmentHead?: boolean;
   isTeacher: boolean;
   mutatingId: string | null;
   pendingRattrapages?: DemandeRattrapageItem[];
@@ -38,6 +39,24 @@ type ExpandedItem =
 
 function normalizeSlot(slot: string): string {
   return slot.replace(/\s+/g, '');
+}
+
+const SURNAME_PREFIXES = new Set(['ben', 'bin', 'el', 'al', 'bou', 'بن', 'بو', 'ال']);
+
+function formatShortTeacherName(name?: string | null): string {
+  if (!name) return '';
+  const cleaned = name
+    .trim()
+    .replace(/^(?:Prof\.|Pr\.|Dr\.|M\.|Mme\.?|Mr\.|أ\.|د\.)\s*/i, '')
+    .trim();
+  if (!cleaned) return '';
+  const parts = cleaned.split(/\s+/).filter(Boolean);
+  if (parts.length <= 1) return parts[0] ?? '';
+  const penultimate = parts[parts.length - 2].toLowerCase();
+  if (SURNAME_PREFIXES.has(penultimate)) {
+    return `${parts[parts.length - 2]} ${parts[parts.length - 1]}`;
+  }
+  return parts[parts.length - 1];
 }
 
 function getTypeStyle(type: string): { card: string; pill: string } {
@@ -67,6 +86,7 @@ export function TimetableGrid({
   meta = null,
   labels,
   editable,
+  isDepartmentHead = false,
   isTeacher,
   mutatingId,
   pendingRattrapages = [],
@@ -165,15 +185,17 @@ export function TimetableGrid({
     const canSwapHere = Boolean(
       editable && draggingId && draggingId !== s.id && !sameSlotAsDragged
     );
+    const shortTeacher = formatShortTeacherName(s.enseignant_nom);
+    const isMaintenanceDisabled = Boolean(s.room_maintenance_disabled);
 
     return (
       <div
         key={s.id}
         role="button"
         tabIndex={0}
-        draggable={editable && mutatingId !== s.id}
+        draggable={editable && !isMaintenanceDisabled && mutatingId !== s.id}
         onDragStart={(e) => {
-          if (!editable) return;
+          if (!editable || isMaintenanceDisabled) return;
           e.dataTransfer.effectAllowed = 'move';
           e.dataTransfer.setData('text/plain', s.id);
           setDraggingId(s.id);
@@ -217,43 +239,122 @@ export function TimetableGrid({
           }
         }}
         className={`group relative flex flex-col justify-between rounded-xl border px-2.5 py-2 transition-all ${
-          isCm ? 'flex-1' : ''
+          isCm
+            ? 'flex-1 print:rounded-md print:px-1.5 print:py-1 print:shadow-none'
+            : 'print:flex-row print:items-center print:gap-1 print:rounded-md print:px-1 print:py-[2px] print:shadow-none'
         } ${
-          editable ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
+          editable && !isMaintenanceDisabled ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
         } ${
           isDragging
             ? 'scale-[0.98] opacity-40'
             : isSwapTarget
               ? 'scale-[1.02] border-[#0284C7] bg-[#EFF6FF] ring-2 ring-[#0284C7]/60 shadow-md'
-              : `${style.card} hover:-translate-y-0.5 hover:shadow-sm`
+              : isMaintenanceDisabled
+                ? `border-dashed border-[#D97706]/60 bg-[#F9FAFB] opacity-80 ${
+                    isDepartmentHead ? 'hover:border-[#00752E] hover:opacity-100' : ''
+                  }`
+                : `${style.card} hover:-translate-y-0.5 hover:shadow-sm`
         }`}
       >
-        <div className="flex items-center justify-between gap-1.5">
-          <span className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-bold ${style.pill}`}>
-            {typeLabel}
-          </span>
-          {isSwapTarget ? (
-            <span className="inline-flex items-center gap-0.5 rounded-md bg-[#0284C7] px-1.5 py-0.5 text-[9px] font-bold text-white">
-              <ArrowLeftRight className="h-2.5 w-2.5" />
-              <span>{labels.swapHint}</span>
+        <div className="flex flex-1 flex-col justify-between print:hidden">
+          <div className="flex items-center justify-between gap-1">
+            <div className="flex min-w-0 items-center gap-1">
+              <span className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-bold ${style.pill}`}>
+                {typeLabel}
+              </span>
+              {isMaintenanceDisabled && (
+                <span
+                  title={labels.disabledMaintenanceBadge}
+                  className="inline-flex min-w-0 items-center gap-0.5 truncate rounded bg-[#FEF3C7] px-1 py-0.5 text-[9px] font-bold text-[#92400E]"
+                >
+                  <Wrench className="h-2.5 w-2.5 shrink-0" />
+                  <span className="truncate">{labels.disabledMaintenanceBadge}</span>
+                </span>
+              )}
+            </div>
+            {isSwapTarget ? (
+              <span className="inline-flex items-center gap-0.5 rounded-md bg-[#0284C7] px-1.5 py-0.5 text-[9px] font-bold text-white">
+                <ArrowLeftRight className="h-2.5 w-2.5" />
+                <span>{labels.swapHint}</span>
+              </span>
+            ) : (
+              <div className="flex shrink-0 items-center gap-1">
+                {groupLabel && (
+                  <span className="truncate font-mono text-[10px] font-bold text-[#1D1D1F]">
+                    {groupLabel}
+                  </span>
+                )}
+                {isMaintenanceDisabled && isDepartmentHead && (
+                  <Pencil className="h-2.5 w-2.5 text-[#00752E]" />
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="mt-1.5 truncate text-xs font-bold text-[#1D1D1F]">
+            {s.module_nom ?? s.module_code}
+          </div>
+
+          <div className="mt-1 flex items-center justify-between gap-1.5 text-[10px] text-[#6E6E73]">
+            <span className="truncate">{s.enseignant_nom}</span>
+            <span
+              className={`shrink-0 font-mono font-semibold ${
+                isMaintenanceDisabled ? 'line-through text-[#B45309]' : 'text-[#1D1D1F]'
+              }`}
+            >
+              {s.salle_code}
             </span>
-          ) : (
-            groupLabel && (
-              <span className="truncate font-mono text-[10px] font-bold text-[#1D1D1F]">
+          </div>
+        </div>
+
+        {!isCm ? (
+          <div className="hidden w-full min-w-0 items-center gap-1 text-[8px] leading-tight print:flex">
+            <span className={`shrink-0 rounded px-1 py-[1px] text-[7px] font-bold leading-none ${style.pill}`}>
+              {typeKey}
+            </span>
+            {groupLabel && (
+              <span className="shrink-0 font-mono text-[7.5px] font-bold text-[#1D1D1F]">
                 {groupLabel}
               </span>
-            )
-          )}
-        </div>
-
-        <div className="mt-1.5 truncate text-xs font-bold text-[#1D1D1F]">
-          {s.module_nom ?? s.module_code}
-        </div>
-
-        <div className="mt-1 flex items-center justify-between gap-1.5 text-[10px] text-[#6E6E73]">
-          <span className="truncate">{s.enseignant_nom}</span>
-          <span className="shrink-0 font-mono font-semibold text-[#1D1D1F]">{s.salle_code}</span>
-        </div>
+            )}
+            <span className="min-w-0 flex-1 truncate font-semibold text-[#1D1D1F]">
+              {s.module_code ?? s.module_nom}
+            </span>
+            {shortTeacher && (
+              <span className="max-w-[46px] shrink-0 truncate text-[7px] text-[#52525B]">
+                {shortTeacher}
+              </span>
+            )}
+            <span
+              className={`shrink-0 font-mono text-[7.5px] font-bold ${
+                isMaintenanceDisabled ? 'line-through text-[#B45309]' : 'text-[#1D1D1F]'
+              }`}
+            >
+              {s.salle_code}
+            </span>
+          </div>
+        ) : (
+          <div className="hidden w-full min-w-0 flex-col gap-0.5 text-[8.5px] leading-tight print:flex">
+            <div className="flex items-center gap-1">
+              <span className={`shrink-0 rounded px-1 py-[1px] text-[7px] font-bold leading-none ${style.pill}`}>
+                {typeLabel}
+              </span>
+              <span className="min-w-0 flex-1 truncate font-bold text-[#1D1D1F]">
+                {s.module_code ? `${s.module_code} · ${s.module_nom ?? ''}` : s.module_nom}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-1 text-[7.5px] text-[#52525B]">
+              <span className="truncate">{s.enseignant_nom}</span>
+              <span
+                className={`shrink-0 font-mono font-bold ${
+                  isMaintenanceDisabled ? 'line-through text-[#B45309]' : 'text-[#1D1D1F]'
+                }`}
+              >
+                {s.salle_code}
+              </span>
+            </div>
+          </div>
+        )}
       </div>
     );
   };
@@ -406,27 +507,27 @@ export function TimetableGrid({
       </div>
 
       {/* Desktop & Print Matrix (Rows: Saturday -> Thursday, Columns: Time Slots) */}
-      <div className="hidden overflow-x-auto rounded-3xl border border-[#E5E5EA] bg-white sm:block print:block print:overflow-visible print:rounded-xl">
-        <table className="w-full border-collapse text-start">
+      <div className="hidden overflow-x-auto rounded-3xl border border-[#E5E5EA] bg-white sm:block print:block print:overflow-visible print:rounded-lg print:border-[#D1D5DB]">
+        <table className="w-full border-collapse text-start print:table-fixed print:text-[9px]">
           <thead>
             <tr className="border-b border-[#E5E5EA] bg-[#FBFBFD]">
-              <th className="w-28 px-3 py-3 text-start text-xs font-bold text-[#6E6E73]">
+              <th className="w-28 px-3 py-3 text-start text-xs font-bold text-[#6E6E73] print:w-[68px] print:px-1.5 print:py-1 print:text-[9.5px]">
                 {labels.colDay}
               </th>
               {slots.map((slot) => (
                 <th
                   key={slot}
-                  className="min-w-[140px] border-s border-[#F0F0F5] px-2.5 py-3 text-center font-mono text-[11px] font-bold text-[#1D1D1F] print:min-w-0"
+                  className="min-w-[140px] border-s border-[#F0F0F5] px-2.5 py-3 text-center font-mono text-[11px] font-bold text-[#1D1D1F] print:min-w-0 print:border-[#D1D5DB] print:px-1 print:py-1 print:text-[9px]"
                 >
                   {slot}
                 </th>
               ))}
             </tr>
           </thead>
-          <tbody className="divide-y divide-[#F0F0F5]">
+          <tbody className="divide-y divide-[#F0F0F5] print:divide-[#D1D5DB]">
             {WORKING_DAYS.map((day, dayIdx) => (
-              <tr key={day} className="align-top">
-                <th className="bg-[#FBFBFD] px-3 py-3 text-start text-xs font-bold text-[#1D1D1F]">
+              <tr key={day} className="align-top print:break-inside-avoid">
+                <th className="bg-[#FBFBFD] px-3 py-3 text-start text-xs font-bold text-[#1D1D1F] print:px-1.5 print:py-1 print:text-[9.5px]">
                   {labels.days[day] ?? day}
                 </th>
                 {slots.map((slot, slotIdx) => {
@@ -442,7 +543,7 @@ export function TimetableGrid({
                   return (
                     <td
                       key={cellKey}
-                      className="h-px border-s border-[#F0F0F5] p-1.5 align-top"
+                      className="h-px border-s border-[#F0F0F5] p-1.5 align-top print:border-[#D1D5DB] print:p-0.5"
                     >
                       <div
                         data-grid-cell={cellKey}
@@ -482,14 +583,14 @@ export function TimetableGrid({
                         onKeyDown={(e) =>
                           handleCellKeyDown(e, dayIdx, slotIdx, day, slot, canAdd)
                         }
-                        className={`group/cell flex h-full min-h-[84px] flex-col justify-between gap-1.5 rounded-2xl p-1 outline-none transition-colors focus:ring-2 focus:ring-[#00752E]/40 ${
+                        className={`group/cell flex h-full min-h-[84px] flex-col justify-between gap-1.5 rounded-2xl p-1 outline-none transition-colors focus:ring-2 focus:ring-[#00752E]/40 print:min-h-[48px] print:gap-0.5 print:rounded-none print:p-0.5 ${
                           isCellDropActive
                             ? 'bg-[#EAF6EE]/70 ring-2 ring-dashed ring-[#00752E]/60'
                             : ''
                         }`}
                       >
                         {(items.length > 0 || pendingItems.length > 0) && (
-                          <div className={`flex flex-col gap-1.5 ${hasCm ? 'flex-1' : ''}`}>
+                          <div className={`flex flex-col gap-1.5 print:gap-0.5 ${hasCm ? 'flex-1' : ''}`}>
                             {items.map(renderSeanceChip)}
                             {pendingItems.map(renderPendingRattrapageCard)}
                           </div>
@@ -530,7 +631,8 @@ export function TimetableGrid({
             edt={edt}
             meta={meta}
             labels={labels}
-            editable={editable}
+            editable={editable || (isDepartmentHead && Boolean(expanded.item.room_maintenance_disabled))}
+            canCancel={editable}
             isTeacher={isTeacher}
             mutating={mutatingId === expanded.item.id}
             onClose={() => setExpanded(null)}

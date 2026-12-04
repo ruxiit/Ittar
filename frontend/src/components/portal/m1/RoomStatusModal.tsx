@@ -3,7 +3,9 @@
 import React, { useState } from 'react';
 import { Wrench, X } from 'lucide-react';
 import { apiRequest } from '@/lib/api';
+import { useLanguage } from '@/i18n/LanguageProvider';
 import type { M1Labels } from './labels';
+import { formatTimetableError } from './labels';
 import type { MetaSalle } from './types';
 
 interface RoomStatusModalProps {
@@ -29,7 +31,9 @@ export function RoomStatusModal({
   onUpdated,
   onError,
 }: RoomStatusModalProps) {
+  const { lang } = useLanguage();
   const [busyCode, setBusyCode] = useState<string | null>(null);
+  const [inlineError, setInlineError] = useState<string | null>(null);
 
   if (!open) return null;
 
@@ -39,6 +43,7 @@ export function RoomStatusModal({
     const nextStatus: 'DISPONIBLE' | 'MAINTENANCE' = isMaint ? 'DISPONIBLE' : 'MAINTENANCE';
 
     setBusyCode(room.code);
+    setInlineError(null);
     try {
       const res = await apiRequest<{
         room: MetaSalle;
@@ -58,6 +63,7 @@ export function RoomStatusModal({
         notifiedStudentsCount: res.notifiedStudentsCount ?? 0,
       });
     } catch (err) {
+      setInlineError(formatTimetableError(err, lang));
       onError(err);
     } finally {
       setBusyCode(null);
@@ -90,6 +96,15 @@ export function RoomStatusModal({
             <X className="h-4 w-4" />
           </button>
         </div>
+
+        {inlineError && (
+          <div
+            role="alert"
+            className="mx-5 mt-3 whitespace-pre-line rounded-xl border border-[#DC220B]/20 bg-[#FDECEB] px-3 py-2 text-[11px] font-medium text-[#991B1B]"
+          >
+            {inlineError}
+          </div>
+        )}
 
         <div className="divide-y divide-[#F0F0F5] overflow-y-auto px-5 py-2">
           {salles.map((room) => {

@@ -17,6 +17,7 @@ import {
   getRequiredCapacity,
   isRoomCompatibleWithSeanceType,
   isTeacherCompatibleWithModule,
+  type ConflictReasonCode,
   type ConflictResource,
 } from '../services/conflict-engine.service.js';
 import { checkRoomAvailability } from '../services/r13.service.js';
@@ -46,6 +47,7 @@ export function mapPostgresConflict(error: PostgresLikeError): {
   status: 409;
   error: string;
   resource: ConflictResource | 'CONFLICT';
+  reasonCode?: ConflictReasonCode;
   message: string;
 } | null {
   if (error.code !== '23505') return null;
@@ -53,20 +55,26 @@ export function mapPostgresConflict(error: PostgresLikeError): {
 
   if (text.includes('uq_seance_salle_slot')) {
     const message = 'Conflit détecté : la salle est déjà occupée sur ce créneau.';
-    return { status: 409, error: message, resource: 'SALLE', message };
+    return { status: 409, error: message, resource: 'SALLE', reasonCode: 'ROOM_BUSY', message };
   }
   if (text.includes('uq_seance_enseignant_slot')) {
     const message =
       "Conflit détecté : l'enseignant est déjà affecté à une autre séance sur ce créneau.";
-    return { status: 409, error: message, resource: 'ENSEIGNANT', message };
+    return { status: 409, error: message, resource: 'ENSEIGNANT', reasonCode: 'TEACHER_BUSY', message };
   }
   if (text.includes('uq_seance_groupe_slot')) {
     const message = 'Conflit détecté : le groupe a déjà une séance programmée sur ce créneau.';
-    return { status: 409, error: message, resource: 'GROUPE', message };
+    return { status: 409, error: message, resource: 'GROUPE', reasonCode: 'GROUP_BUSY', message };
   }
   if (text.includes('uq_seance_section_cm_slot')) {
     const message = 'Conflit section : un CM existe déjà pour cette section sur ce créneau.';
-    return { status: 409, error: message, resource: 'SECTION', message };
+    return {
+      status: 409,
+      error: message,
+      resource: 'SECTION',
+      reasonCode: 'SECTION_CM_HAS_GROUPS',
+      message,
+    };
   }
 
   const fallback = error.message || 'Conflit de créneau détecté en base de données.';
@@ -168,7 +176,13 @@ router.get('/', authenticateJWT, async (req: Request, res: Response, next: NextF
     const includeOccurrences = req.query.include_occurrences === 'true';
 
     const ctx = await loadTimetableContext();
-    const roleScoped = filterVisibleSeances(ctx.seances, ctx.edts, req.user!, ctx.groupes);
+    const roleScoped = filterVisibleSeances(
+      ctx.seances,
+      ctx.edts,
+      req.user!,
+      ctx.groupes,
+      ctx.departements
+    );
 
     const filtered = roleScoped.filter((s) => {
       if (edtId && getSeanceEdtId(s) !== edtId) return false;
@@ -299,6 +313,7 @@ router.post(
           error:
             "L'emploi du temps est publié et verrouillé. Utilisez le workflow de rattrapage/remplacement.",
           resource: 'EDT',
+          reasonCode: 'EDT_LOCKED',
           message:
             "L'emploi du temps est publié et verrouillé. Utilisez le workflow de rattrapage/remplacement.",
         });
@@ -394,6 +409,7 @@ router.post(
         return res.status(409).json({
           error: 'Salle en maintenance (R13) : réservation impossible.',
           resource: 'SALLE',
+          reasonCode: 'MAINTENANCE',
           code: salle_code,
           message: 'Salle en maintenance (R13) : réservation impossible.',
         });
@@ -484,6 +500,7 @@ router.post(
             return res.status(409).json({
               error: pgConflict.error,
               resource: pgConflict.resource,
+              reasonCode: pgConflict.reasonCode,
               message: pgConflict.message,
             });
           }
@@ -738,6 +755,7 @@ router.post(
             return res.status(409).json({
               error: pgConflict.error,
               resource: pgConflict.resource,
+              reasonCode: pgConflict.reasonCode,
               message: pgConflict.message,
             });
           }
@@ -777,6 +795,7 @@ router.post(
             return res.status(409).json({
               error: pgConflict.error,
               resource: pgConflict.resource,
+              reasonCode: pgConflict.reasonCode,
               message: pgConflict.message,
             });
           }
@@ -859,6 +878,15 @@ router.patch(
         return res.status(404).json({ error: `Séance '${id}' introuvable` });
       }
 
+      const existingRoomObj = ctx.maps.salles.get(existing.salle_code.trim().toUpperCase());
+      const existingRoomStatus = (
+        existingRoomObj?.statut_r13 ??
+        existingRoomObj?.statut ??
+        'DISPONIBLE'
+      ).toUpperCase();
+      const isRoomInMaintenance =
+        existingRoomStatus === 'MAINTENANCE' || existingRoomStatus === 'INDISPONIBLE';
+
       const edtId = getSeanceEdtId(existing) ?? '';
       const edt = edtId ? ctx.maps.edts.get(edtId) : undefined;
       if (edt) {
@@ -866,10 +894,11 @@ router.patch(
         if (!ownership.ok) {
           return res.status(ownership.status).json({ error: ownership.error });
         }
-        if (isEdtLocked(edt)) {
+        if (isEdtLocked(edt) && !isRoomInMaintenance) {
           return res.status(409).json({
             error: "L'emploi du temps est verrouillé et publié.",
             resource: 'EDT',
+            reasonCode: 'EDT_LOCKED',
             message: "L'emploi du temps est verrouillé et publié.",
           });
         }
@@ -998,6 +1027,7 @@ router.patch(
           return res.status(409).json({
             error: 'Salle en maintenance (R13) : réservation impossible.',
             resource: 'SALLE',
+            reasonCode: 'MAINTENANCE',
             code: nextSalleCode,
             message: 'Salle en maintenance (R13) : réservation impossible.',
           });
@@ -1030,7 +1060,16 @@ router.patch(
         }
       }
 
-      const nextStatut = existing.statut === 'ANNULEE' ? 'ANNULEE' : 'BROUILLON';
+      const nextStatut =
+        existing.statut === 'ANNULEE'
+          ? 'ANNULEE'
+          : edt && isEdtLocked(edt) && isRoomInMaintenance
+            ? existing.statut
+            : 'BROUILLON';
+      const nextRoomStatus = (salleObj?.statut_r13 ?? salleObj?.statut ?? 'DISPONIBLE').toUpperCase();
+      const nextRoomInMaintenance =
+        nextRoomStatus === 'MAINTENANCE' || nextRoomStatus === 'INDISPONIBLE';
+      const clearMaintenanceMotif = isRoomInMaintenance && !nextRoomInMaintenance;
       if (nextStatut !== 'ANNULEE') {
         const conflicts = detectConflicts(
           ctx.seances,
@@ -1079,6 +1118,7 @@ router.patch(
             heure_fin: parsedSlot.endStr,
             date_seance: nextDateSeance,
             r13_verifie: nextR13Verifie,
+            ...(clearMaintenanceMotif ? { motif_annulation: null } : {}),
           })
           .eq('id', id)
           .select('*')
@@ -1090,12 +1130,29 @@ router.patch(
             return res.status(409).json({
               error: pgConflict.error,
               resource: pgConflict.resource,
+              reasonCode: pgConflict.reasonCode,
               message: pgConflict.message,
             });
           }
           return res.status(500).json({ error: error.message });
         }
         updatedSeance = data as Seance;
+
+        if (clearMaintenanceMotif || (edt && isEdtLocked(edt) && isRoomInMaintenance)) {
+          await supabaseAdmin
+            .from('seance_occurrences')
+            .update({
+              salle_code: nextSalleCode,
+              jour_semaine: nextJourSemaine,
+              creneau_horaire: nextCreneau,
+              heure_debut: parsedSlot.startStr,
+              heure_fin: parsedSlot.endStr,
+              enseignant_id: nextEnseignantId,
+              ...(clearMaintenanceMotif ? { motif_annulation: null } : {}),
+            })
+            .eq('seance_id', id)
+            .in('statut', ['PLANIFIEE', 'RATTRAPAGE']);
+        }
       } else {
         const memSeance = store.seances.find((s) => s.id === id);
         if (!memSeance) {
@@ -1113,8 +1170,27 @@ router.patch(
         memSeance.heure_fin = parsedSlot.endStr;
         memSeance.date_seance = nextDateSeance;
         memSeance.r13_verifie = nextR13Verifie;
+        if (clearMaintenanceMotif) {
+          memSeance.motif_annulation = null;
+        }
         memSeance.updated_at = now;
         updatedSeance = memSeance;
+
+        if (clearMaintenanceMotif || (edt && isEdtLocked(edt) && isRoomInMaintenance)) {
+          for (const occ of store.seance_occurrences) {
+            if (occ.seance_id === id && occ.statut !== 'EFFECTUEE' && occ.statut !== 'ANNULEE') {
+              occ.salle_code = nextSalleCode;
+              occ.jour_semaine = nextJourSemaine;
+              occ.creneau_horaire = nextCreneau;
+              occ.heure_debut = parsedSlot.startStr;
+              occ.heure_fin = parsedSlot.endStr;
+              occ.enseignant_id = nextEnseignantId;
+              if (clearMaintenanceMotif) {
+                occ.motif_annulation = null;
+              }
+            }
+          }
+        }
       }
 
       await logAudit({
@@ -1173,6 +1249,7 @@ router.delete(
           return res.status(409).json({
             error: "L'emploi du temps est verrouillé et publié.",
             resource: 'EDT',
+            reasonCode: 'EDT_LOCKED',
             message: "L'emploi du temps est verrouillé et publié.",
           });
         }

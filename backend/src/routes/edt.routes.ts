@@ -72,9 +72,9 @@ function formatUtcIcsTimestamp(date: Date): string {
   );
 }
 
-function resolveFirstSeanceDateStr(seance: Seance, edt: EmploiDuTemps): string {
-  const startBase = edt.date_debut || SEMESTER_START_DATE;
-  const endBase = edt.date_fin || SEMESTER_END_DATE;
+function resolveFirstSeanceDateStr(seance: Seance, edt?: EmploiDuTemps): string {
+  const startBase = edt?.date_debut || SEMESTER_START_DATE;
+  const endBase = edt?.date_fin || SEMESTER_END_DATE;
   const dayKey = (seance.jour_semaine ?? 'DIMANCHE').trim().toUpperCase();
 
   const generated = generateSemesterOccurrenceDates(startBase, endBase, dayKey);
@@ -133,7 +133,13 @@ router.get('/', authenticateJWT, async (req: Request, res: Response, next: NextF
         (!sectionId || e.section_id === sectionId)
     );
 
-    const visibleSeances = filterVisibleSeances(ctx.seances, ctx.edts, req.user!, ctx.groupes);
+    const visibleSeances = filterVisibleSeances(
+      ctx.seances,
+      ctx.edts,
+      req.user!,
+      ctx.groupes,
+      ctx.departements
+    );
     const deptMap = new Map(ctx.departements.map((d) => [d.id, d]));
     const countMap = new Map<string, number>();
 
@@ -145,7 +151,7 @@ router.get('/', authenticateJWT, async (req: Request, res: Response, next: NextF
       }
     }
 
-    const enriched = visibleEdts.map((edt) => {
+    const mapped = visibleEdts.map((edt) => {
       const dept = edt.departement_id ? deptMap.get(edt.departement_id) : undefined;
       const sec = edt.section_id ? ctx.maps.sections.get(edt.section_id) : undefined;
       return {
@@ -160,6 +166,11 @@ router.get('/', authenticateJWT, async (req: Request, res: Response, next: NextF
         seances_count: countMap.get(edt.id) ?? 0,
       };
     });
+
+    const enriched =
+      req.user!.role === ROLES.A2_ENSEIGNANT
+        ? mapped.filter((item) => item.seances_count > 0)
+        : mapped;
 
     return res.json({
       emplois_du_temps: enriched,
@@ -294,7 +305,19 @@ router.get(
         return acc + (parsed ? parsed.end - parsed.start : 90);
       }, 0);
 
-      const pendingRattrapages = store.demandes_rattrapage.filter((d) => {
+      let demandesList: Array<{ emploi_du_temps_id: string; statut: string }> =
+        store.demandes_rattrapage;
+      if (isSupabaseActive() && supabaseAdmin) {
+        const { data, error } = await supabaseAdmin
+          .from('demandes_rattrapage')
+          .select('emploi_du_temps_id, statut')
+          .eq('statut', 'EN_ATTENTE');
+        if (!error && Array.isArray(data)) {
+          demandesList = data as Array<{ emploi_du_temps_id: string; statut: string }>;
+        }
+      }
+
+      const pendingRattrapages = demandesList.filter((d) => {
         if (d.statut !== 'EN_ATTENTE') return false;
         return visibleEdtIds.has(d.emploi_du_temps_id);
       }).length;
@@ -421,12 +444,13 @@ router.get(
         ? ctx.maps.utilisateurs.get(publisherId)?.nom_complet ?? null
         : null;
 
+      const fallbackPubDate = edt.date_publication ?? publishLog?.created_at ?? null;
       const steps = [
         {
           step: 'SAISIE_N1',
           label: 'Saisie des séances (N1)',
           status: edtSeances.length > 0 ? 'completed' : 'current',
-          date: edt.created_at ?? null,
+          date: edt.created_at ?? edtSeances[0]?.created_at ?? fallbackPubDate,
           actor: creatorName,
         },
         {
@@ -438,7 +462,12 @@ router.get(
               : hasUnverifiedR13
                 ? 'warning'
                 : 'completed',
-          date: edtSeances[edtSeances.length - 1]?.updated_at ?? edt.updated_at ?? null,
+          date:
+            edtSeances[edtSeances.length - 1]?.updated_at ??
+            edt.updated_at ??
+            fallbackPubDate ??
+            edt.created_at ??
+            null,
           actor: creatorName,
         },
         {
@@ -974,39 +1003,56 @@ router.get(
   async (req: Request<{ id: string }>, res: Response, next: NextFunction) => {
     try {
       const { id } = req.params;
+      const isAll = id.toLowerCase() === 'all';
       const ctx = await loadTimetableContext();
-      const edt = ctx.maps.edts.get(id);
+      const edt = isAll ? undefined : ctx.maps.edts.get(id);
 
-      if (!edt) {
-        return res.status(404).json({ error: `Emploi du temps '${id}' introuvable` });
+      if (!isAll) {
+        if (!edt) {
+          return res.status(404).json({ error: `Emploi du temps '${id}' introuvable` });
+        }
+
+        if (!canUserAccessEdt(edt, req.user!, ctx.departements, ctx.groupes)) {
+          return res.status(403).json({
+            error: 'Accès refusé : vous ne pouvez pas exporter cet emploi du temps',
+          });
+        }
       }
 
-      if (!canUserAccessEdt(edt, req.user!, ctx.departements, ctx.groupes)) {
-        return res.status(403).json({
-          error: 'Accès refusé : vous ne pouvez pas exporter cet emploi du temps',
-        });
-      }
-
-      const seances = filterVisibleSeances(ctx.seances, ctx.edts, req.user!, ctx.groupes).filter(
-        (s) => getSeanceEdtId(s) === id && s.statut !== 'ANNULEE'
-      );
+      const seances = filterVisibleSeances(
+        ctx.seances,
+        ctx.edts,
+        req.user!,
+        ctx.groupes,
+        ctx.departements
+      ).filter((s) => (isAll || getSeanceEdtId(s) === id) && s.statut !== 'ANNULEE');
 
       const dtStamp = formatUtcIcsTimestamp(new Date());
-      const untilStr = (edt.date_fin || SEMESTER_END_DATE).slice(0, 10).replace(/-/g, '') + 'T235959Z';
+      const calendarTitle = isAll ? 'Ittar - Emploi du temps' : `Ittar - ${edt?.code ?? id}`;
       const lines: string[] = [
         'BEGIN:VCALENDAR',
         'VERSION:2.0',
         'PRODID:-//UBMA//Ittar PUI R2//FR',
         'CALSCALE:GREGORIAN',
         'METHOD:PUBLISH',
-        foldIcsLine(`X-WR-CALNAME:${escapeIcsText(`Ittar - ${edt.code ?? id}`)}`),
+        foldIcsLine(`X-WR-CALNAME:${escapeIcsText(calendarTitle)}`),
         'X-WR-TIMEZONE:Africa/Algiers',
+        'BEGIN:VTIMEZONE',
+        'TZID:Africa/Algiers',
+        'BEGIN:STANDARD',
+        'DTSTART:19700101T000000',
+        'TZOFFSETFROM:+0100',
+        'TZOFFSETTO:+0100',
+        'TZNAME:CET',
+        'END:STANDARD',
+        'END:VTIMEZONE',
       ];
 
       for (const seance of seances) {
+        const seanceEdt = isAll ? ctx.maps.edts.get(getSeanceEdtId(seance) ?? '') : edt;
         const mod = ctx.maps.modules.get(seance.module_id);
         const grp = seance.groupe_id ? ctx.maps.groupes.get(seance.groupe_id) : undefined;
-        const sec = ctx.maps.sections.get(seance.section_id || edt.section_id || '');
+        const sec = ctx.maps.sections.get(seance.section_id || seanceEdt?.section_id || '');
         const ens = ctx.maps.utilisateurs.get(seance.enseignant_id);
         const salle = ctx.maps.salles.get(seance.salle_code.toUpperCase());
 
@@ -1019,7 +1065,14 @@ router.get(
           ? `${seance.salle_code} (${salle.batiment})`
           : seance.salle_code;
 
-        const dateStr = resolveFirstSeanceDateStr(seance, edt);
+        const isOneOffRattrapage =
+          seance.statut === 'RATTRAPAGE' &&
+          Boolean(seance.date_seance && /^\d{4}-\d{2}-\d{2}/.test(seance.date_seance));
+        const dateStr = isOneOffRattrapage
+          ? seance.date_seance!.slice(0, 10).replace(/-/g, '')
+          : resolveFirstSeanceDateStr(seance, seanceEdt);
+        const untilStr =
+          (seanceEdt?.date_fin || SEMESTER_END_DATE).slice(0, 10).replace(/-/g, '') + 'T235959Z';
         const { start, end } = resolveSeanceTimes(seance);
         const seanceType = seance.type ?? 'CM';
 
@@ -1038,7 +1091,7 @@ router.get(
           `DTSTAMP:${dtStamp}`,
           `DTSTART;TZID=Africa/Algiers:${dateStr}T${start}`,
           `DTEND;TZID=Africa/Algiers:${dateStr}T${end}`,
-          `RRULE:FREQ=WEEKLY;UNTIL=${untilStr}`,
+          ...(isOneOffRattrapage ? [] : [`RRULE:FREQ=WEEKLY;UNTIL=${untilStr}`]),
           foldIcsLine(`SUMMARY:${escapeIcsText(summary)}`),
           foldIcsLine(`LOCATION:${escapeIcsText(location)}`),
           foldIcsLine(`DESCRIPTION:${escapeIcsText(description)}`),
@@ -1048,7 +1101,9 @@ router.get(
 
       lines.push('END:VCALENDAR', '');
 
-      const safeCode = (edt.code || id).replace(/[^A-Za-z0-9._-]/g, '_');
+      const safeCode = isAll
+        ? 'tous-mes-cours'
+        : (edt?.code || id).replace(/[^A-Za-z0-9._-]/g, '_');
       const filename = `ittar-edt-${safeCode}.ics`;
       res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
       res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);

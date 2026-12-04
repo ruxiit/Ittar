@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import QRCode from 'qrcode';
 import { supabaseAdmin } from '../../config/supabase.js';
-import store, { ROLES, isSupabaseActive } from '../data/store.js';
+import store, { ROLES, findRoomByCode, isSupabaseActive } from '../data/store.js';
 import { authenticateJWT, requireRole } from '../middleware/auth.middleware.js';
 import { logAudit } from '../services/audit.service.js';
 import { generateNonceSecret, generateRotatingToken } from '../services/qr.service.js';
@@ -115,6 +115,14 @@ router.post(
             seance.statut === 'ANNULEE'
               ? 'Impossible de démarrer un QR Code sur une séance annulée'
               : "Impossible de démarrer un QR Code : la séance est en brouillon (EDT non publié)",
+        });
+      }
+
+      const room = await findRoomByCode(seance.salle_code);
+      const roomStatut = (room?.statut_r13 ?? room?.statut ?? 'DISPONIBLE').toUpperCase();
+      if (roomStatut === 'MAINTENANCE' || roomStatut === 'INDISPONIBLE') {
+        return res.status(403).json({
+          error: `Impossible de démarrer un QR Code : la séance est désactivée car la salle ${seance.salle_code} est en maintenance.`,
         });
       }
 

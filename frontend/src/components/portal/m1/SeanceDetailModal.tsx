@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Check, ChevronRight, Loader2, Pencil, Trash2, X } from 'lucide-react';
+import { Check, ChevronRight, Loader2, Pencil, Trash2, Wrench, X } from 'lucide-react';
 import { apiRequest } from '@/lib/api';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { useLanguage } from '@/i18n/LanguageProvider';
@@ -23,6 +23,7 @@ interface SeanceDetailModalProps {
   meta: EdtMetaResponse | null;
   labels: M1Labels;
   editable: boolean;
+  canCancel?: boolean;
   isTeacher: boolean;
   mutating: boolean;
   onClose: () => void;
@@ -45,6 +46,7 @@ export function SeanceDetailModal({
   meta,
   labels,
   editable,
+  canCancel = editable,
   isTeacher,
   mutating,
   onClose,
@@ -65,6 +67,7 @@ export function SeanceDetailModal({
   const [inlineError, setInlineError] = useState<string | null>(null);
 
   const isCm = (draft.type ?? '').toUpperCase() === 'CM' || !draft.groupe_id;
+  const isMaintenanceDisabled = Boolean(draft.room_maintenance_disabled);
   const edtId = edt?.id || draft.emploi_du_temps_id;
   const availKey = `${edtId}|${draft.jour_semaine}|${draft.creneau_horaire}|${draft.module_id}|${draft.type}|${draft.groupe_id ?? ''}|${draft.id}`;
   const loadingAvail = Boolean(editable && activeField && loadedKey !== availKey);
@@ -287,8 +290,28 @@ export function SeanceDetailModal({
               </button>
             </div>
 
+            {isMaintenanceDisabled && (
+              <div className="mt-3 flex items-start justify-between gap-2 rounded-2xl border border-[#D97706]/35 bg-[#FEF3C7] px-3 py-2.5 text-[11px] text-[#92400E]">
+                <div className="flex items-start gap-2">
+                  <Wrench className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#D97706]" />
+                  <span className="font-medium leading-snug">
+                    {editable ? labels.maintenanceEditableHint : labels.maintenanceReadonlyHint}
+                  </span>
+                </div>
+                {editable && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveField('room')}
+                    className="shrink-0 rounded-full bg-[#D97706] px-2.5 py-1 text-[10px] font-bold text-white hover:bg-[#B45309]"
+                  >
+                    {labels.reassignRoomBtn}
+                  </button>
+                )}
+              </div>
+            )}
+
             {inlineError && (
-              <div className="mt-3 rounded-xl bg-[#FDECEB] px-3 py-2 text-[11px] font-medium text-[#991B1B]">
+              <div className="mt-3 whitespace-pre-line rounded-xl bg-[#FDECEB] px-3 py-2 text-[11px] font-medium text-[#991B1B]">
                 {inlineError}
               </div>
             )}
@@ -342,14 +365,29 @@ export function SeanceDetailModal({
                 type="button"
                 disabled={!editable}
                 onClick={() => handleToggleField('room')}
-                className={tileClass('room')}
+                className={`${tileClass('room')} ${
+                  isMaintenanceDisabled && activeField !== 'room'
+                    ? '!border-dashed !border-[#D97706] !bg-[#FFFBEB]'
+                    : ''
+                }`}
               >
                 <div className="flex items-center justify-between gap-1">
                   <span className="text-[10px] font-medium text-[#8E8E93]">{labels.colRoom}</span>
                   {editable && <ChevronRight className="h-3.5 w-3.5 text-[#8E8E93]" />}
                 </div>
-                <div className="mt-0.5 font-mono text-xs font-bold text-[#1D1D1F]">
-                  {draft.salle_code}
+                <div className="mt-0.5 flex items-center gap-1.5">
+                  <span
+                    className={`font-mono text-xs font-bold ${
+                      isMaintenanceDisabled ? 'line-through text-[#B45309]' : 'text-[#1D1D1F]'
+                    }`}
+                  >
+                    {draft.salle_code}
+                  </span>
+                  {isMaintenanceDisabled && (
+                    <span className="rounded bg-[#FEF3C7] px-1.5 py-0.5 text-[9px] font-bold text-[#92400E]">
+                      {labels.maintenance}
+                    </span>
+                  )}
                 </div>
                 {(draft.salle_nom || draft.salle_batiment) && (
                   <div className="mt-0.5 truncate text-[10px] text-[#6E6E73]">
@@ -377,12 +415,13 @@ export function SeanceDetailModal({
             </div>
           </div>
 
-          {(editable ||
+          {(canCancel ||
             (isTeacher &&
+              !isMaintenanceDisabled &&
               (draft.statut === 'PUBLIEE' || draft.statut === 'RATTRAPAGE') &&
               onRequestRattrapage)) && (
             <div className="mt-4 flex justify-end gap-2 border-t border-[#F0F0F5] pt-3">
-              {editable && (
+              {canCancel && (
                 <button
                   type="button"
                   disabled={mutating || saving}
@@ -398,6 +437,7 @@ export function SeanceDetailModal({
                 </button>
               )}
               {isTeacher &&
+                !isMaintenanceDisabled &&
                 (draft.statut === 'PUBLIEE' || draft.statut === 'RATTRAPAGE') &&
                 onRequestRattrapage && (
                   <button
@@ -464,7 +504,11 @@ export function SeanceDetailModal({
                           <span>{r.code}</span>
                           {isCurrent && <Check className="h-3.5 w-3.5 text-[#00752E]" />}
                         </div>
-                        <div className="truncate text-[10px] text-[#6E6E73]">
+                        <div
+                          className={`truncate text-[10px] ${
+                            !isCurrent && r.disabled ? 'font-medium text-[#DC220B]' : 'text-[#6E6E73]'
+                          }`}
+                        >
                           {r.maintenance ? labels.maintenance : r.disabled ? r.disabledReason : r.nom}
                         </div>
                       </div>

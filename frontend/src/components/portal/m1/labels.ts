@@ -50,6 +50,11 @@ export interface M1Labels {
   createBtn: string;
   lockedBadge: string;
   draftBadge: string;
+  allMyEdts: string;
+  createdSuccess: string;
+  r13DegradedWarning: string;
+  rattrapageSubmittedSuccess: string;
+  sessionsUnit: string;
   rattrapageBtn: string;
   rattrapageQueueTitle: string;
   approve: string;
@@ -67,6 +72,10 @@ export interface M1Labels {
   sectionWide: string;
   busy: string;
   maintenance: string;
+  disabledMaintenanceBadge: string;
+  maintenanceEditableHint: string;
+  maintenanceReadonlyHint: string;
+  reassignRoomBtn: string;
   roomsBtn: string;
   roomsModalTitle: string;
   roomAvailableBadge: string;
@@ -122,6 +131,7 @@ export interface M1Labels {
   sessionTypes: Record<'CM' | 'TD' | 'TP', string>;
   statuses: Record<string, string>;
   w1Steps: Record<string, string>;
+  w4Steps: Record<string, string>;
 }
 
 export const M1_LABELS: Record<Lang, M1Labels> = {
@@ -149,6 +159,13 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
     createBtn: 'إنشاء',
     lockedBadge: 'منشور ومقفل',
     draftBadge: 'مسودة',
+    allMyEdts: 'كل حصصي المبرمجة',
+    createdSuccess: 'تمت إضافة الحصة إلى جدول التوقيت بنجاح',
+    r13DegradedWarning:
+      'الوضع المحدود (R13 غير متصل) : يمكن حفظ الحصص كمسودات غير متحقق منها إلى حين عودة خدمة القاعات R13.',
+    rattrapageSubmittedSuccess:
+      'تم إرسال طلب الاستدراك / التعويض بنجاح وبانتظار مصادقة رئيس القسم',
+    sessionsUnit: 'حصة',
     rattrapageBtn: 'استدراك / تعويض',
     rattrapageQueueTitle: 'طلبات الاستدراك والتعويض',
     approve: 'موافقة',
@@ -166,6 +183,12 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
     sectionWide: 'الشعبة كاملة',
     busy: 'مشغول',
     maintenance: 'صيانة',
+    disabledMaintenanceBadge: 'معطّلة (صيانة)',
+    maintenanceEditableHint:
+      'القاعة في حالة صيانة : هذه الحصة معطّلة مؤقتاً، ويمكن للقسم تعديلها أو تغيير القاعة لإعادة تفعيلها حتى على جدول منشور.',
+    maintenanceReadonlyHint:
+      'القاعة في حالة صيانة : هذه الحصة معطّلة مؤقتاً بانتظار تغيير القاعة من طرف القسم.',
+    reassignRoomBtn: 'تغيير القاعة',
     roomsBtn: 'القاعات',
     roomsModalTitle: 'حالة القاعات',
     roomAvailableBadge: 'متاحة',
@@ -245,6 +268,11 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
       PUBLICATION_VERROUILLAGE: 'النشر والقفل',
       NOTIFICATION_CONCERNES: 'الإشعار',
     },
+    w4Steps: {
+      DEMANDE_A2: 'إبلاغ واقتراح (الأستاذ)',
+      VERIFICATION_AUTO: 'فحص التعارضات و R13',
+      DECISION_N1: 'مصادقة رئيس القسم',
+    },
   },
   fr: {
     titleChef: 'Emploi du temps',
@@ -270,6 +298,12 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
     createBtn: 'Créer',
     lockedBadge: 'Publié',
     draftBadge: 'Brouillon',
+    allMyEdts: 'Tous mes cours',
+    createdSuccess: 'Séance créée et ajoutée à l’emploi du temps',
+    r13DegradedWarning:
+      'Mode dégradé (R13 hors ligne) : les séances sont enregistrées en brouillon non vérifié jusqu’au retour de R13.',
+    rattrapageSubmittedSuccess: 'Demande de rattrapage / remplacement transmise au département',
+    sessionsUnit: 'séances',
     rattrapageBtn: 'Rattrapage',
     rattrapageQueueTitle: 'Demandes de rattrapage',
     approve: 'Valider',
@@ -287,6 +321,12 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
     sectionWide: 'Toute la section',
     busy: 'Occupé',
     maintenance: 'Maintenance',
+    disabledMaintenanceBadge: 'Désactivée (maint.)',
+    maintenanceEditableHint:
+      'Salle en maintenance : cette séance est temporairement désactivée mais reste modifiable par le département (changement de salle ou créneau).',
+    maintenanceReadonlyHint:
+      'Salle en maintenance : séance temporairement désactivée en attente de réaffectation par le département.',
+    reassignRoomBtn: 'Changer de salle',
     roomsBtn: 'Salles',
     roomsModalTitle: 'État des salles',
     roomAvailableBadge: 'Disponible',
@@ -366,6 +406,11 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
       PUBLICATION_VERROUILLAGE: 'Publication',
       NOTIFICATION_CONCERNES: 'Notification',
     },
+    w4Steps: {
+      DEMANDE_A2: 'Signalement (A2)',
+      VERIFICATION_AUTO: 'Conflits & R13',
+      DECISION_N1: 'Décision N1',
+    },
   },
   en: {
     titleChef: 'Timetable',
@@ -391,6 +436,12 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
     createBtn: 'Create',
     lockedBadge: 'Published',
     draftBadge: 'Draft',
+    allMyEdts: 'All my sessions',
+    createdSuccess: 'Session created and added to timetable',
+    r13DegradedWarning:
+      'Degraded mode (R13 offline): sessions are saved as unverified drafts until R13 recovers.',
+    rattrapageSubmittedSuccess: 'Makeup / replacement request submitted to department',
+    sessionsUnit: 'sessions',
     rattrapageBtn: 'Makeup',
     rattrapageQueueTitle: 'Makeup & Replacement Requests',
     approve: 'Approve',
@@ -408,6 +459,12 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
     sectionWide: 'Entire Section',
     busy: 'Busy',
     maintenance: 'Maintenance',
+    disabledMaintenanceBadge: 'Disabled (maint.)',
+    maintenanceEditableHint:
+      'Room under maintenance: this session is temporarily disabled and editable by the department (reassign room or slot).',
+    maintenanceReadonlyHint:
+      'Room under maintenance: this session is temporarily disabled until reassigned by the department.',
+    reassignRoomBtn: 'Reassign room',
     roomsBtn: 'Rooms',
     roomsModalTitle: 'Room Status',
     roomAvailableBadge: 'Available',
@@ -487,6 +544,11 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
       PUBLICATION_VERROUILLAGE: 'Publish & Lock',
       NOTIFICATION_CONCERNES: 'Notified',
     },
+    w4Steps: {
+      DEMANDE_A2: 'Reported (A2)',
+      VERIFICATION_AUTO: 'Conflicts & R13',
+      DECISION_N1: 'N1 Decision',
+    },
   },
 };
 
@@ -500,82 +562,114 @@ interface ConflictPayloadItem {
   groupCode?: string;
 }
 
+function formatConflictEntry(
+  reasonCode: string,
+  ctx: { room: string; teacher: string; group: string; label: string },
+  lang: Lang
+): string | null {
+  const { room, teacher, group, label } = ctx;
+
+  if (reasonCode === 'ROOM_BUSY') {
+    if (lang === 'ar') {
+      return `تعارض في القاعة (${room}) : القاعة محجوزة بالفعل في هذا التوقيت${label ? ` (${label})` : ''}.`;
+    }
+    if (lang === 'en') {
+      return `Room conflict (${room}): already booked on this time slot${label ? ` (${label})` : ''}.`;
+    }
+    return `Conflit de salle (${room}) : déjà occupée sur ce créneau${label ? ` (${label})` : ''}.`;
+  }
+
+  if (reasonCode === 'TEACHER_BUSY') {
+    if (lang === 'ar') {
+      return `تعارض في الأستاذ (${teacher || 'الأستاذ'}) : لديه حصة أخرى في نفس التوقيت${label ? ` (${label})` : ''}.`;
+    }
+    if (lang === 'en') {
+      return `Teacher conflict (${teacher || 'instructor'}): already teaching another session at this slot${label ? ` (${label})` : ''}.`;
+    }
+    return `Conflit d'enseignant (${teacher || "l'enseignant"}) : déjà affecté sur ce créneau${label ? ` (${label})` : ''}.`;
+  }
+
+  if (reasonCode === 'GROUP_BUSY') {
+    if (lang === 'ar') {
+      return `تعارض في الفوج (${group}) : الفوج لديه حصة أخرى في نفس التوقيت${label ? ` (${label})` : ''}.`;
+    }
+    if (lang === 'en') {
+      return `Group conflict (${group}): already has a session scheduled on this slot${label ? ` (${label})` : ''}.`;
+    }
+    return `Conflit de groupe (${group}) : a déjà une séance programmée sur ce créneau${label ? ` (${label})` : ''}.`;
+  }
+
+  if (reasonCode === 'SECTION_CM_HAS_GROUPS') {
+    if (lang === 'ar') {
+      return `تعارض في الشعبة : لا يمكن برمجة محاضرة (CM) لوجود حصص TD/TP في هذا التوقيت${label ? ` (${label})` : ''}.`;
+    }
+    if (lang === 'en') {
+      return `Section conflict: cannot schedule a CM because TD/TP sessions already occupy this slot${label ? ` (${label})` : ''}.`;
+    }
+    return `Conflit de section : impossible de placer un CM, des séances TD/TP existent déjà sur ce créneau${label ? ` (${label})` : ''}.`;
+  }
+
+  if (reasonCode === 'SECTION_CM_BLOCKS_GROUP') {
+    if (lang === 'ar') {
+      return `تعارض في الشعبة : محاضرة (CM) للشعبة تشغل هذا التوقيت بالفعل${label ? ` (${label})` : ''}.`;
+    }
+    if (lang === 'en') {
+      return `Section conflict: a section-wide CM already occupies this slot${label ? ` (${label})` : ''}.`;
+    }
+    return `Conflit de section : un CM de la section occupe déjà ce créneau${label ? ` (${label})` : ''}.`;
+  }
+
+  return null;
+}
+
 export function formatTimetableError(err: unknown, lang: Lang): string {
   const rawMessage = err instanceof Error ? err.message : 'Erreur';
   const payload = (err as { data?: Record<string, unknown> } | undefined)?.data;
   const conflicts = Array.isArray(payload?.conflicts)
     ? (payload.conflicts as ConflictPayloadItem[])
     : [];
-  const primary = conflicts[0];
-  const reasonCode =
-    (typeof primary?.reasonCode === 'string' && primary.reasonCode) ||
-    (typeof payload?.reasonCode === 'string' ? payload.reasonCode : '');
-  const label = primary?.conflictingLabel ?? '';
-  const room = primary?.roomCode ?? (typeof payload?.code === 'string' ? payload.code : '');
-  const teacher = primary?.teacherName ?? '';
-  const group = primary?.groupCode ?? '';
+  const fallbackRoom = typeof payload?.code === 'string' ? payload.code : '';
+  const fallbackReasonCode = typeof payload?.reasonCode === 'string' ? payload.reasonCode : '';
 
-  if (reasonCode === 'ROOM_BUSY') {
-    if (lang === 'ar') {
-      return `لا يمكن تغيير الحصة: القاعة ${room} محجوزة في هذا التوقيت${label ? ` (${label})` : ''}.`;
+  if (conflicts.length > 0) {
+    const lines = new Set<string>();
+    for (const c of conflicts) {
+      const code = typeof c.reasonCode === 'string' ? c.reasonCode : fallbackReasonCode;
+      const formatted = formatConflictEntry(
+        code,
+        {
+          room: c.roomCode ?? fallbackRoom,
+          teacher: c.teacherName ?? '',
+          group: c.groupCode ?? '',
+          label: c.conflictingLabel ?? '',
+        },
+        lang
+      );
+      lines.add(formatted ?? (typeof c.message === 'string' && c.message ? c.message : rawMessage));
     }
-    if (lang === 'en') {
-      return `Cannot move session: room ${room} is already booked${label ? ` (${label})` : ''}.`;
-    }
-    return `Impossible de déplacer : la salle ${room} est déjà occupée${label ? ` (${label})` : ''}.`;
+    return Array.from(lines).join('\n');
   }
 
-  if (reasonCode === 'TEACHER_BUSY') {
-    if (lang === 'ar') {
-      return `لا يمكن تغيير الحصة: الأستاذ ${teacher} لديه حصة أخرى في نفس التوقيت${label ? ` (${label})` : ''}.`;
-    }
-    if (lang === 'en') {
-      return `Cannot move session: ${teacher || 'the instructor'} is teaching another session at this slot${label ? ` (${label})` : ''}.`;
-    }
-    return `Impossible de déplacer : ${teacher || "l'enseignant"} a déjà un cours sur ce créneau${label ? ` (${label})` : ''}.`;
+  if (fallbackReasonCode) {
+    const single = formatConflictEntry(
+      fallbackReasonCode,
+      { room: fallbackRoom, teacher: '', group: '', label: '' },
+      lang
+    );
+    if (single) return single;
   }
 
-  if (reasonCode === 'SECTION_CM_HAS_GROUPS') {
+  if (fallbackReasonCode === 'MAINTENANCE' || /maintenance\s*\(r13\)/i.test(rawMessage)) {
     if (lang === 'ar') {
-      return `لا يمكن نقل المحاضرة (Cour) إلى هذا التوقيت لأن الشعبة لديها حصص تيدي أو تيبي مبرمجة فيه${label ? ` (${label})` : ''}.`;
+      return `القاعة (${fallbackRoom}) في حالة صيانة (R13) : الحجز غير ممكن.`;
     }
     if (lang === 'en') {
-      return `Cannot move Cour here: the section has TD/TP sessions scheduled at this slot${label ? ` (${label})` : ''}.`;
+      return `Room (${fallbackRoom}) is under maintenance (R13): booking refused.`;
     }
-    return `Impossible de placer un Cour ici : la section a déjà des séances TD/TP sur ce créneau${label ? ` (${label})` : ''}.`;
+    return `Salle (${fallbackRoom}) en maintenance (R13) : réservation impossible.`;
   }
 
-  if (reasonCode === 'SECTION_CM_BLOCKS_GROUP') {
-    if (lang === 'ar') {
-      return `لا يمكن نقل الحصة إلى هذا التوقيت لأن الشعبة لديها محاضرة (Cour) في نفس الوقت${label ? ` (${label})` : ''}.`;
-    }
-    if (lang === 'en') {
-      return `Cannot move session here: a section-wide Cour is scheduled at this slot${label ? ` (${label})` : ''}.`;
-    }
-    return `Impossible de déplacer ici : un Cour de la section occupe déjà ce créneau${label ? ` (${label})` : ''}.`;
-  }
-
-  if (reasonCode === 'GROUP_BUSY') {
-    if (lang === 'ar') {
-      return `لا يمكن تغيير الحصة: الفوج ${group} لديه حصة أخرى في نفس التوقيت${label ? ` (${label})` : ''}.`;
-    }
-    if (lang === 'en') {
-      return `Cannot move session: group ${group} already has a session at this slot${label ? ` (${label})` : ''}.`;
-    }
-    return `Impossible de déplacer : le groupe ${group} a déjà une séance sur ce créneau${label ? ` (${label})` : ''}.`;
-  }
-
-  if (reasonCode === 'MAINTENANCE' || /maintenance\s*\(r13\)/i.test(rawMessage)) {
-    if (lang === 'ar') {
-      return `لا يمكن تغيير الحصة: القاعة ${room} في حالة صيانة (R13) خلال هذا التوقيت.`;
-    }
-    if (lang === 'en') {
-      return `Cannot move session: room ${room} is under maintenance (R13) at this slot.`;
-    }
-    return `Impossible de déplacer : salle ${room} en maintenance (R13) sur ce créneau.`;
-  }
-
-  if (reasonCode === 'EDT_LOCKED' || /verrouillé/i.test(rawMessage)) {
+  if (fallbackReasonCode === 'EDT_LOCKED' || /verrouillé/i.test(rawMessage)) {
     if (lang === 'ar') {
       return 'لا يمكن تعديل الحصص لأن هذا الجدول منشور ومقفل.';
     }
@@ -617,16 +711,16 @@ export function formatRoomStatusBanner(
   if (payload.statut === 'MAINTENANCE') {
     if (lang === 'ar') {
       return payload.disabledSeancesCount > 0
-        ? `تم وضع القاعة ${payload.code} تحت الصيانة — تم تعطيل ${payload.disabledSeancesCount} حصة وإشعار الأستاذ والتلاميذ.`
+        ? `تم وضع القاعة ${payload.code} تحت الصيانة — تم تعطيل ${payload.disabledSeancesCount} حصة مؤقتاً (بقيت في الجدول وقابلة للتعديل من القسم).`
         : `تم وضع القاعة ${payload.code} تحت الصيانة وهي الآن غير متاحة.`;
     }
     if (lang === 'en') {
       return payload.disabledSeancesCount > 0
-        ? `Room ${payload.code} set to maintenance — ${payload.disabledSeancesCount} session(s) cancelled and instructor/students notified.`
+        ? `Room ${payload.code} set to maintenance — ${payload.disabledSeancesCount} session(s) disabled (kept on timetable & editable by department).`
         : `Room ${payload.code} is now under maintenance and unavailable.`;
     }
     return payload.disabledSeancesCount > 0
-      ? `Salle ${payload.code} mise en maintenance — ${payload.disabledSeancesCount} séance(s) annulée(s), enseignant et étudiants notifiés.`
+      ? `Salle ${payload.code} mise en maintenance — ${payload.disabledSeancesCount} séance(s) désactivée(s) (conservées et modifiables par le département).`
       : `Salle ${payload.code} mise en maintenance et indisponible.`;
   }
 

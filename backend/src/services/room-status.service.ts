@@ -1,10 +1,10 @@
 import crypto from 'node:crypto';
 import { supabaseAdmin } from '../../config/supabase.js';
-import store, { findRoomByCode, isSupabaseActive } from '../data/store.js';
+import store, { ROLES, findRoomByCode, isSupabaseActive } from '../data/store.js';
 import type { Notification, Salle, SalleStatut } from '../types/domain.js';
 import { logAudit } from './audit.service.js';
 import { loadTimetableContext } from './timetable-data.service.js';
-import { getSeanceRecipientStudentIds } from './timetable-scope.service.js';
+import { getSeanceEdtId, getSeanceRecipientStudentIds } from './timetable-scope.service.js';
 
 export interface UpdateRoomStatusResult {
   ok: true;
@@ -91,7 +91,6 @@ export async function updateRoomStatusAndHandleMaintenance(params: {
         const { error: sErr } = await supabaseAdmin
           .from('seances')
           .update({
-            statut: 'ANNULEE',
             qr_actif: false,
             motif_annulation: reason,
           })
@@ -100,12 +99,6 @@ export async function updateRoomStatusAndHandleMaintenance(params: {
         if (sErr) {
           return { ok: false, status: 500, error: sErr.message };
         }
-
-        await supabaseAdmin
-          .from('seance_occurrences')
-          .update({ statut: 'ANNULEE', motif_annulation: reason })
-          .in('seance_id', affectedIds)
-          .in('statut', ['PLANIFIEE', 'RATTRAPAGE']);
 
         await supabaseAdmin
           .from('sessions_qr')
@@ -117,16 +110,9 @@ export async function updateRoomStatusAndHandleMaintenance(params: {
       const affectedIdSet = new Set(affectedIds);
       for (const ms of store.seances) {
         if (affectedIdSet.has(ms.id)) {
-          ms.statut = 'ANNULEE';
           ms.qr_actif = false;
           ms.motif_annulation = reason;
           ms.updated_at = now;
-        }
-      }
-      for (const occ of store.seance_occurrences) {
-        if (affectedIdSet.has(occ.seance_id) && occ.statut !== 'EFFECTUEE') {
-          occ.statut = 'ANNULEE';
-          occ.motif_annulation = reason;
         }
       }
       for (const qr of store.sessions_qr) {
@@ -136,10 +122,11 @@ export async function updateRoomStatusAndHandleMaintenance(params: {
         }
       }
 
-      // Build notifications for every affected teacher & enrolled students
+      // Build notifications for every affected teacher, enrolled students, and department head (N1)
       const notifRows: Notification[] = [];
       const seenTeacherKeys = new Set<string>();
       const seenStudentKeys = new Set<string>();
+      const seenChefKeys = new Set<string>();
 
       for (const seance of affectedSeances) {
         const mod = ctx.maps.modules.get(seance.module_id);
@@ -148,8 +135,8 @@ export async function updateRoomStatusAndHandleMaintenance(params: {
         const grp = seance.groupe_id ? ctx.maps.groupes.get(seance.groupe_id) : undefined;
         const targetText = grp?.code ?? ctx.maps.sections.get(seance.section_id)?.code ?? '';
 
-        const title = `تعطيل حصة — صيانة القاعة ${normCode}`;
-        const message = `تم تعطيل حصة ${modLabel}${targetText ? ` (${targetText})` : ''} يوم ${slotText} لأن القاعة ${normCode} أصبحت تحت الصيانة.`;
+        const title = `تعليق حصة مؤقتاً — صيانة القاعة ${normCode}`;
+        const message = `تم تعطيل حصة ${modLabel}${targetText ? ` (${targetText})` : ''} يوم ${slotText} مؤقتاً لأن القاعة ${normCode} تحت الصيانة (تبقى محفوظة في الجدول وقابلة للتعديل من القسم).`;
 
         const teacherKey = `${seance.enseignant_id}:${seance.id}`;
         if (seance.enseignant_id && !seenTeacherKeys.has(teacherKey)) {
@@ -192,6 +179,35 @@ export async function updateRoomStatusAndHandleMaintenance(params: {
             created_at: now,
           });
         }
+
+        const edtId = getSeanceEdtId(seance);
+        const edt = edtId ? ctx.maps.edts.get(edtId) : undefined;
+        const deptId = edt?.departement_id ?? ctx.maps.sections.get(seance.section_id)?.departement_id;
+        const deptChefs = ctx.utilisateurs.filter(
+          (u) =>
+            u.role === ROLES.N1_CHEF_DEPT &&
+            (!deptId || u.departement_id === deptId) &&
+            u.id !== params.actorId
+        );
+        for (const chef of deptChefs) {
+          const chefKey = `${chef.id}:${seance.id}`;
+          if (seenChefKeys.has(chefKey)) continue;
+          seenChefKeys.add(chefKey);
+          notifRows.push({
+            id: crypto.randomUUID(),
+            destinataire_id: chef.id,
+            titre: title,
+            message: `القاعة ${normCode} تحت الصيانة : الحصة ${modLabel}${targetText ? ` (${targetText})` : ''} (${slotText}) معطلة وقابلة لتغيير القاعة أو التوقيت.`,
+            type: 'MAINTENANCE',
+            severite: 'URGENT',
+            lu: false,
+            lue: false,
+            lien_action: '/portal?tab=timetable',
+            metadata: { salle_code: normCode, seance_id: seance.id, role_cible: 'N1_CHEF_DEPT' },
+            lue_a: null,
+            created_at: now,
+          });
+        }
       }
 
       if (notifRows.length > 0) {
@@ -212,6 +228,28 @@ export async function updateRoomStatusAndHandleMaintenance(params: {
           );
         } else {
           store.notifications.push(...notifRows);
+        }
+      }
+    }
+  } else if (params.nextStatus === 'DISPONIBLE') {
+    const ctx = await loadTimetableContext();
+    const affectedIds = ctx.seances
+      .filter((s) => s.statut !== 'ANNULEE' && (s.salle_code ?? '').trim().toUpperCase() === normCode)
+      .map((s) => s.id);
+
+    if (affectedIds.length > 0) {
+      if (isSupabaseActive() && supabaseAdmin) {
+        await supabaseAdmin
+          .from('seances')
+          .update({ motif_annulation: null })
+          .in('id', affectedIds);
+      }
+
+      const affectedIdSet = new Set(affectedIds);
+      for (const ms of store.seances) {
+        if (affectedIdSet.has(ms.id)) {
+          ms.motif_annulation = null;
+          ms.updated_at = now;
         }
       }
     }

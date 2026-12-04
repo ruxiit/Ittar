@@ -23,7 +23,7 @@ export const ROLE_ALLOWED_TABS: Record<CanonicalRole, PortalTabId[]> = {
   N1_CHEF_DEPT: ['timetable', 'attendance', 'resources', 'progres', 'audit'],
   A2_ENSEIGNANT: ['timetable', 'attendance', 'resources'],
   A1_ETUDIANT: ['timetable', 'attendance', 'resources', 'progres'],
-  A3_ATS: ['timetable', 'attendance', 'progres', 'audit'],
+  A3_ATS: ['timetable'],
   N2_DOYEN: ['audit', 'progres', 'timetable'],
   N3_RECTORAT: ['audit', 'progres', 'timetable'],
 };
