@@ -138,10 +138,36 @@ function normalizeStatutForDisplay(statut: Justificatif['statut']): 'EN_ATTENTE'
   return 'EN_ATTENTE';
 }
 
-function enrichJustificatif(item: Justificatif) {
-  const student = store.utilisateurs.find((u) => u.id === item.etudiant_id);
+interface EnrichContext {
+  userMap: Map<string, Utilisateur>;
+  presenceMap: Map<string, Presence>;
+  seanceMap: Map<string, Seance>;
+  moduleMap: Map<string, Module>;
+}
+
+async function buildEnrichContext(): Promise<EnrichContext> {
+  const [usersList, presencesList, seancesList, modulesList] = await Promise.all([
+    loadUsers(),
+    loadPresences(),
+    loadSeances(),
+    loadModules(),
+  ]);
+  return {
+    userMap: new Map(usersList.map((u) => [u.id, u])),
+    presenceMap: new Map(presencesList.map((p) => [p.id, p])),
+    seanceMap: new Map(seancesList.map((s) => [s.id, s])),
+    moduleMap: new Map(modulesList.map((m) => [m.id, m])),
+  };
+}
+
+function enrichJustificatif(item: Justificatif, ctx?: EnrichContext) {
+  const student = ctx
+    ? ctx.userMap.get(item.etudiant_id)
+    : store.utilisateurs.find((u) => u.id === item.etudiant_id);
   const reviewer = item.traite_par
-    ? store.utilisateurs.find((u) => u.id === item.traite_par)
+    ? ctx
+      ? ctx.userMap.get(item.traite_par)
+      : store.utilisateurs.find((u) => u.id === item.traite_par)
     : undefined;
   const presence = item.presence_id
     ? store.presences.find((p) => p.id === item.presence_id)
@@ -177,11 +203,11 @@ function enrichJustificatif(item: Justificatif) {
           ? ('completed' as const)
           : ('rejected' as const),
       date: isPending ? null : reviewedAt,
-      actor: reviewer?.nom_complet ?? null,
+      actor: null,
     },
     {
       step: 'CLOTURE',
-      label: "Mise à jour taux d'absence",
+      label: "Mise à jour compteurs d'absence",
       status: isPending ? ('upcoming' as const) : ('completed' as const),
       date: isPending ? null : reviewedAt,
     },

@@ -1,0 +1,248 @@
+'use client';
+
+import React, { useState } from 'react';
+import { AlertTriangle, CalendarPlus, CheckCircle2, Radar, ShieldCheck } from 'lucide-react';
+import { apiRequest } from '@/lib/api';
+import { useLanguage } from '@/i18n/LanguageProvider';
+import type { Lang } from '@/i18n/dictionaries';
+import { StatusBadge } from '@/components/ui/StatusBadge';
+import type { SeanceItem, TeacherAbsenceAlertItem } from './types';
+
+interface TeacherAbsenceAlertsCardProps {
+  absences: TeacherAbsenceAlertItem[];
+  seances: SeanceItem[];
+  isN1: boolean;
+  isTeacher: boolean;
+  onUpdated: () => void;
+  onRequestRattrapage: (seance: SeanceItem) => void;
+  onError: (err: unknown) => void;
+}
+
+const COPY: Record<
+  Lang,
+  {
+    title: string;
+    subtitle: string;
+    scanBtn: string;
+    scanningBtn: string;
+    emptyState: string;
+    statusSignale: string;
+    statusRattrapage: string;
+    statusJustifie: string;
+    statusCloture: string;
+    justifyBtn: string;
+    closeBtn: string;
+    requestMakeupBtn: string;
+  }
+> = {
+  ar: {
+    title: 'الكشف التلقائي لغيابات الأساتذة',
+    subtitle:
+      'يرصد النظام تلقائياً أي حصة منشورة انتهى توقيتها دون بدء QR أو تسجيل حضور أو طلب استدراك.',
+    scanBtn: 'فحص الحصص الآن',
+    scanningBtn: 'جاري الفحص...',
+    emptyState: 'المراقبة التلقائية نشطة — لا توجد حصص فائتة غير مبررة حالياً.',
+    statusSignale: 'غياب مرصود تلقائياً',
+    statusRattrapage: 'تم طلب استدراك',
+    statusJustifie: 'غياب مبرّر',
+    statusCloture: 'مُغلق',
+    justifyBtn: 'تبرير',
+    closeBtn: 'إغلاق',
+    requestMakeupBtn: 'طلب استدراك / تعويض',
+  },
+  fr: {
+    title: 'Détection automatique des absences enseignants',
+    subtitle:
+      'Détecte automatiquement les séances terminées sans session QR, sans présence ni demande de rattrapage.',
+    scanBtn: 'Analyser maintenant',
+    scanningBtn: 'Analyse...',
+    emptyState: 'Surveillance automatique active — aucune séance manquée non justifiée.',
+    statusSignale: 'Absence détectée',
+    statusRattrapage: 'Rattrapage demandé',
+    statusJustifie: 'Justifiée',
+    statusCloture: 'Clôturée',
+    justifyBtn: 'Justifier',
+    closeBtn: 'Clôturer',
+    requestMakeupBtn: 'Demander rattrapage',
+  },
+  en: {
+    title: 'Automatic Teacher Absence Detection',
+    subtitle:
+      'Automatically flags elapsed sessions with no QR session, no attendance call, and no makeup request.',
+    scanBtn: 'Scan Now',
+    scanningBtn: 'Scanning...',
+    emptyState: 'Auto-monitoring active — no unaddressed missed sessions detected.',
+    statusSignale: 'Auto-Detected',
+    statusRattrapage: 'Makeup Requested',
+    statusJustifie: 'Justified',
+    statusCloture: 'Closed',
+    justifyBtn: 'Justify',
+    closeBtn: 'Close',
+    requestMakeupBtn: 'Request Makeup',
+  },
+};
+
+export function TeacherAbsenceAlertsCard({
+  absences,
+  seances,
+  isN1,
+  isTeacher,
+  onUpdated,
+  onRequestRattrapage,
+  onError,
+}: TeacherAbsenceAlertsCardProps) {
+  const { lang } = useLanguage();
+  const c = COPY[lang];
+  const [scanning, setScanning] = useState(false);
+  const [busyOccId, setBusyOccId] = useState<string | null>(null);
+
+  const handleScan = async () => {
+    setScanning(true);
+    try {
+      await apiRequest('/rattrapages/teacher-absences/scan', {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      onUpdated();
+    } catch (err) {
+      onError(err);
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  const handleResolve = async (occurrenceId: string, statut: 'JUSTIFIE' | 'CLOTURE') => {
+    setBusyOccId(occurrenceId);
+    try {
+      await apiRequest(
+        `/rattrapages/teacher-absences/${encodeURIComponent(occurrenceId)}/resolve`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ statut }),
+        }
+      );
+      onUpdated();
+    } catch (err) {
+      onError(err);
+    } finally {
+      setBusyOccId(null);
+    }
+  };
+
+  const statusBadge = (statut: string) => {
+    if (statut === 'JUSTIFIE') return { variant: 'green' as const, label: c.statusJustifie };
+    if (statut === 'CLOTURE') return { variant: 'green' as const, label: c.statusCloture };
+    if (statut === 'RATTRAPAGE_DEMANDE') {
+      return { variant: 'orange' as const, label: c.statusRattrapage };
+    }
+    return { variant: 'red' as const, label: c.statusSignale };
+  };
+
+  return (
+    <div className="space-y-3 rounded-3xl border border-[#E5E5EA] bg-[#FBFBFD] p-4 print:hidden">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0">
+          <div className="flex items-center gap-1.5">
+            <Radar className="h-4 w-4 shrink-0 text-[#00752E]" />
+            <h3 className="text-xs font-bold text-[#1D1D1F]">{c.title}</h3>
+          </div>
+          <p className="mt-0.5 text-[11px] text-[#6E6E73]">{c.subtitle}</p>
+        </div>
+
+        <button
+          type="button"
+          disabled={scanning}
+          onClick={() => void handleScan()}
+          className="inline-flex items-center gap-1.5 rounded-full border border-[#E5E5EA] bg-white px-3 py-1.5 text-[11px] font-semibold text-[#1D1D1F] hover:border-[#00752E]/40 hover:text-[#00752E] disabled:opacity-50 cursor-pointer"
+        >
+          <Radar className={`h-3.5 w-3.5 ${scanning ? 'animate-spin text-[#00752E]' : ''}`} />
+          <span>{scanning ? c.scanningBtn : c.scanBtn}</span>
+        </button>
+      </div>
+
+      {absences.length === 0 ? (
+        <div className="flex items-center gap-2 rounded-2xl border border-[#E5E5EA] bg-white px-3.5 py-2.5 text-[11px] text-[#6E6E73]">
+          <ShieldCheck className="h-4 w-4 shrink-0 text-[#00752E]" />
+          <span>{c.emptyState}</span>
+        </div>
+      ) : (
+        <div className="space-y-2">
+          {absences.map((ab) => {
+            const badge = statusBadge(ab.statut);
+            const matchedSeance = seances.find((s) => s.id === ab.seance_id) ?? null;
+            const isBusy = busyOccId === ab.occurrence_id;
+            const isOpen = ab.statut === 'SIGNALE' || ab.statut === 'RATTRAPAGE_DEMANDE';
+
+            return (
+              <div
+                key={ab.id}
+                className="flex flex-col justify-between gap-3 rounded-2xl border border-[#E5E5EA] bg-white p-3 sm:flex-row sm:items-center"
+              >
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <StatusBadge variant={badge.variant}>{badge.label}</StatusBadge>
+                    <span className="font-mono text-xs font-bold text-[#1D1D1F]">
+                      {ab.module_code} ({ab.seance_type})
+                    </span>
+                    <span className="text-xs font-medium text-[#1D1D1F]">
+                      {ab.enseignant_nom}
+                    </span>
+                    {ab.groupe_code && (
+                      <span className="rounded-md bg-[#F5F5F7] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#6E6E73]">
+                        {ab.groupe_code}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#6E6E73]">
+                    <AlertTriangle className="h-3 w-3 text-[#D97706]" />
+                    <span className="font-mono">
+                      {ab.date_seance} · {ab.creneau_horaire} · {ab.salle_code}
+                    </span>
+                    {ab.motif_resolution && (
+                      <span className="text-[#1D1D1F]">· {ab.motif_resolution}</span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                  {isTeacher && ab.statut === 'SIGNALE' && matchedSeance && (
+                    <button
+                      type="button"
+                      onClick={() => onRequestRattrapage(matchedSeance)}
+                      className="inline-flex items-center gap-1 rounded-full bg-[#00752E] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#005C24] cursor-pointer"
+                    >
+                      <CalendarPlus className="h-3.5 w-3.5" />
+                      <span>{c.requestMakeupBtn}</span>
+                    </button>
+                  )}
+
+                  {isN1 && isOpen && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleResolve(ab.occurrence_id, 'JUSTIFIE')}
+                        className="inline-flex items-center gap-1 rounded-full border border-[#00752E]/30 bg-[#EAF6EE] px-3 py-1.5 text-[11px] font-semibold text-[#00752E] hover:bg-[#00752E] hover:text-white disabled:opacity-50 cursor-pointer"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        <span>{c.justifyBtn}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleResolve(ab.occurrence_id, 'CLOTURE')}
+                        className="inline-flex items-center gap-1 rounded-full border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-1.5 text-[11px] font-semibold text-[#6E6E73] hover:text-[#1D1D1F] disabled:opacity-50 cursor-pointer"
+                      >
+                        <span>{c.closeBtn}</span>
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

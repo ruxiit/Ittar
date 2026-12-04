@@ -217,7 +217,7 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
     kpiRooms: 'إشغال القاعات',
     kpiPendingW4: 'طلبات معلقة',
     printUniName: 'جامعة باجي مختار – عنابة · Université Badji Mokhtar – Annaba',
-    printFacultyPrefix: 'كلية العلوم الهندسية',
+    printFacultyPrefix: 'كلية التكنولوجيا',
     printDocTitle: 'جدول التوقيت الأسبوعي الرسمي',
     printSectionLabel: 'الشعبة',
     printSemesterLabel: 'السداسي',
@@ -345,7 +345,7 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
     kpiRooms: 'Salles utilisées',
     kpiPendingW4: 'Rattrapages en attente',
     printUniName: 'Université Badji Mokhtar – Annaba · جامعة باجي مختار – عنابة',
-    printFacultyPrefix: "Faculté des Sciences de l'Ingénieur",
+    printFacultyPrefix: 'Faculté de Technologie',
     printDocTitle: 'Emploi du temps officiel',
     printSectionLabel: 'Section',
     printSemesterLabel: 'Semestre',
@@ -473,7 +473,7 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
     kpiRooms: 'Room utilization',
     kpiPendingW4: 'Pending requests',
     printUniName: 'Université Badji Mokhtar – Annaba · جامعة باجي مختار – عنابة',
-    printFacultyPrefix: 'Faculty of Engineering Sciences',
+    printFacultyPrefix: 'Faculty of Technology',
     printDocTitle: 'Official Weekly Timetable',
     printSectionLabel: 'Section',
     printSemesterLabel: 'Semester',
@@ -665,4 +665,42 @@ export function formatRoomStatusBanner(
     return `Room ${payload.code} is available again.`;
   }
   return `Salle ${payload.code} à nouveau disponible.`;
+}
+
+const UBMA_DEPT_PRINT_LABELS: Record<
+  'INFO' | 'MATH',
+  Record<Lang, { faculty: string; department: string }>
+> = {
+  INFO: {
+    ar: { faculty: 'كلية التكنولوجيا', department: 'قسم الإعلام الآلي' },
+    fr: { faculty: 'Faculté de Technologie', department: "Département d'Informatique" },
+    en: { faculty: 'Faculty of Technology', department: 'Department of Computer Science' },
+  },
+  MATH: {
+    ar: { faculty: 'كلية العلوم', department: 'قسم الرياضيات' },
+    fr: { faculty: 'Faculté des Sciences', department: 'Département de Mathématiques' },
+    en: { faculty: 'Faculty of Sciences', department: 'Department of Mathematics' },
+  },
+};
+
+export function formatPrintFacultyAndDepartment(
+  lang: Lang,
+  departementNom?: string | null,
+  departementCode?: string | null
+): string {
+  const code = (departementCode ?? '').trim().toUpperCase();
+  const nom = (departementNom ?? '').trim();
+
+  if (code === 'MATH' || /math/i.test(nom)) {
+    const entry = UBMA_DEPT_PRINT_LABELS.MATH[lang];
+    return `${entry.faculty} · ${entry.department}`;
+  }
+
+  if (code === 'INFO' || /info/i.test(nom)) {
+    const entry = UBMA_DEPT_PRINT_LABELS.INFO[lang];
+    return `${entry.faculty} · ${entry.department}`;
+  }
+
+  const fallbackFaculty = M1_LABELS[lang].printFacultyPrefix;
+  return nom ? `${fallbackFaculty} · ${nom}` : fallbackFaculty;
 }

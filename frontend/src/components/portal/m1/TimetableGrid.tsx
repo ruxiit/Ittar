@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowLeftRight, Check, Plus, X } from 'lucide-react';
+import { ArrowLeftRight, Check, Pencil, Plus, Wrench, X } from 'lucide-react';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import type { M1Labels } from './labels';
 import { WORKING_DAYS } from './labels';
@@ -16,6 +16,7 @@ interface TimetableGridProps {
   meta?: EdtMetaResponse | null;
   labels: M1Labels;
   editable: boolean;
+  isDepartmentHead?: boolean;
   isTeacher: boolean;
   mutatingId: string | null;
   pendingRattrapages?: DemandeRattrapageItem[];
@@ -25,6 +26,7 @@ interface TimetableGridProps {
   onCellAdd: (day: string, slot: string) => void;
   onCancelSeance: (seanceId: string) => void;
   onRequestRattrapage?: (seance: SeanceItem) => void;
+  onOpenAttendance?: (seance: SeanceItem) => void;
   onMoveSeance?: (seanceId: string, day: string, slot: string) => void;
   onSwapSeances?: (sourceId: string, targetId: string) => void;
   onSeanceUpdated?: (updated: SeanceItem, warning?: string | null) => void;
@@ -38,6 +40,24 @@ type ExpandedItem =
 
 function normalizeSlot(slot: string): string {
   return slot.replace(/\s+/g, '');
+}
+
+const SURNAME_PREFIXES = new Set(['ben', 'bin', 'el', 'al', 'bou', 'بن', 'بو', 'ال']);
+
+function formatShortTeacherName(name?: string | null): string {
+  if (!name) return '';
+  const cleaned = name
+    .trim()
+    .replace(/^(?:Prof\.|Pr\.|Dr\.|M\.|Mme\.?|Mr\.|أ\.|د\.)\s*/i, '')
+    .trim();
+  if (!cleaned) return '';
+  const parts = cleaned.split(/\s+/).filter(Boolean);
+  if (parts.length <= 1) return parts[0] ?? '';
+  const penultimate = parts[parts.length - 2].toLowerCase();
+  if (SURNAME_PREFIXES.has(penultimate)) {
+    return `${parts[parts.length - 2]} ${parts[parts.length - 1]}`;
+  }
+  return parts[parts.length - 1];
 }
 
 function getTypeStyle(type: string): { card: string; pill: string } {
@@ -67,6 +87,7 @@ export function TimetableGrid({
   meta = null,
   labels,
   editable,
+  isDepartmentHead = false,
   isTeacher,
   mutatingId,
   pendingRattrapages = [],
@@ -76,6 +97,7 @@ export function TimetableGrid({
   onCellAdd,
   onCancelSeance,
   onRequestRattrapage,
+  onOpenAttendance,
   onMoveSeance,
   onSwapSeances,
   onSeanceUpdated,
@@ -86,8 +108,108 @@ export function TimetableGrid({
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dropTargetCell, setDropTargetCell] = useState<string | null>(null);
   const [dropTargetCardId, setDropTargetCardId] = useState<string | null>(null);
+  const tableScrollRef = useRef<HTMLDivElement | null>(null);
+  const dragPointerRef = useRef<{ x: number; y: number } | null>(null);
 
   const draggedSeance = draggingId ? seances.find((x) => x.id === draggingId) : undefined;
+
+  // Auto-scroll viewport vertically (and grid horizontally) while dragging a session near edges
+  useEffect(() => {
+    if (!draggingId) {
+      dragPointerRef.current = null;
+      return;
+    }
+
+    let rafId = 0;
+    let lastTime = performance.now();
+    let carryX = 0;
+    let carryY = 0;
+
+    const handleDragOver = (e: DragEvent) => {
+      if (e.clientX === 0 && e.clientY === 0 && e.screenX === 0 && e.screenY === 0) return;
+      dragPointerRef.current = { x: e.clientX, y: e.clientY };
+    };
+
+    const clearPointer = () => {
+      dragPointerRef.current = null;
+    };
+
+    const computeEdgeVelocity = (distFromEdge: number, edgeSize: number, direction: -1 | 1) => {
+      const ratio = Math.min(1, Math.max(0, (edgeSize - distFromEdge) / edgeSize));
+      const speedPxPerSec = 240 + ratio * ratio * 860;
+      return direction * speedPxPerSec;
+    };
+
+    const step = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0, (now - lastTime) / 1000));
+      lastTime = now;
+
+      const ptr = dragPointerRef.current;
+      if (ptr) {
+        const vh = window.innerHeight;
+        const edgeY = Math.min(130, Math.floor(vh * 0.24));
+        let vy = 0;
+
+        if (ptr.y < edgeY) {
+          vy = computeEdgeVelocity(Math.max(0, ptr.y), edgeY, -1);
+        } else if (ptr.y > vh - edgeY) {
+          vy = computeEdgeVelocity(Math.max(0, vh - ptr.y), edgeY, 1);
+        }
+
+        if (vy !== 0) {
+          carryY += vy * dt;
+          const stepY = Math.trunc(carryY);
+          if (stepY !== 0) {
+            carryY -= stepY;
+            window.scrollBy({ top: stepY, behavior: 'instant' as ScrollBehavior });
+          }
+        } else {
+          carryY = 0;
+        }
+
+        const tableEl = tableScrollRef.current;
+        if (tableEl && tableEl.scrollWidth > tableEl.clientWidth) {
+          const rect = tableEl.getBoundingClientRect();
+          if (ptr.y >= rect.top - 40 && ptr.y <= rect.bottom + 40) {
+            const edgeX = Math.min(90, Math.floor(rect.width * 0.18));
+            let vx = 0;
+            if (ptr.x >= rect.left && ptr.x < rect.left + edgeX) {
+              vx = computeEdgeVelocity(ptr.x - rect.left, edgeX, -1);
+            } else if (ptr.x <= rect.right && ptr.x > rect.right - edgeX) {
+              vx = computeEdgeVelocity(rect.right - ptr.x, edgeX, 1);
+            }
+
+            if (vx !== 0) {
+              carryX += vx * dt;
+              const stepX = Math.trunc(carryX);
+              if (stepX !== 0) {
+                carryX -= stepX;
+                tableEl.scrollLeft += stepX;
+              }
+            } else {
+              carryX = 0;
+            }
+          }
+        }
+      }
+
+      rafId = window.requestAnimationFrame(step);
+    };
+
+    window.addEventListener('dragover', handleDragOver, { capture: true });
+    window.addEventListener('dragend', clearPointer, { capture: true });
+    window.addEventListener('drop', clearPointer, { capture: true });
+    window.addEventListener('blur', clearPointer);
+    rafId = window.requestAnimationFrame(step);
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener('dragover', handleDragOver, { capture: true });
+      window.removeEventListener('dragend', clearPointer, { capture: true });
+      window.removeEventListener('drop', clearPointer, { capture: true });
+      window.removeEventListener('blur', clearPointer);
+    };
+  }, [draggingId]);
 
   useEffect(() => {
     if (!expanded) return;
@@ -165,15 +287,17 @@ export function TimetableGrid({
     const canSwapHere = Boolean(
       editable && draggingId && draggingId !== s.id && !sameSlotAsDragged
     );
+    const shortTeacher = formatShortTeacherName(s.enseignant_nom);
+    const isMaintenanceDisabled = Boolean(s.room_maintenance_disabled);
 
     return (
       <div
         key={s.id}
         role="button"
         tabIndex={0}
-        draggable={editable && mutatingId !== s.id}
+        draggable={editable && !isMaintenanceDisabled && mutatingId !== s.id}
         onDragStart={(e) => {
-          if (!editable) return;
+          if (!editable || isMaintenanceDisabled) return;
           e.dataTransfer.effectAllowed = 'move';
           e.dataTransfer.setData('text/plain', s.id);
           setDraggingId(s.id);
@@ -216,49 +340,130 @@ export function TimetableGrid({
             setExpanded({ kind: 'seance', item: s });
           }
         }}
-        className={`group relative flex flex-col justify-between rounded-xl border px-2.5 py-2 transition-all ${
-          isCm ? 'flex-1' : ''
+        className={`group relative flex min-w-0 max-w-full flex-col justify-between rounded-xl border px-2.5 py-2 transition-all print:overflow-hidden ${
+          isCm
+            ? 'flex-1 print:rounded-md print:px-1.5 print:py-1 print:shadow-none'
+            : 'print:flex-row print:items-start print:gap-1 print:rounded-md print:px-1.5 print:py-[3px] print:shadow-none'
         } ${
-          editable ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
+          editable && !isMaintenanceDisabled ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
         } ${
           isDragging
             ? 'scale-[0.98] opacity-40'
             : isSwapTarget
               ? 'scale-[1.02] border-[#0284C7] bg-[#EFF6FF] ring-2 ring-[#0284C7]/60 shadow-md'
-              : `${style.card} hover:-translate-y-0.5 hover:shadow-sm`
+              : isMaintenanceDisabled
+                ? `border-dashed border-[#D97706]/60 bg-[#F9FAFB] opacity-80 ${
+                    isDepartmentHead ? 'hover:border-[#00752E] hover:opacity-100' : ''
+                  }`
+                : `${style.card} hover:-translate-y-0.5 hover:shadow-sm`
         }`}
       >
-        <div className="flex items-center justify-between gap-1.5">
-          <span className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-bold ${style.pill}`}>
-            {typeLabel}
-          </span>
-          {isSwapTarget ? (
-            <span className="inline-flex items-center gap-0.5 rounded-md bg-[#0284C7] px-1.5 py-0.5 text-[9px] font-bold text-white">
-              <ArrowLeftRight className="h-2.5 w-2.5" />
-              <span>{labels.swapHint}</span>
+        <div className="flex flex-1 flex-col justify-between print:hidden">
+          <div className="flex items-center justify-between gap-1">
+            <div className="flex min-w-0 items-center gap-1">
+              <span className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-bold ${style.pill}`}>
+                {typeLabel}
+              </span>
+              {isMaintenanceDisabled && (
+                <span
+                  title={labels.disabledMaintenanceBadge}
+                  className="inline-flex min-w-0 items-center gap-0.5 truncate rounded bg-[#FEF3C7] px-1 py-0.5 text-[9px] font-bold text-[#92400E]"
+                >
+                  <Wrench className="h-2.5 w-2.5 shrink-0" />
+                  <span className="truncate">{labels.disabledMaintenanceBadge}</span>
+                </span>
+              )}
+            </div>
+            {isSwapTarget ? (
+              <span className="inline-flex items-center gap-0.5 rounded-md bg-[#0284C7] px-1.5 py-0.5 text-[9px] font-bold text-white">
+                <ArrowLeftRight className="h-2.5 w-2.5" />
+                <span>{labels.swapHint}</span>
+              </span>
+            ) : (
+              <div className="flex shrink-0 items-center gap-1">
+                {groupLabel && (
+                  <span className="truncate font-mono text-[10px] font-bold text-[#1D1D1F]">
+                    {groupLabel}
+                  </span>
+                )}
+                {isMaintenanceDisabled && isDepartmentHead && (
+                  <Pencil className="h-2.5 w-2.5 text-[#00752E]" />
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="mt-1.5 truncate text-xs font-bold text-[#1D1D1F]">
+            {s.module_nom ?? s.module_code}
+          </div>
+
+          <div className="mt-1 flex items-center justify-between gap-1.5 text-[10px] text-[#6E6E73]">
+            <span className="truncate">{s.enseignant_nom}</span>
+            <span
+              className={`shrink-0 font-mono font-semibold ${
+                isMaintenanceDisabled ? 'line-through text-[#B45309]' : 'text-[#1D1D1F]'
+              }`}
+            >
+              {s.salle_code}
             </span>
-          ) : (
-            groupLabel && (
-              <span className="truncate font-mono text-[10px] font-bold text-[#1D1D1F]">
+          </div>
+        </div>
+
+        {!isCm ? (
+          <div className="hidden w-full min-w-0 flex-wrap items-center gap-x-1 gap-y-[2px] text-[7.5px] leading-[1.25] print:flex">
+            <span className={`shrink-0 rounded px-1 py-[1px] text-[6.5px] font-bold leading-none ${style.pill}`}>
+              {typeKey}
+            </span>
+            {groupLabel && (
+              <span className="shrink-0 font-mono text-[7.5px] font-bold text-[#1D1D1F]">
                 {groupLabel}
               </span>
-            )
-          )}
-          {s.statut === 'RATTRAPAGE' && s.date_seance && (
-            <span className="shrink-0 rounded-md bg-[#FEF3C7] px-1 py-0.5 font-mono text-[9px] font-bold text-[#92400E]">
-              {s.date_seance.slice(5)}
+            )}
+            {(s.module_code || s.module_nom) && (
+              <span className="shrink-0 font-mono text-[7px] font-semibold text-[#3F3F46]">
+                {s.module_code ?? s.module_nom}
+              </span>
+            )}
+            {shortTeacher && (
+              <span className="min-w-0 max-w-full break-words font-medium text-[#52525B]">
+                {shortTeacher}
+              </span>
+            )}
+            <span
+              className={`shrink-0 whitespace-nowrap font-mono text-[7px] font-bold ${
+                isMaintenanceDisabled ? 'line-through text-[#B45309]' : 'text-[#1D1D1F]'
+              }`}
+            >
+              {s.salle_code}
             </span>
-          )}
-        </div>
-
-        <div className="mt-1.5 truncate text-xs font-bold text-[#1D1D1F]">
-          {s.module_nom ?? s.module_code}
-        </div>
-
-        <div className="mt-1 flex items-center justify-between gap-1.5 text-[10px] text-[#6E6E73]">
-          <span className="truncate">{s.enseignant_nom}</span>
-          <span className="shrink-0 font-mono font-semibold text-[#1D1D1F]">{s.salle_code}</span>
-        </div>
+          </div>
+        ) : (
+          <div className="hidden w-full min-w-0 flex-col gap-0.5 text-[8px] leading-tight print:flex">
+            <div className="flex flex-wrap items-center justify-between gap-1">
+              <span className={`shrink-0 rounded px-1 py-[1px] text-[6.5px] font-bold leading-none ${style.pill}`}>
+                {typeLabel}
+              </span>
+              {s.module_code && s.module_nom && (
+                <span className="shrink-0 font-mono text-[7px] font-semibold text-[#52525B]">
+                  {s.module_code}
+                </span>
+              )}
+            </div>
+            <div className="whitespace-normal break-words font-bold leading-[1.2] text-[#1D1D1F]">
+              {s.module_nom ?? s.module_code}
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-x-1 gap-y-[1px] text-[7.5px] text-[#52525B]">
+              <span className="min-w-0 break-words">{s.enseignant_nom}</span>
+              <span
+                className={`shrink-0 whitespace-nowrap font-mono font-bold ${
+                  isMaintenanceDisabled ? 'line-through text-[#B45309]' : 'text-[#1D1D1F]'
+                }`}
+              >
+                {s.salle_code}
+              </span>
+            </div>
+          </div>
+        )}
       </div>
     );
   };
@@ -267,7 +472,7 @@ export function TimetableGrid({
     const busy = decidingRattrapageId === d.id;
     const isReplacement = d.type_demande === 'REMPLACEMENT';
     const targetLabel = d.groupe_code ?? labels.sectionWide;
-    const teacherLabel = d.enseignant_nom;
+    const teacherLabel = isReplacement ? d.remplacant_nom ?? d.enseignant_nom : d.enseignant_nom;
     const roomLabel = d.salle_code ?? d.origine_salle ?? '';
 
     return (
@@ -411,27 +616,30 @@ export function TimetableGrid({
       </div>
 
       {/* Desktop & Print Matrix (Rows: Saturday -> Thursday, Columns: Time Slots) */}
-      <div className="hidden overflow-x-auto rounded-3xl border border-[#E5E5EA] bg-white sm:block print:block print:overflow-visible print:rounded-xl">
-        <table className="w-full border-collapse text-start">
+      <div
+        ref={tableScrollRef}
+        className="hidden overflow-x-auto rounded-3xl border border-[#E5E5EA] bg-white sm:block print:block print:overflow-visible print:rounded-lg print:border-[#D1D5DB]"
+      >
+        <table className="w-full border-collapse text-start print:table-auto print:text-[9px]">
           <thead>
             <tr className="border-b border-[#E5E5EA] bg-[#FBFBFD]">
-              <th className="w-28 px-3 py-3 text-start text-xs font-bold text-[#6E6E73]">
+              <th className="w-28 px-3 py-3 text-start text-xs font-bold text-[#6E6E73] print:w-auto print:whitespace-nowrap print:px-1.5 print:py-1 print:text-[9px]">
                 {labels.colDay}
               </th>
               {slots.map((slot) => (
                 <th
                   key={slot}
-                  className="min-w-[140px] border-s border-[#F0F0F5] px-2.5 py-3 text-center font-mono text-[11px] font-bold text-[#1D1D1F] print:min-w-0"
+                  className="min-w-[140px] border-s border-[#F0F0F5] px-2.5 py-3 text-center font-mono text-[11px] font-bold text-[#1D1D1F] print:min-w-0 print:border-[#D1D5DB] print:px-1 print:py-1 print:text-[8.5px]"
                 >
                   {slot}
                 </th>
               ))}
             </tr>
           </thead>
-          <tbody className="divide-y divide-[#F0F0F5]">
+          <tbody className="divide-y divide-[#F0F0F5] print:divide-[#D1D5DB]">
             {WORKING_DAYS.map((day, dayIdx) => (
-              <tr key={day} className="align-top">
-                <th className="bg-[#FBFBFD] px-3 py-3 text-start text-xs font-bold text-[#1D1D1F]">
+              <tr key={day} className="align-top print:break-inside-avoid">
+                <th className="bg-[#FBFBFD] px-3 py-3 text-start text-xs font-bold text-[#1D1D1F] print:whitespace-nowrap print:px-1.5 print:py-1 print:text-[9px]">
                   {labels.days[day] ?? day}
                 </th>
                 {slots.map((slot, slotIdx) => {
@@ -447,7 +655,7 @@ export function TimetableGrid({
                   return (
                     <td
                       key={cellKey}
-                      className="h-px border-s border-[#F0F0F5] p-1.5 align-top"
+                      className="h-px border-s border-[#F0F0F5] p-1.5 align-top print:border-[#D1D5DB] print:p-0.5"
                     >
                       <div
                         data-grid-cell={cellKey}
@@ -487,14 +695,14 @@ export function TimetableGrid({
                         onKeyDown={(e) =>
                           handleCellKeyDown(e, dayIdx, slotIdx, day, slot, canAdd)
                         }
-                        className={`group/cell flex h-full min-h-[84px] flex-col justify-between gap-1.5 rounded-2xl p-1 outline-none transition-colors focus:ring-2 focus:ring-[#00752E]/40 ${
+                        className={`group/cell flex h-full min-h-[84px] min-w-0 flex-col justify-between gap-1.5 rounded-2xl p-1 outline-none transition-colors focus:ring-2 focus:ring-[#00752E]/40 print:min-h-[44px] print:w-full print:min-w-0 print:gap-0.5 print:rounded-none print:p-0.5 ${
                           isCellDropActive
                             ? 'bg-[#EAF6EE]/70 ring-2 ring-dashed ring-[#00752E]/60'
                             : ''
                         }`}
                       >
                         {(items.length > 0 || pendingItems.length > 0) && (
-                          <div className={`flex flex-col gap-1.5 ${hasCm ? 'flex-1' : ''}`}>
+                          <div className={`flex min-w-0 flex-col gap-1.5 print:w-full print:min-w-0 print:gap-0.5 ${hasCm ? 'flex-1' : ''}`}>
                             {items.map(renderSeanceChip)}
                             {pendingItems.map(renderPendingRattrapageCard)}
                           </div>
@@ -535,12 +743,14 @@ export function TimetableGrid({
             edt={edt}
             meta={meta}
             labels={labels}
-            editable={editable}
+            editable={editable || (isDepartmentHead && Boolean(expanded.item.room_maintenance_disabled))}
+            canCancel={editable}
             isTeacher={isTeacher}
             mutating={mutatingId === expanded.item.id}
             onClose={() => setExpanded(null)}
             onCancelSeance={onCancelSeance}
             onRequestRattrapage={onRequestRattrapage}
+            onOpenAttendance={onOpenAttendance}
             onUpdated={(updated, warning) => {
               setExpanded({ kind: 'seance', item: updated });
               onSeanceUpdated?.(updated, warning);

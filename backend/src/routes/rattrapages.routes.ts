@@ -15,9 +15,14 @@ import {
   detectConflicts,
   getRequiredCapacity,
   isRoomCompatibleWithSeanceType,
+  isTeacherCompatibleWithModule,
 } from '../services/conflict-engine.service.js';
 import { checkRoomAvailability } from '../services/r13.service.js';
-import { loadTimetableContext, type FullTimetableContext } from '../services/timetable-data.service.js';
+import {
+  detectTeacherAbsences,
+  linkRattrapageToTeacherAbsence,
+} from '../services/teacher-absence.service.js';
+import { loadTimetableContext } from '../services/timetable-data.service.js';
 import {
   getSeanceEdtId,
   getSeanceRecipientStudentIds,
@@ -83,236 +88,11 @@ async function createNotif(params: {
   }
 }
 
-const DAY_LABELS = ['DIMANCHE', 'LUNDI', 'MARDI', 'MERCREDI', 'JEUDI', 'VENDREDI', 'SAMEDI'];
-
-function parseIsoDateOnly(value: string): Date | null {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
-  const date = new Date(`${value}T00:00:00.000Z`);
-  return Number.isNaN(date.getTime()) ? null : date;
-}
-
-/**
- * Validates the proposed appointment date of a make-up session:
- * ISO format, matching weekday, not on Friday and not in the past.
- */
-export function validateProposedDate(
-  value: string,
-  jourSemaine: string
-): { ok: true; date: string } | { ok: false; error: string } {
-  if (!value) {
-    return { ok: false, error: 'La date proposée est requise pour une séance de rattrapage' };
-  }
-  const parsed = parseIsoDateOnly(value);
-  if (!parsed) {
-    return { ok: false, error: 'Date invalide (format attendu : AAAA-MM-JJ)' };
-  }
-  if (DAY_LABELS[parsed.getUTCDay()] !== jourSemaine) {
-    return {
-      ok: false,
-      error: `La date ${value} ne correspond pas au jour choisi (${jourSemaine})`,
-    };
-  }
-  if (jourSemaine === 'VENDREDI') {
-    return { ok: false, error: 'Le vendredi est un jour férié : choisissez un autre jour.' };
-  }
-  const today = new Date();
-  today.setUTCHours(0, 0, 0, 0);
-  if (parsed.getTime() < today.getTime()) {
-    return { ok: false, error: 'La date proposée est déjà passée' };
-  }
-  return { ok: true, date: value };
-}
-
-export interface RattrapageSlotCheck {
-  ok: boolean;
-  status: number;
-  error: string | null;
-  resource: string | null;
-  conflicts: Array<{ resource: string; message: string }>;
-  r13Status: string;
-  requiredCapacity: number;
-  roomCapacity: number | null;
-  suggestedRooms: Array<{ code: string; capacite: number; type: string }>;
-}
-
-/**
- * Single source of truth for the "conflict-free slot" acceptance criterion:
- * used both when the teacher proposes (POST) and when the UI previews a slot
- * (GET /availability), so the preview can never disagree with the submission.
- */
-export async function evaluateRattrapageSlot(params: {
-  ctx: FullTimetableContext;
-  orig: Seance;
-  edtId: string;
-  teacherId: string;
-  jourSemaine: string;
-  creneauHoraire: string;
-  salleCode: string;
-  /** Séance to ignore (the one being moved/compensated). */
-  excludeSeanceId?: string;
-}): Promise<RattrapageSlotCheck> {
-  const { ctx, orig, edtId, teacherId, jourSemaine, creneauHoraire, salleCode, excludeSeanceId } =
-    params;
-  const base: RattrapageSlotCheck = {
-    ok: false,
-    status: 400,
-    error: null,
-    resource: null,
-    conflicts: [],
-    r13Status: 'UNKNOWN',
-    requiredCapacity: 0,
-    roomCapacity: null,
-    suggestedRooms: [],
-  };
-
-  if (!jourSemaine || !creneauHoraire || !salleCode) {
-    return {
-      ...base,
-      error: 'jour_semaine, creneau_horaire et salle_code sont requis pour un rattrapage',
-    };
-  }
-  if (!isWorkingDay(jourSemaine)) {
-    return {
-      ...base,
-      error:
-        jourSemaine === 'VENDREDI'
-          ? 'Le vendredi est un jour férié. Choisissez un jour de Samedi à Jeudi.'
-          : `Jour invalide '${jourSemaine}'.`,
-    };
-  }
-  if (!isValidTimetableSlot(creneauHoraire)) {
-    return { ...base, error: 'Créneau horaire invalide (plage autorisée : 08:00-22:00)' };
-  }
-
-  const r13 = await checkRoomAvailability(salleCode, jourSemaine, creneauHoraire);
-  if (r13.status === 'NOT_FOUND') {
-    return { ...base, status: 404, error: r13.reason ?? `Salle '${salleCode}' introuvable` };
-  }
-  if (r13.status === 'MAINTENANCE') {
-    return {
-      ...base,
-      status: 409,
-      resource: 'SALLE',
-      r13Status: r13.status,
-      error: 'Salle en maintenance (R13) : créneau refusé.',
-    };
-  }
-
-  const edt = ctx.maps.edts.get(edtId);
-  const salleObj = ctx.maps.salles.get(salleCode);
-  if (salleObj) {
-    const roomTypeCheck = isRoomCompatibleWithSeanceType(orig.type ?? 'CM', salleObj.type);
-    if (!roomTypeCheck.ok) {
-      return {
-        ...base,
-        status: 409,
-        resource: 'SALLE',
-        r13Status: r13.status,
-        error: roomTypeCheck.reason,
-      };
-    }
-  }
-
-  const requiredCapacity = getRequiredCapacity(
-    orig.type ?? 'CM',
-    orig.section_id || edt?.section_id || '',
-    orig.groupe_id,
-    ctx.groupes
-  );
-
-  if (salleObj && salleObj.capacite < requiredCapacity) {
-    return {
-      ...base,
-      status: 409,
-      resource: 'SALLE',
-      r13Status: r13.status,
-      requiredCapacity,
-      roomCapacity: salleObj.capacite,
-      error: `Capacité insuffisante : ${salleObj.code} (${salleObj.capacite} places) < ${requiredCapacity}`,
-    };
-  }
-
-  const existingDemandes = await loadDemandes();
-  const pendingVirtualSeances: Seance[] = existingDemandes
-    .filter((d) => d.statut === 'EN_ATTENTE' && d.type_demande === 'RATTRAPAGE')
-    .map((d) => {
-      const dOrig = ctx.seances.find((s) => s.id === d.seance_origine_id);
-      const dEdt = ctx.maps.edts.get(d.emploi_du_temps_id);
-      return {
-        id: `pending-${d.id}`,
-        emploi_id: d.emploi_du_temps_id,
-        emploi_du_temps_id: d.emploi_du_temps_id,
-        section_id: dOrig?.section_id || dEdt?.section_id || '',
-        module_id: dOrig?.module_id ?? '',
-        groupe_id: dOrig?.groupe_id ?? null,
-        enseignant_id: d.enseignant_id,
-        salle_code: d.salle_code ?? '',
-        type: dOrig?.type ?? 'CM',
-        jour_semaine: d.jour_semaine ?? '',
-        creneau_horaire: d.creneau_horaire ?? '',
-        date_seance: d.date_proposee ?? null,
-        statut: 'RATTRAPAGE',
-      };
-    });
-
-  const conflicts = detectConflicts(
-    [...ctx.seances, ...pendingVirtualSeances],
-    {
-      emploi_du_temps_id: edtId,
-      section_id: orig.section_id || edt?.section_id || '',
-      module_id: orig.module_id,
-      type: orig.type ?? 'CM',
-      groupe_id: orig.groupe_id,
-      enseignant_id: teacherId,
-      salle_code: salleCode,
-      jour_semaine: jourSemaine,
-      creneau_horaire: creneauHoraire,
-    },
-    ctx.maps,
-    excludeSeanceId
-  );
-
-  if (conflicts.length > 0) {
-    return {
-      ...base,
-      status: 409,
-      resource: conflicts[0].resource ?? null,
-      r13Status: r13.status,
-      requiredCapacity,
-      roomCapacity: salleObj?.capacite ?? null,
-      error: conflicts[0].message,
-      conflicts: conflicts.map((c) => ({ resource: c.resource, message: c.message })),
-    };
-  }
-
-  const suggestedRooms = ctx.salles
-    .filter((room) => {
-      const typeOk = isRoomCompatibleWithSeanceType(orig.type ?? 'CM', room.type).ok;
-      const statusOk = (room.statut_r13 ?? room.statut ?? 'DISPONIBLE')
-        .toUpperCase()
-        .includes('DISPONIBLE');
-      return typeOk && statusOk && room.capacite >= requiredCapacity;
-    })
-    .slice(0, 5)
-    .map((room) => ({ code: room.code, capacite: room.capacite, type: room.type }));
-
-  return {
-    ok: true,
-    status: 200,
-    error: null,
-    resource: null,
-    conflicts: [],
-    r13Status: r13.status,
-    requiredCapacity,
-    roomCapacity: salleObj?.capacite ?? null,
-    suggestedRooms,
-  };
-}
-
 /**
  * GET /api/rattrapages
  * Lists W4 makeup/replacement requests scoped by role with 3-step visual timeline.
- */router.get(
+ */
+router.get(
   '/',
   authenticateJWT,
   requireRole(ROLES.A2_ENSEIGNANT, ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN, ROLES.N3_RECTORAT),
@@ -399,109 +179,6 @@ export async function evaluateRattrapageSlot(params: {
 );
 
 /**
- * GET /api/rattrapages/availability
- * Live conflict preview for the teacher before reporting an absence: tells whether
- * the proposed date/slot/room is conflict-free (same engine as the submission).
- */
-router.get(
-  '/availability',
-  authenticateJWT,
-  requireRole(ROLES.A2_ENSEIGNANT),
-  async (req: Request, res: Response, next: NextFunction) => {
-    try {
-      const seanceOrigineId =
-        typeof req.query.seance_origine_id === 'string'
-          ? req.query.seance_origine_id.trim()
-          : '';
-      const jourSemaine =
-        typeof req.query.jour_semaine === 'string' ? normalizeDay(req.query.jour_semaine) : '';
-      const creneauHoraire =
-        typeof req.query.creneau_horaire === 'string'
-          ? normalizeSlotString(req.query.creneau_horaire)
-          : '';
-      const salleCode =
-        typeof req.query.salle_code === 'string'
-          ? req.query.salle_code.trim().toUpperCase()
-          : '';
-      const dateProposee =
-        typeof req.query.date_proposee === 'string'
-          ? req.query.date_proposee.trim().slice(0, 10)
-          : '';
-      const rawType =
-        typeof req.query.type_demande === 'string'
-          ? req.query.type_demande.trim().toUpperCase()
-          : 'RATTRAPAGE';
-      const typeDemande = rawType === 'REMPLACEMENT' ? 'REMPLACEMENT' : 'RATTRAPAGE';
-
-      if (!seanceOrigineId) {
-        return res.status(400).json({ error: 'seance_origine_id est requis' });
-      }
-
-      const ctx = await loadTimetableContext();
-      const orig = ctx.seances.find((s) => s.id === seanceOrigineId);
-      if (!orig) {
-        return res.status(404).json({ error: `Séance '${seanceOrigineId}' introuvable` });
-      }
-      if (orig.enseignant_id !== req.user!.id) {
-        return res.status(403).json({
-          error: "Accès refusé : vous ne pouvez demander un rattrapage que pour vos propres séances",
-        });
-      }
-
-      const edtId = getSeanceEdtId(orig) ?? '';
-      if (!edtId) {
-        return res.status(404).json({ error: 'Emploi du temps associé introuvable' });
-      }
-
-      const dateCheck = validateProposedDate(dateProposee, jourSemaine);
-      if (!dateCheck.ok) {
-        return res.json({
-          available: false,
-          error: dateCheck.error,
-          message: dateCheck.error,
-          resource: 'DATE',
-          conflicts: [],
-          r13Status: 'UNKNOWN',
-          requiredCapacity: 0,
-          roomCapacity: null,
-          suggestedRooms: [],
-        });
-      }
-
-      const check = await evaluateRattrapageSlot({
-        ctx,
-        orig,
-        edtId,
-        teacherId: req.user!.id,
-        jourSemaine,
-        creneauHoraire,
-        salleCode,
-        excludeSeanceId: typeDemande === 'REMPLACEMENT' ? orig.id : undefined,
-      });
-
-      return res.json({
-        available: check.ok,
-        error: check.error,
-        message: check.error,
-        resource: check.resource,
-        conflicts: check.conflicts,
-        r13Status: check.r13Status,
-        requiredCapacity: check.requiredCapacity,
-        roomCapacity: check.roomCapacity,
-        suggestedRooms: check.suggestedRooms,
-        type_demande: typeDemande,
-        date: dateCheck.date,
-        jour_semaine: jourSemaine,
-        creneau_horaire: creneauHoraire,
-        salle_code: salleCode,
-      });
-    } catch (err) {
-      return next(err);
-    }
-  }
-);
-
-/**
  * POST /api/rattrapages
  * Teacher (A2) reports absence and proposes RATTRAPAGE or REMPLACEMENT on one of their published seances.
  */
@@ -558,9 +235,11 @@ router.post(
           error: "Accès refusé : vous ne pouvez demander un rattrapage que pour vos propres séances",
         });
       }
-      if (orig.statut !== 'PUBLIEE' && orig.statut !== 'RATTRAPAGE') {
+      if (orig.archivee || (orig.statut !== 'PUBLIEE' && orig.statut !== 'RATTRAPAGE')) {
         return res.status(400).json({
-          error: 'La séance doit être publiée avant de demander un rattrapage ou remplacement',
+          error: orig.archivee
+            ? 'Cette séance appartient à une version archivée de l’emploi du temps'
+            : 'La séance doit être publiée avant de demander un rattrapage ou remplacement',
         });
       }
 
@@ -570,40 +249,172 @@ router.post(
         return res.status(404).json({ error: 'Emploi du temps associé introuvable' });
       }
 
-      // Both types schedule the session at a new appointment:
-      // - RATTRAPAGE  : an EXTRA session is added (original kept) — CDC priority.
-      // - REMPLACEMENT: the same session is COMPENSATED by moving it (same teacher),
-      //   so the original slot is excluded from the conflict check.
-      const checkDay = jour_semaine || normalizeDay(orig.jour_semaine ?? '');
-      const checkSlot = creneau_horaire || normalizeSlotString(orig.creneau_horaire ?? '');
-      const checkRoom = (salle_code || orig.salle_code).toUpperCase();
+      const checkDay = type_demande === 'RATTRAPAGE' ? jour_semaine : normalizeDay(orig.jour_semaine ?? '');
+      const checkSlot =
+        type_demande === 'RATTRAPAGE'
+          ? creneau_horaire
+          : normalizeSlotString(orig.creneau_horaire ?? '');
+      const checkRoom = type_demande === 'RATTRAPAGE' ? salle_code : orig.salle_code;
+      const checkTeacher =
+        type_demande === 'REMPLACEMENT' ? remplacant_id ?? '' : req.user!.id;
 
-      const dateCheck = validateProposedDate(date_proposee ?? '', checkDay);
-      if (!dateCheck.ok) {
-        return res.status(400).json({
-          error: dateCheck.error,
-          message: dateCheck.error,
-          resource: 'DATE',
-        });
-      }
+      if (type_demande === 'RATTRAPAGE') {
+        if (!checkDay || !checkSlot || !checkRoom) {
+          return res.status(400).json({
+            error: 'jour_semaine, creneau_horaire et salle_code sont requis pour un rattrapage',
+          });
+        }
+        if (!isWorkingDay(checkDay)) {
+          return res.status(400).json({
+            error:
+              checkDay === 'VENDREDI'
+                ? 'Le vendredi est un jour férié. Choisissez un jour de Samedi à Jeudi.'
+                : `Jour invalide '${checkDay}'.`,
+          });
+        }
+        if (!isValidTimetableSlot(checkSlot)) {
+          return res.status(400).json({
+            error: 'Créneau horaire invalide (plage autorisée : 08:00-22:00)',
+          });
+        }
 
-      const slotCheck = await evaluateRattrapageSlot({
-        ctx,
-        orig,
-        edtId,
-        teacherId: req.user!.id,
-        jourSemaine: checkDay,
-        creneauHoraire: checkSlot,
-        salleCode: checkRoom,
-        excludeSeanceId: type_demande === 'REMPLACEMENT' ? orig.id : undefined,
-      });
-      if (!slotCheck.ok) {
-        return res.status(slotCheck.status).json({
-          error: slotCheck.error,
-          resource: slotCheck.resource,
-          message: slotCheck.error,
-          conflicts: slotCheck.conflicts,
-        });
+        const r13 = await checkRoomAvailability(checkRoom, checkDay, checkSlot);
+        if (r13.status === 'NOT_FOUND') {
+          return res.status(404).json({ error: r13.reason ?? `Salle '${checkRoom}' introuvable` });
+        }
+        if (r13.status === 'MAINTENANCE') {
+          return res.status(409).json({
+            error: 'Salle en maintenance (R13) : créneau refusé.',
+            resource: 'SALLE',
+            reasonCode: 'MAINTENANCE',
+            code: checkRoom,
+            message: 'Salle en maintenance (R13) : créneau refusé.',
+          });
+        }
+
+        const salleObj = ctx.maps.salles.get(checkRoom);
+        if (salleObj) {
+          const roomTypeCheck = isRoomCompatibleWithSeanceType(orig.type ?? 'CM', salleObj.type);
+          if (!roomTypeCheck.ok) {
+            return res.status(409).json({
+              error: roomTypeCheck.reason,
+              resource: 'SALLE',
+              message: roomTypeCheck.reason,
+            });
+          }
+        }
+        const requiredCap = getRequiredCapacity(
+          orig.type ?? 'CM',
+          orig.section_id || edt.section_id || '',
+          orig.groupe_id,
+          ctx.groupes
+        );
+        if (salleObj && salleObj.capacite < requiredCap) {
+          return res.status(409).json({
+            error: `Capacité insuffisante : ${salleObj.code} (${salleObj.capacite} places) < ${requiredCap}`,
+            resource: 'SALLE',
+          });
+        }
+
+        const existingDemandes = await loadDemandes();
+        const pendingVirtualSeances: Seance[] = existingDemandes
+          .filter((d) => d.statut === 'EN_ATTENTE' && d.type_demande === 'RATTRAPAGE')
+          .map((d) => {
+            const dOrig = ctx.seances.find((s) => s.id === d.seance_origine_id);
+            const dEdt = ctx.maps.edts.get(d.emploi_du_temps_id);
+            return {
+              id: `pending-${d.id}`,
+              emploi_id: d.emploi_du_temps_id,
+              emploi_du_temps_id: d.emploi_du_temps_id,
+              section_id: dOrig?.section_id || dEdt?.section_id || '',
+              module_id: dOrig?.module_id ?? '',
+              groupe_id: dOrig?.groupe_id ?? null,
+              enseignant_id: d.enseignant_id,
+              salle_code: d.salle_code ?? '',
+              type: dOrig?.type ?? 'CM',
+              jour_semaine: d.jour_semaine ?? '',
+              creneau_horaire: d.creneau_horaire ?? '',
+              date_seance: d.date_proposee ?? null,
+              statut: 'RATTRAPAGE',
+            };
+          });
+
+        const conflicts = detectConflicts(
+          [...ctx.seances, ...pendingVirtualSeances],
+          {
+            emploi_du_temps_id: edtId,
+            section_id: orig.section_id || edt.section_id || '',
+            module_id: orig.module_id,
+            type: orig.type ?? 'CM',
+            groupe_id: orig.groupe_id,
+            enseignant_id: req.user!.id,
+            salle_code: checkRoom,
+            jour_semaine: checkDay,
+            creneau_horaire: checkSlot,
+          },
+          ctx.maps
+        );
+        if (conflicts.length > 0) {
+          return res.status(409).json({
+            error: conflicts[0].message,
+            resource: conflicts[0].resource,
+            reasonCode: conflicts[0].reasonCode,
+            message: conflicts[0].message,
+            conflicts,
+          });
+        }
+      } else {
+        // REMPLACEMENT
+        if (!remplacant_id) {
+          return res.status(400).json({ error: 'remplacant_id est requis pour un remplacement' });
+        }
+        if (remplacant_id === req.user!.id) {
+          return res.status(400).json({ error: 'Le remplaçant doit être un autre enseignant' });
+        }
+        const remp = ctx.maps.utilisateurs.get(remplacant_id);
+        if (!remp || remp.role !== ROLES.A2_ENSEIGNANT) {
+          return res.status(400).json({ error: 'Remplaçant invalide (rôle A2 requis)' });
+        }
+        const origMod = ctx.maps.modules.get(orig.module_id);
+        if (origMod) {
+          const specialtyCheck = isTeacherCompatibleWithModule(remp, origMod);
+          if (!specialtyCheck.ok) {
+            return res.status(400).json({ error: specialtyCheck.reason });
+          }
+        }
+        const qualified = ctx.moduleEnseignants.some(
+          (me) => me.module_id === orig.module_id && me.enseignant_id === remplacant_id
+        );
+        if (!qualified) {
+          return res.status(400).json({
+            error: "L'enseignant remplaçant sélectionné n'est pas qualifié pour ce module",
+          });
+        }
+        const conflicts = detectConflicts(
+          ctx.seances,
+          {
+            emploi_du_temps_id: edtId,
+            section_id: orig.section_id || edt.section_id || '',
+            module_id: orig.module_id,
+            type: orig.type ?? 'CM',
+            groupe_id: orig.groupe_id,
+            enseignant_id: checkTeacher,
+            salle_code: checkRoom,
+            jour_semaine: checkDay,
+            creneau_horaire: checkSlot,
+          },
+          ctx.maps,
+          orig.id
+        );
+        if (conflicts.length > 0) {
+          return res.status(409).json({
+            error: conflicts[0].message,
+            resource: conflicts[0].resource,
+            reasonCode: conflicts[0].reasonCode,
+            message: conflicts[0].message,
+            conflicts,
+          });
+        }
       }
 
       const now = new Date().toISOString();
@@ -658,6 +469,8 @@ router.post(
       } else {
         store.demandes_rattrapage.push(entry);
       }
+
+      linkRattrapageToTeacherAbsence(seance_origine_id);
 
       await logAudit({
         entiteType: 'DEMANDE_RATTRAPAGE',
@@ -750,7 +563,10 @@ router.patch(
           demande.creneau_horaire ?? orig.creneau_horaire ?? '08:00-09:30'
         );
         const targetRoom = (demande.salle_code ?? orig.salle_code).trim().toUpperCase();
-        const targetTeacher = demande.enseignant_id;
+        const targetTeacher =
+          demande.type_demande === 'REMPLACEMENT' && demande.remplacant_id
+            ? demande.remplacant_id
+            : demande.enseignant_id;
 
         if (demande.type_demande === 'RATTRAPAGE') {
           const r13 = await checkRoomAvailability(targetRoom, targetDay, targetSlot);
@@ -758,6 +574,8 @@ router.patch(
             return res.status(409).json({
               error: 'Impossible de valider : la salle est passée en maintenance (R13).',
               resource: 'SALLE',
+              reasonCode: 'MAINTENANCE',
+              code: targetRoom,
             });
           }
           const targetSalle = ctx.maps.salles.get(targetRoom);
@@ -792,6 +610,7 @@ router.patch(
             return res.status(409).json({
               error: conflicts[0].message,
               resource: conflicts[0].resource,
+              reasonCode: conflicts[0].reasonCode,
               message: conflicts[0].message,
               conflicts,
             });
@@ -875,91 +694,44 @@ router.patch(
               store.seance_occurrences.push(occ);
             }
           }
-        } else if (demande.type_demande === 'REMPLACEMENT') {
-          // Compensation de séance : la MÊME séance est déplacée vers le nouveau
-          // rendez-vous (même enseignant, même groupe). Aucun remplaçant n'est introduit.
-          const dateCheck = validateProposedDate(demande.date_proposee ?? '', targetDay);
-          if (!dateCheck.ok) {
-            return res.status(400).json({ error: dateCheck.error, resource: 'DATE' });
-          }
-
-          const r13Move = await checkRoomAvailability(targetRoom, targetDay, targetSlot);
-          if (r13Move.status === 'MAINTENANCE') {
-            return res.status(409).json({
-              error: 'Impossible de valider : la salle est passée en maintenance (R13).',
-              resource: 'SALLE',
-            });
-          }
-
-          const moveConflicts = detectConflicts(
+        } else if (demande.remplacant_id) {
+          const conflicts = detectConflicts(
             ctx.seances,
             {
               emploi_du_temps_id: demande.emploi_du_temps_id,
               section_id: orig.section_id,
               module_id: orig.module_id,
-              type: orig.type ?? 'CM',
+              type: (orig.type ?? 'CM') as 'CM' | 'TD' | 'TP',
               groupe_id: orig.groupe_id,
-              enseignant_id: targetTeacher,
-              salle_code: targetRoom,
-              jour_semaine: targetDay,
-              creneau_horaire: targetSlot,
+              enseignant_id: demande.remplacant_id,
+              salle_code: orig.salle_code,
+              jour_semaine: normalizeDay(orig.jour_semaine ?? 'DIMANCHE'),
+              creneau_horaire: normalizeSlotString(orig.creneau_horaire ?? '08:00-09:30'),
             },
             ctx.maps,
             orig.id
           );
-          if (moveConflicts.length > 0) {
+          if (conflicts.length > 0) {
             return res.status(409).json({
-              error: moveConflicts[0].message,
-              resource: moveConflicts[0].resource,
-              message: moveConflicts[0].message,
-              conflicts: moveConflicts,
+              error: conflicts[0].message,
+              resource: conflicts[0].resource,
+              reasonCode: conflicts[0].reasonCode,
+              message: conflicts[0].message,
+              conflicts,
             });
           }
 
-          const movedParsed = parseSlotToMinutes(targetSlot);
-          const moveFields = {
-            jour_semaine: targetDay,
-            creneau_horaire: targetSlot,
-            heure_debut: movedParsed?.startStr ?? '08:00',
-            heure_fin: movedParsed?.endStr ?? '09:30',
-            salle_code: targetRoom,
-            date_seance: demande.date_proposee ?? null,
-            updated_at: now,
-          };
-
+          // REMPLACEMENT: update teacher on seance
           if (isSupabaseActive() && supabaseAdmin) {
-            const { error: moveErr } = await supabaseAdmin
+            await supabaseAdmin
               .from('seances')
-              .update(moveFields)
+              .update({ enseignant_id: demande.remplacant_id })
               .eq('id', orig.id);
-            if (moveErr) {
-              return res.status(409).json({ error: moveErr.message });
-            }
-          }
-
-          const memOrig = store.seances.find((s) => s.id === orig.id);
-          if (memOrig) Object.assign(memOrig, moveFields);
-          Object.assign(orig, moveFields);
-
-          if (demande.date_proposee) {
-            const occ: SeanceOccurrence = {
-              id: crypto.randomUUID(),
-              seance_id: orig.id,
-              date_seance: demande.date_proposee,
-              jour_semaine: targetDay,
-              creneau_horaire: targetSlot,
-              heure_debut: movedParsed?.startStr ?? '08:00',
-              heure_fin: movedParsed?.endStr ?? '09:30',
-              salle_code: targetRoom,
-              enseignant_id: targetTeacher,
-              statut: 'RATTRAPAGE',
-            };
-            if (isSupabaseActive() && supabaseAdmin) {
-              await supabaseAdmin
-                .from('seance_occurrences')
-                .upsert(occ, { onConflict: 'seance_id,date_seance' });
-            } else {
-              store.seance_occurrences.push(occ);
+          } else {
+            const memOrig = store.seances.find((s) => s.id === orig.id);
+            if (memOrig) {
+              memOrig.enseignant_id = demande.remplacant_id;
+              memOrig.updated_at = now;
             }
           }
         }
@@ -1008,11 +780,6 @@ router.patch(
       });
 
       const mod = ctx.maps.modules.get(orig.module_id);
-      const decisionDate = demande.date_proposee ?? orig.date_seance ?? null;
-      const decisionSlot = demande.creneau_horaire ?? orig.creneau_horaire;
-      const decisionRoom = demande.salle_code ?? orig.salle_code;
-      const decisionWhen = `${decisionDate ? `${decisionDate} · ` : ''}${demande.jour_semaine ?? orig.jour_semaine} ${decisionSlot} · ${decisionRoom}`;
-
       await createNotif({
         destinataire_id: demande.enseignant_id,
         titre:
@@ -1021,7 +788,7 @@ router.patch(
             : `Demande refusée (${mod?.code ?? ''})`,
         message:
           decision === 'APPROUVEE'
-            ? `Votre demande de ${demande.type_demande.toLowerCase()} a été validée par le département : ${decisionWhen}.`
+            ? `Votre demande de ${demande.type_demande.toLowerCase()} a été validée par le département.`
             : `Votre demande a été refusée.${commentaire ? ` Motif : ${commentaire}` : ''}`,
         type: 'RATTRAPAGE',
         severite: decision === 'APPROUVEE' ? 'INFO' : 'WARNING',
@@ -1029,17 +796,37 @@ router.patch(
       });
 
       if (decision === 'APPROUVEE') {
-        const isCompensation = demande.type_demande === 'REMPLACEMENT';
+        if (demande.type_demande === 'REMPLACEMENT' && demande.remplacant_id) {
+          const absentTeacherName =
+            ctx.maps.utilisateurs.get(demande.enseignant_id)?.nom_complet ?? "l'enseignant";
+          await createNotif({
+            destinataire_id: demande.remplacant_id,
+            titre: `Affectation de remplacement (${mod?.code ?? ''})`,
+            message: `Vous êtes affecté(e) en remplacement de ${absentTeacherName} pour ${mod?.code ?? 'la séance'} (${orig.jour_semaine ?? ''} ${orig.creneau_horaire ?? ''} en ${orig.salle_code}).`,
+            type: 'RATTRAPAGE',
+            severite: 'INFO',
+            metadata: { demande_id: id, seance_id: orig.id },
+          });
+        }
+
+        const isRemplacement = demande.type_demande === 'REMPLACEMENT';
+        const rempName =
+          demande.remplacant_id
+            ? ctx.maps.utilisateurs.get(demande.remplacant_id)?.nom_complet ?? 'un remplaçant'
+            : 'un remplaçant';
+        const studentNotifTitle = isRemplacement
+          ? `Remplacement d'enseignant (${mod?.code ?? ''})`
+          : `Séance de rattrapage programmée (${mod?.code ?? ''})`;
+        const studentNotifMessage = isRemplacement
+          ? `${mod?.code ?? 'Séance'} : ${rempName} assurera le cours le ${orig.jour_semaine ?? ''} ${orig.creneau_horaire ?? ''} en ${orig.salle_code}.`
+          : `${mod?.code ?? 'Séance'} : ${demande.jour_semaine ?? orig.jour_semaine} ${demande.creneau_horaire ?? orig.creneau_horaire} en ${demande.salle_code ?? orig.salle_code}.`;
+
         const students = await getSeanceRecipientStudentIds(orig, ctx.groupes);
         for (const sid of students) {
           await createNotif({
             destinataire_id: sid,
-            titre: isCompensation
-              ? `Séance compensée — nouveau créneau (${mod?.code ?? ''})`
-              : `Séance de rattrapage programmée (${mod?.code ?? ''})`,
-            message: isCompensation
-              ? `${mod?.code ?? 'Séance'} : la séance est déplacée au ${decisionWhen}.`
-              : `${mod?.code ?? 'Séance'} : ${decisionWhen}.`,
+            titre: studentNotifTitle,
+            message: studentNotifMessage,
             type: 'RATTRAPAGE',
             severite: 'INFO',
             metadata: { demande_id: id, seance_id: createdSeance?.id ?? orig.id },
@@ -1048,6 +835,188 @@ router.patch(
       }
 
       return res.json({ demande, seance: createdSeance });
+    } catch (err) {
+      return next(err);
+    }
+  }
+);
+
+function enrichTeacherAbsenceSignals(
+  signals: typeof store.teacher_absences,
+  ctx: Awaited<ReturnType<typeof loadTimetableContext>>
+) {
+  const seanceMap = new Map(ctx.seances.map((s) => [s.id, s]));
+  return signals.map((sig) => {
+    const seance = seanceMap.get(sig.seance_id);
+    const mod = ctx.maps.modules.get(sig.module_id);
+    const teacher = ctx.maps.utilisateurs.get(sig.enseignant_id);
+    const grp = seance?.groupe_id ? ctx.maps.groupes.get(seance.groupe_id) : undefined;
+    const sec = seance ? ctx.maps.sections.get(seance.section_id) : undefined;
+    const dept = ctx.departements.find((d) => d.id === sig.departement_id);
+    const resolver = sig.resolu_par ? ctx.maps.utilisateurs.get(sig.resolu_par) : undefined;
+
+    return {
+      ...sig,
+      enseignant_nom: teacher?.nom_complet ?? 'Enseignant',
+      module_code: mod?.code ?? 'MODULE',
+      module_nom: mod?.nom ?? mod?.intitule ?? mod?.code ?? 'Module',
+      seance_type: seance?.type ?? 'CM',
+      groupe_code: grp?.code ?? null,
+      section_code: sec?.code ?? null,
+      departement_nom: dept?.nom ?? null,
+      resolu_par_nom: resolver?.nom_complet ?? null,
+    };
+  });
+}
+
+function filterSignalsByRole(
+  signals: typeof store.teacher_absences,
+  user: NonNullable<Request['user']>,
+  ctx: Awaited<ReturnType<typeof loadTimetableContext>>
+) {
+  const deptMap = new Map(ctx.departements.map((d) => [d.id, d]));
+  return signals.filter((sig) => {
+    if (user.role === ROLES.A2_ENSEIGNANT) return sig.enseignant_id === user.id;
+    if (user.role === ROLES.N1_CHEF_DEPT) {
+      return !user.departement_id || !sig.departement_id || sig.departement_id === user.departement_id;
+    }
+    if (user.role === ROLES.N2_DOYEN && user.faculte_id) {
+      const dept = deptMap.get(sig.departement_id);
+      return !dept || dept.faculte_id === user.faculte_id;
+    }
+    return true;
+  });
+}
+
+/**
+ * GET /api/rattrapages/teacher-absences
+ * Runs automatic elapsed-session absence detection and returns RBAC-scoped teacher absence alerts.
+ */
+router.get(
+  '/teacher-absences',
+  authenticateJWT,
+  requireRole(ROLES.A2_ENSEIGNANT, ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN, ROLES.N3_RECTORAT),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const [sweep, ctx] = await Promise.all([detectTeacherAbsences(), loadTimetableContext()]);
+      const scoped = filterSignalsByRole(sweep.signals, req.user!, ctx);
+      const absences = enrichTeacherAbsenceSignals(scoped, ctx);
+      return res.json({
+        count: absences.length,
+        newlyDetectedCount: sweep.newlyDetectedCount,
+        absences,
+      });
+    } catch (err) {
+      return next(err);
+    }
+  }
+);
+
+/**
+ * POST /api/rattrapages/teacher-absences/scan
+ * Triggers an on-demand automatic teacher absence detection sweep.
+ */
+router.post(
+  '/teacher-absences/scan',
+  authenticateJWT,
+  requireRole(ROLES.A2_ENSEIGNANT, ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN, ROLES.N3_RECTORAT),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const rawRef = (req.body as { referenceNow?: unknown } | undefined)?.referenceNow;
+      const refDate =
+        typeof rawRef === 'string' && rawRef.trim() && !Number.isNaN(Date.parse(rawRef))
+          ? new Date(rawRef)
+          : new Date();
+
+      const [sweep, ctx] = await Promise.all([detectTeacherAbsences(refDate), loadTimetableContext()]);
+      const scoped = filterSignalsByRole(sweep.signals, req.user!, ctx);
+      const absences = enrichTeacherAbsenceSignals(scoped, ctx);
+      return res.json({
+        scannedCount: sweep.scannedCount,
+        newlyDetectedCount: sweep.newlyDetectedCount,
+        count: absences.length,
+        absences,
+      });
+    } catch (err) {
+      return next(err);
+    }
+  }
+);
+
+/**
+ * PATCH /api/rattrapages/teacher-absences/:occurrenceId/resolve
+ * N1_CHEF_DEPT justifies or closes an auto-detected teacher absence alert.
+ */
+router.patch(
+  '/teacher-absences/:occurrenceId/resolve',
+  authenticateJWT,
+  requireRole(ROLES.N1_CHEF_DEPT),
+  async (req: Request<{ occurrenceId: string }>, res: Response, next: NextFunction) => {
+    try {
+      const { occurrenceId } = req.params;
+      const body = (req.body ?? {}) as { statut?: unknown; motif_resolution?: unknown };
+      const rawStatut = typeof body.statut === 'string' ? body.statut.trim().toUpperCase() : 'JUSTIFIE';
+      if (rawStatut !== 'JUSTIFIE' && rawStatut !== 'CLOTURE') {
+        return res.status(400).json({
+          error: "statut doit être 'JUSTIFIE' ou 'CLOTURE'",
+        });
+      }
+      const motifResolution =
+        typeof body.motif_resolution === 'string' && body.motif_resolution.trim()
+          ? body.motif_resolution.trim()
+          : rawStatut === 'JUSTIFIE'
+            ? 'Absence justifiée auprès du département'
+            : 'Signalement clôturé par le Chef de Département';
+
+      const signal = store.teacher_absences.find((t) => t.occurrence_id === occurrenceId);
+      if (!signal) {
+        return res.status(404).json({
+          error: `Signalement d'absence pour l'occurrence '${occurrenceId}' introuvable`,
+        });
+      }
+
+      if (
+        req.user!.departement_id &&
+        signal.departement_id &&
+        signal.departement_id !== req.user!.departement_id
+      ) {
+        return res.status(403).json({
+          error: 'Accès refusé : ce signalement appartient à un autre département',
+        });
+      }
+
+      const nowIso = new Date().toISOString();
+      signal.statut = rawStatut;
+      signal.motif_resolution = motifResolution;
+      signal.resolu_par = req.user!.id;
+      signal.resolved_at = nowIso;
+
+      await logAudit({
+        entiteType: 'TEACHER_ABSENCE',
+        entiteId: signal.id,
+        action: 'RESOLVE_TEACHER_ABSENCE',
+        acteurId: req.user!.id,
+        details: {
+          occurrence_id: occurrenceId,
+          seance_id: signal.seance_id,
+          statut: rawStatut,
+          motif_resolution: motifResolution,
+        },
+      });
+
+      await createNotif({
+        destinataire_id: signal.enseignant_id,
+        titre: `Absence séance du ${signal.date_seance} traitée`,
+        message: `Le Chef de Département a marqué votre absence (${signal.creneau_horaire}) comme ${rawStatut === 'JUSTIFIE' ? 'justifiée' : 'clôturée'} : ${motifResolution}.`,
+        type: 'TEACHER_ABSENCE',
+        severite: 'INFO',
+        metadata: { occurrence_id: occurrenceId, statut: rawStatut },
+      });
+
+      const ctx = await loadTimetableContext();
+      return res.json({
+        absence: enrichTeacherAbsenceSignals([signal], ctx)[0],
+      });
     } catch (err) {
       return next(err);
     }

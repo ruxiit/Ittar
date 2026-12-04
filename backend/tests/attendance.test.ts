@@ -607,4 +607,78 @@ describe('M2 QR Attendance, Roster, Finalization, Justifications, Thresholds & E
       assert.equal(hydrated.progres_synced, st === 'CONFIRMEE');
     }
   });
+
+  it('Auto teacher absence detection: flags elapsed PLANIFIEE sessions without QR/attendance/rattrapage, skips completed ones, and lets N1 resolve', async () => {
+    const a2Token = await loginPreset('A2');
+    const n1Token = await loginPreset('N1');
+
+    // Pick two upcoming PLANIFIEE occurrences for SEANCE_2_TD_ID
+    const planned = store.seance_occurrences
+      .filter((o) => o.seance_id === SEANCE_2_TD_ID && o.statut === 'PLANIFIEE')
+      .sort((a, b) => a.date_seance.localeCompare(b.date_seance));
+    assert.ok(planned.length >= 2, 'Expected at least 2 PLANIFIEE occurrences for SEANCE_2_TD_ID');
+
+    const occConducted = planned[0];
+    const occMissed = planned[1];
+
+    // Teacher starts QR on occConducted -> transitions it to EFFECTUEE (not flagged as missed)
+    const startQr = await api(`/api/seances/${SEANCE_2_TD_ID}/qr/start`, {
+      method: 'POST',
+      token: a2Token,
+      body: JSON.stringify({ occurrence_id: occConducted.id }),
+    });
+    assert.equal(startQr.status, 200);
+    assert.equal(
+      store.seance_occurrences.find((o) => o.id === occConducted.id)?.statut,
+      'EFFECTUEE'
+    );
+
+    // Scan after occMissed ends -> occMissed is flagged SIGNALE, occConducted is skipped
+    const scanAfterEnd = `${occMissed.date_seance}T23:59:00.000Z`;
+    const scan1 = await api('/api/rattrapages/teacher-absences/scan', {
+      method: 'POST',
+      token: n1Token,
+      body: JSON.stringify({ referenceNow: scanAfterEnd }),
+    });
+    assert.equal(scan1.status, 200);
+    assert.ok(Number(scan1.data.newlyDetectedCount) >= 1);
+
+    const list = scan1.data.absences as Array<{
+      occurrence_id: string;
+      statut: string;
+      seance_id: string;
+    }>;
+    assert.ok(!list.some((a) => a.occurrence_id === occConducted.id));
+    const missedEntry = list.find((a) => a.occurrence_id === occMissed.id);
+    assert.ok(missedEntry);
+    assert.equal(missedEntry.statut, 'SIGNALE');
+
+    // Re-running scan is idempotent (no duplicate alerts)
+    const scan2 = await api('/api/rattrapages/teacher-absences/scan', {
+      method: 'POST',
+      token: n1Token,
+      body: JSON.stringify({ referenceNow: scanAfterEnd }),
+    });
+    assert.equal(scan2.status, 200);
+    assert.equal(scan2.data.newlyDetectedCount, 0);
+
+    // A2 cannot resolve teacher absence alert (403); N1 resolves -> JUSTIFIE
+    const a2Resolve = await api(`/api/rattrapages/teacher-absences/${occMissed.id}/resolve`, {
+      method: 'PATCH',
+      token: a2Token,
+      body: JSON.stringify({ statut: 'JUSTIFIE' }),
+    });
+    assert.equal(a2Resolve.status, 403);
+
+    const n1Resolve = await api(`/api/rattrapages/teacher-absences/${occMissed.id}/resolve`, {
+      method: 'PATCH',
+      token: n1Token,
+      body: JSON.stringify({
+        statut: 'JUSTIFIE',
+        motif_resolution: 'Mission officielle validée',
+      }),
+    });
+    assert.equal(n1Resolve.status, 200);
+    assert.equal((n1Resolve.data.absence as { statut: string }).statut, 'JUSTIFIE');
+  });
 });

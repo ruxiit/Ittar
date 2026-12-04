@@ -6,6 +6,7 @@ import type {
   DemoPreset,
   RessourceCommentaire,
   Salle,
+  TeacherAbsenceSignal,
   Utilisateur,
 } from '../types/domain.js';
 import { createDemoDataset, ROLES } from './demo-dataset.js';
@@ -28,6 +29,7 @@ export const DEMO_PRESETS: Record<DemoPreset, string> = {
 
 const initial = createDemoDataset(8);
 const decisions_exclusion: DecisionExclusion[] = [];
+const teacher_absences: TeacherAbsenceSignal[] = [];
 
 export const chaosState: ChaosState = {
   r13Offline: false,
@@ -75,6 +77,7 @@ export const store = {
   seances: initial.seances,
   seance_occurrences: initial.seance_occurrences,
   demandes_rattrapage: initial.demandes_rattrapage,
+  teacher_absences,
   sessions_qr: initial.sessions_qr,
   presences: initial.presences,
   justificatifs: initial.justificatifs,
@@ -113,6 +116,7 @@ export function resetStore(): void {
   store.seances.splice(0, store.seances.length, ...fresh.seances);
   store.seance_occurrences.splice(0, store.seance_occurrences.length, ...fresh.seance_occurrences);
   store.demandes_rattrapage.splice(0, store.demandes_rattrapage.length);
+  store.teacher_absences.splice(0, store.teacher_absences.length);
   store.sessions_qr.splice(0, store.sessions_qr.length, ...fresh.sessions_qr);
   store.presences.splice(0, store.presences.length, ...fresh.presences);
   store.justificatifs.splice(0, store.justificatifs.length, ...fresh.justificatifs);

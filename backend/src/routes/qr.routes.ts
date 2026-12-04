@@ -11,6 +11,7 @@ import {
   generateNonceSecret,
   generateRotatingToken,
 } from '../services/qr.service.js';
+import { markOccurrenceCompleted } from '../services/teacher-absence.service.js';
 import { isSeancePublished } from '../services/timetable-scope.service.js';
 import type { Seance, SessionQR } from '../types/domain.js';
 import {
@@ -18,6 +19,7 @@ import {
   findActiveSessionQR,
   findSeance,
   getSeanceLiveCheckedIn,
+  resetSlotPresences,
   resolveTargetOccurrenceId,
   setSeanceQrActif,
 } from './presences.routes.js';
@@ -115,7 +117,14 @@ router.post(
         typeof (req.body as { occurrence_id?: unknown })?.occurrence_id === 'string'
           ? String((req.body as { occurrence_id?: string }).occurrence_id).trim()
           : null;
+      const resetRoster = Boolean(
+        (req.body as { reset_roster?: unknown })?.reset_roster
+      );
       const occurrenceId = await resolveTargetOccurrenceId(seanceId, requestedOccId);
+
+      if (resetRoster) {
+        await resetSlotPresences(seanceId, occurrenceId);
+      }
 
       const nowIso = new Date().toISOString();
       const expireIso = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
@@ -177,6 +186,7 @@ router.post(
       store.sessions_qr.push(newSession);
       await setSeanceQrActif(seanceId, true);
       seance.qr_actif = true;
+      await markOccurrenceCompleted(seanceId, occurrenceId);
 
       await logAudit({
         entiteType: 'SESSION_QR',
