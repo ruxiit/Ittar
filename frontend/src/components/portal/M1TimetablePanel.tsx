@@ -45,6 +45,20 @@ import { RattrapageModal } from './m1/RattrapageModal';
 import { RattrapageQueue } from './m1/RattrapageQueue';
 import { RoomStatusModal } from './m1/RoomStatusModal';
 import { TeacherAbsenceAlertsCard } from './m1/TeacherAbsenceAlertsCard';
+import { SemesterOverview } from './m1/SemesterOverview';
+
+function filterSeancesForWeek(
+  seances: SeanceItem[],
+  week: { index: number; start: string; end: string } | null
+): SeanceItem[] {
+  if (!week) return seances;
+  return seances.filter((s) => {
+    if (s.statut !== 'RATTRAPAGE') return true;
+    const dateOnly = s.date_seance?.slice(0, 10);
+    if (!dateOnly) return true;
+    return dateOnly >= week.start && dateOnly <= week.end;
+  });
+}
 
 export interface M1TimetablePanelProps {
   userRole: string;
@@ -94,6 +108,7 @@ export function M1TimetablePanel({
   const [loading, setLoading] = useState(true);
   const [refreshTick, setRefreshTick] = useState(0);
   const [showEvening, setShowEvening] = useState(false);
+  const [viewMode, setViewMode] = useState<'week' | 'semester'>('week');
   const [groupFilter, setGroupFilter] = useState<string>('ALL');
   const [roomFilter, setRoomFilter] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
@@ -120,6 +135,13 @@ export function M1TimetablePanel({
     clearApiCache();
     setRefreshTick((n) => n + 1);
   }, []);
+
+  // Auto-dismiss transient success banners so they don't clutter the workspace
+  useEffect(() => {
+    if (!banner || banner.variant !== 'success') return;
+    const timer = window.setTimeout(() => setBanner(null), 3500);
+    return () => window.clearTimeout(timer);
+  }, [banner]);
 
   const showError = useCallback(
     (err: unknown) => {
@@ -155,10 +177,16 @@ export function M1TimetablePanel({
             : Promise.resolve(null),
         ]);
         if (!active) return;
-        const list = Array.isArray(edtRes.emplois_du_temps) ? edtRes.emplois_du_temps : [];
+        const list = (Array.isArray(edtRes.emplois_du_temps) ? edtRes.emplois_du_temps : []).filter(
+          (e) => e.statut.toUpperCase() !== 'ARCHIVE'
+        );
         setEdts(list);
         setMeta(metaRes);
-        setAllSeances(Array.isArray(seancesRes.seances) ? seancesRes.seances : []);
+        setAllSeances(
+          (Array.isArray(seancesRes.seances) ? seancesRes.seances : []).filter(
+            (s) => !s.archivee
+          )
+        );
         setDemandes(ratRes.demandes ?? []);
         setTeacherAbsences(teacherAbsRes.absences ?? []);
         setStats(statsRes);
@@ -195,7 +223,7 @@ export function M1TimetablePanel({
   const printEdt = selectedEdt ?? edts[0] ?? null;
 
   const isLocked = Boolean(
-    selectedEdt && (selectedEdt.est_verrouille || selectedEdt.statut === 'PUBLIE')
+    selectedEdt && (selectedEdt.est_verrouille || selectedEdt.statut !== 'BROUILLON')
   );
   const studioEditable = isN1 && !isLocked && Boolean(selectedEdt);
 
@@ -236,7 +264,10 @@ export function M1TimetablePanel({
   }, [meta, selectedEdt]);
 
   const activeSeances = useMemo(
-    () => (selectedEdtId ? seances : []).filter((s) => s.statut.toUpperCase() !== 'ANNULEE'),
+    () =>
+      (selectedEdtId ? seances : []).filter(
+        (s) => !s.archivee && s.statut.toUpperCase() !== 'ANNULEE'
+      ),
     [seances, selectedEdtId]
   );
 
@@ -278,7 +309,9 @@ export function M1TimetablePanel({
   const selectedEdtPendingRattrapages = useMemo(
     () =>
       demandes.filter(
-        (d) => d.statut === 'EN_ATTENTE' && (!selectedEdtId || d.emploi_du_temps_id === selectedEdtId)
+        (d) =>
+          d.statut === 'EN_ATTENTE' &&
+          (!selectedEdtId || selectedEdtId === 'ALL' || d.emploi_du_temps_id === selectedEdtId)
       ),
     [demandes, selectedEdtId]
   );
@@ -847,9 +880,30 @@ export function M1TimetablePanel({
               {labels.eveningToggle}
             </button>
 
-            <span className="rounded-full bg-[#F5F5F7] px-3 py-1.5 text-xs font-semibold text-[#1D1D1F]">
-              {labels.weekView}
-            </span>
+            <div className="inline-flex items-center rounded-full bg-[#F5F5F7] p-0.5">
+              <button
+                type="button"
+                onClick={() => setViewMode('week')}
+                className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
+                  viewMode === 'week'
+                    ? 'bg-white text-[#1D1D1F] shadow-sm'
+                    : 'text-[#6E6E73] hover:text-[#1D1D1F]'
+                }`}
+              >
+                {labels.weekView}
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('semester')}
+                className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
+                  viewMode === 'semester'
+                    ? 'bg-white text-[#1D1D1F] shadow-sm'
+                    : 'text-[#6E6E73] hover:text-[#1D1D1F]'
+                }`}
+              >
+                {labels.semesterView}
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -916,45 +970,59 @@ export function M1TimetablePanel({
         </div>
       )}
 
-      {isN1 && selectedEdt && !isLocked && selectedEdt.replaces_edt_id && (
-        <div className="rounded-2xl border border-[#BAE6FD] bg-[#F0F9FF] px-4 py-2 text-xs font-medium text-[#0369A1] print:hidden">
-          {labels.revisionDraftBanner}
-        </div>
-      )}
-
-      {/* Active View: Week Grid */}
+      {/* Active View: Week Grid or Semestrial Program */}
       <div className="w-full print:my-auto print:pt-2">
-        <TimetableGrid
-          seances={visibleSeances}
-          slots={gridSlots}
-          edt={selectedEdt}
-          meta={meta}
-          labels={labels}
-          editable={studioEditable}
-          isDepartmentHead={isN1}
-          isTeacher={isTeacher}
-          mutatingId={mutatingId}
-          pendingRattrapages={selectedEdtPendingRattrapages}
-          canDecideRattrapage={isN1}
-          decidingRattrapageId={decidingRattrapageId}
-          onDecideRattrapage={(id, statut) => void handleDecideRattrapage(id, statut)}
-          onCellAdd={(day, slot) => setWizardTarget({ day, slot })}
-          onCancelSeance={(id) => void handleCancelSeance(id)}
-          onRequestRattrapage={(s) => setRattrapageSeance(s)}
-          onOpenAttendance={(s) => onOpenAttendance?.(s.id)}
-          onMoveSeance={(id, day, slot) => void handleMoveSeance(id, day, slot)}
-          onSwapSeances={(srcId, dstId) => void handleSwapSeances(srcId, dstId)}
-          onSeanceUpdated={(_updated, warning) => {
-            if (warning) {
-              setBanner({ variant: 'warning', message: warning });
-            } else {
-              setBanner({ variant: 'success', message: labels.save });
-            }
-            triggerRefresh();
-            onDataChanged?.();
-          }}
-          onError={showError}
-        />
+        {(() => {
+          const renderTimetableGrid = (gridSeances: SeanceItem[]) => (
+            <TimetableGrid
+              seances={gridSeances}
+              slots={gridSlots}
+              edt={selectedEdt}
+              meta={meta}
+              labels={labels}
+              editable={studioEditable}
+              isDepartmentHead={isN1}
+              isTeacher={isTeacher}
+              mutatingId={mutatingId}
+              pendingRattrapages={selectedEdtPendingRattrapages}
+              canDecideRattrapage={isN1}
+              decidingRattrapageId={decidingRattrapageId}
+              onDecideRattrapage={(id, statut) => void handleDecideRattrapage(id, statut)}
+              onCellAdd={(day, slot) => setWizardTarget({ day, slot })}
+              onCancelSeance={(id) => void handleCancelSeance(id)}
+              onRequestRattrapage={(s) => setRattrapageSeance(s)}
+              onOpenAttendance={(s) => onOpenAttendance?.(s.id)}
+              onMoveSeance={(id, day, slot) => void handleMoveSeance(id, day, slot)}
+              onSwapSeances={(srcId, dstId) => void handleSwapSeances(srcId, dstId)}
+              onSeanceUpdated={(_updated, warning) => {
+                if (warning) {
+                  setBanner({ variant: 'warning', message: warning });
+                } else {
+                  setBanner({ variant: 'success', message: labels.save });
+                }
+                triggerRefresh();
+                onDataChanged?.();
+              }}
+              onError={showError}
+            />
+          );
+
+          if (viewMode === 'semester') {
+            return (
+              <SemesterOverview
+                edt={selectedEdt ?? edts[0] ?? null}
+                seances={visibleSeances}
+                modules={meta?.modules ?? []}
+                labels={labels}
+                renderWeeklyProgram={(week) =>
+                  renderTimetableGrid(filterSeancesForWeek(visibleSeances, week))
+                }
+              />
+            );
+          }
+
+          return renderTimetableGrid(visibleSeances);
+        })()}
       </div>
 
       {/* Auto-Detected Teacher Absences + W4 Rattrapage Queue */}

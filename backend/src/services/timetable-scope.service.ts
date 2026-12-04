@@ -18,10 +18,11 @@ export function isEdtPublished(edt: EmploiDuTemps): boolean {
 }
 
 export function isEdtLocked(edt: EmploiDuTemps): boolean {
-  return edt.est_verrouille === true || edt.statut === 'PUBLIE';
+  return edt.est_verrouille === true || edt.statut === 'PUBLIE' || edt.statut === 'ARCHIVE';
 }
 
 export function isSeancePublished(seance: Seance): boolean {
+  if (seance.archivee) return false;
   return seance.statut === 'PUBLIEE' || seance.statut === 'RATTRAPAGE';
 }
 
@@ -45,12 +46,13 @@ export function filterVisibleEdts(
   departements: Departement[],
   groupes: Groupe[]
 ): EmploiDuTemps[] {
+  const activeEdts = edts.filter((edt) => edt.statut !== 'ARCHIVE');
   const deptMap = new Map(departements.map((d) => [d.id, d]));
 
   switch (user.role) {
     case ROLES.A1_ETUDIANT: {
       const userSectionIds = getUserSectionIdsSync(user, groupes);
-      return edts.filter((edt) => {
+      return activeEdts.filter((edt) => {
         if (!isEdtPublished(edt)) return false;
         if (edt.section_id && userSectionIds.size > 0) {
           return userSectionIds.has(edt.section_id);
@@ -59,21 +61,21 @@ export function filterVisibleEdts(
       });
     }
     case ROLES.A2_ENSEIGNANT:
-      return edts.filter((edt) => isEdtPublished(edt));
+      return activeEdts.filter((edt) => isEdtPublished(edt));
     case ROLES.A3_ATS:
-      return edts.filter((edt) => isEdtPublished(edt));
+      return activeEdts.filter((edt) => isEdtPublished(edt));
     case ROLES.N1_CHEF_DEPT:
-      return edts.filter(
+      return activeEdts.filter(
         (edt) => !user.departement_id || edt.departement_id === user.departement_id
       );
     case ROLES.N2_DOYEN:
-      return edts.filter((edt) => {
+      return activeEdts.filter((edt) => {
         if (!user.faculte_id) return true;
         const dept = edt.departement_id ? deptMap.get(edt.departement_id) : undefined;
         return dept ? dept.faculte_id === user.faculte_id : false;
       });
     case ROLES.N3_RECTORAT:
-      return edts;
+      return activeEdts;
     default:
       return [];
   }
@@ -83,24 +85,29 @@ export function filterVisibleSeances(
   seances: Seance[],
   edts: EmploiDuTemps[],
   user: AuthUser,
-  groupes: Groupe[]
+  groupes: Groupe[],
+  departements: Departement[] = store.departements
 ): Seance[] {
   const edtMap = new Map(edts.map((e) => [e.id, e]));
   const visibleEdtIds = new Set(
-    filterVisibleEdts(edts, user, store.departements, groupes).map((e) => e.id)
+    filterVisibleEdts(edts, user, departements, groupes).map((e) => e.id)
   );
 
   const userGroupSet = new Set(user.group_ids ?? []);
   const userSectionSet = getUserSectionIdsSync(user, groupes);
 
   return seances.filter((s) => {
+    if (s.archivee) return false;
+
     const edtId = getSeanceEdtId(s);
+    const edt = edtId ? edtMap.get(edtId) : undefined;
+    if (edt && edt.statut === 'ARCHIVE') return false;
+
     if (edtId && !visibleEdtIds.has(edtId)) {
       // Teacher A2 might teach across published EDTs even outside own department
       if (user.role !== ROLES.A2_ENSEIGNANT) {
         return false;
       }
-      const edt = edtMap.get(edtId);
       if (!edt || !isEdtPublished(edt)) return false;
     }
 

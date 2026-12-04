@@ -101,6 +101,10 @@ export function TeacherAbsenceAlertsCard({
   const INITIAL_VISIBLE_COUNT = 10;
   const visibleAbsences = showAll ? absences : absences.slice(0, INITIAL_VISIBLE_COUNT);
 
+  if (!isN1 && absences.length === 0) {
+    return null;
+  }
+
   const handleScan = async () => {
     setScanning(true);
     try {

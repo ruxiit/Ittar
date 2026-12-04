@@ -123,6 +123,7 @@ export interface SeanceItem {
   creneau_horaire: string;
   date_seance: string | null;
   statut: string;
+  archivee?: boolean;
   r13_verifie?: boolean;
   module_code: string | null;
   module_nom: string | null;

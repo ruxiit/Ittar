@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import type { M1Labels } from './labels';
 import type { EdtItem, MetaModule, SeanceItem } from './types';
 
@@ -9,6 +9,7 @@ interface SemesterOverviewProps {
   seances: SeanceItem[];
   modules: MetaModule[];
   labels: M1Labels;
+  renderWeeklyProgram?: (week: { index: number; start: string; end: string } | null) => React.ReactNode;
 }
 
 function buildSemesterWeeks(dateDebut?: string | null, dateFin?: string | null) {
@@ -40,10 +41,28 @@ export function SemesterOverview({
   seances,
   modules,
   labels,
+  renderWeeklyProgram,
 }: SemesterOverviewProps) {
   const weeks = useMemo(
     () => buildSemesterWeeks(edt?.date_debut, edt?.date_fin),
     [edt?.date_debut, edt?.date_fin]
+  );
+
+  const [selectedWeekIndex, setSelectedWeekIndex] = useState<number>(() => {
+    const today = new Date().toISOString().slice(0, 10);
+    const initialWeeks = buildSemesterWeeks(edt?.date_debut, edt?.date_fin);
+    const match = initialWeeks.find((w) => today >= w.start && today <= w.end);
+    return match ? match.index : 1;
+  });
+
+  const activeWeek = useMemo(() => {
+    if (weeks.length === 0) return null;
+    return weeks.find((w) => w.index === selectedWeekIndex) ?? weeks[0];
+  }, [weeks, selectedWeekIndex]);
+
+  const regularCount = useMemo(
+    () => seances.filter((s) => s.statut !== 'RATTRAPAGE' && s.statut !== 'ANNULEE').length,
+    [seances]
   );
 
   const moduleBreakdown = useMemo(() => {
@@ -82,24 +101,68 @@ export function SemesterOverview({
           {labels.semesterWeeksTitle} ({weeks.length})
         </div>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
-          {weeks.map((w) => (
-            <div
-              key={w.index}
-              className="rounded-2xl border border-[#E5E5EA] bg-white px-3 py-2.5"
-            >
-              <div className="font-mono text-[11px] font-bold text-[#00752E]">
-                S{w.index}
-              </div>
-              <div className="mt-0.5 font-mono text-[10px] text-[#6E6E73]">
-                {w.start.slice(5)} → {w.end.slice(5)}
-              </div>
-              <div className="mt-1 font-mono text-[10px] font-semibold text-[#1D1D1F]">
-                {seances.filter((s) => s.statut !== 'RATTRAPAGE').length} {labels.colStatus === 'الحالة' ? 'حصة' : 'séances'}
-              </div>
-            </div>
-          ))}
+          {weeks.map((w) => {
+            const makeupCount = seances.filter((s) => {
+              if (s.statut !== 'RATTRAPAGE') return false;
+              const dateOnly = s.date_seance?.slice(0, 10);
+              if (!dateOnly) return true;
+              return dateOnly >= w.start && dateOnly <= w.end;
+            }).length;
+            const totalWeekCount = regularCount + makeupCount;
+            const isSelected = activeWeek?.index === w.index;
+            return (
+              <button
+                key={w.index}
+                type="button"
+                onClick={() => setSelectedWeekIndex(w.index)}
+                className={`rounded-2xl border px-3 py-2.5 text-start transition ${
+                  isSelected
+                    ? 'border-[#00752E] bg-[#ECFDF5] shadow-sm'
+                    : 'border-[#E5E5EA] bg-white hover:border-[#00752E]/50'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="font-mono text-[11px] font-bold text-[#00752E]">
+                    S{w.index}
+                  </span>
+                  {makeupCount > 0 && (
+                    <span className="rounded bg-[#FEF3C7] px-1.5 py-0.5 font-mono text-[9px] font-semibold text-[#92400E]">
+                      +{makeupCount}
+                    </span>
+                  )}
+                </div>
+                <div className="mt-0.5 font-mono text-[10px] text-[#6E6E73]">
+                  {w.start.slice(5)} → {w.end.slice(5)}
+                </div>
+                <div className="mt-1 font-mono text-[10px] font-semibold text-[#1D1D1F]">
+                  {totalWeekCount} {labels.colStatus === 'الحالة' ? 'حصة' : 'séances'}
+                </div>
+              </button>
+            );
+          })}
         </div>
       </div>
+
+      {renderWeeklyProgram && (
+        <div className="space-y-3">
+          {activeWeek && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#E5E5EA] bg-white px-4 py-2.5">
+              <div className="flex items-center gap-2">
+                <span className="rounded-lg bg-[#ECFDF5] px-2.5 py-1 font-mono text-xs font-bold text-[#00752E]">
+                  {labels.weekLabel} S{activeWeek.index}
+                </span>
+                <span className="font-mono text-xs font-medium text-[#1D1D1F]">
+                  {activeWeek.start} → {activeWeek.end}
+                </span>
+              </div>
+              <span className="text-xs font-medium text-[#6E6E73]">
+                {labels.weekView}
+              </span>
+            </div>
+          )}
+          {renderWeeklyProgram(activeWeek)}
+        </div>
+      )}
 
       {/* Module Volumes */}
       <div className="rounded-3xl border border-[#E5E5EA] bg-[#FBFBFD] p-4">

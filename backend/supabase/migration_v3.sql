@@ -43,5 +43,26 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_seance_section_cm_slot
   ON seances (jour_semaine, creneau_horaire, section_id)
   WHERE statut IN ('PUBLIEE', 'RATTRAPAGE') AND archivee = FALSE AND type = 'CM' AND section_id IS NOT NULL;
 
+-- 4b. Enforce intra-EDT uniqueness across ALL non-cancelled, non-archived seances (including BROUILLON drafts)
+DROP INDEX IF EXISTS uq_edt_seance_salle_slot;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_edt_seance_salle_slot
+  ON seances (emploi_du_temps_id, jour_semaine, creneau_horaire, salle_code)
+  WHERE statut <> 'ANNULEE' AND archivee = FALSE;
+
+DROP INDEX IF EXISTS uq_edt_seance_enseignant_slot;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_edt_seance_enseignant_slot
+  ON seances (emploi_du_temps_id, jour_semaine, creneau_horaire, enseignant_id)
+  WHERE statut <> 'ANNULEE' AND archivee = FALSE;
+
+DROP INDEX IF EXISTS uq_edt_seance_groupe_slot;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_edt_seance_groupe_slot
+  ON seances (emploi_du_temps_id, jour_semaine, creneau_horaire, groupe_id)
+  WHERE statut <> 'ANNULEE' AND archivee = FALSE AND groupe_id IS NOT NULL;
+
+DROP INDEX IF EXISTS uq_edt_seance_section_cm_slot;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_edt_seance_section_cm_slot
+  ON seances (emploi_du_temps_id, jour_semaine, creneau_horaire, section_id)
+  WHERE statut <> 'ANNULEE' AND archivee = FALSE AND type = 'CM' AND section_id IS NOT NULL;
+
 -- 5. Reload PostgREST schema cache so Supabase API recognizes the new columns immediately
 NOTIFY pgrst, 'reload schema';

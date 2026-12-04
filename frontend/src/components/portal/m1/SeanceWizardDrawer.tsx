@@ -116,6 +116,14 @@ export function SeanceWizardDrawer({
 
   if (!open) return null;
 
+  const resetSelectionsOnSlotChange = () => {
+    setType(null);
+    setModuleId('');
+    setGroupeId(null);
+    setTeacherId('');
+    setStep('type');
+  };
+
   const handleSelectType = (nextType: SeanceType) => {
     setType(nextType);
     setModuleId('');
@@ -221,7 +229,10 @@ export function SeanceWizardDrawer({
             <select
               aria-label={labels.colDay}
               value={day}
-              onChange={(e) => setDay(e.target.value)}
+              onChange={(e) => {
+                setDay(e.target.value);
+                resetSelectionsOnSlotChange();
+              }}
               className="rounded-xl border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-2 text-xs font-semibold text-[#1D1D1F] outline-none focus:border-[#00752E]"
             >
               {WORKING_DAYS.map((d) => (
@@ -233,7 +244,10 @@ export function SeanceWizardDrawer({
             <select
               aria-label={labels.colTime}
               value={slot}
-              onChange={(e) => setSlot(e.target.value)}
+              onChange={(e) => {
+                setSlot(e.target.value);
+                resetSelectionsOnSlotChange();
+              }}
               className="rounded-xl border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-2 font-mono text-xs font-semibold text-[#1D1D1F] outline-none focus:border-[#00752E]"
             >
               {ALL_TIME_SLOTS.map((s) => (
@@ -300,7 +314,7 @@ export function SeanceWizardDrawer({
                       <button
                         key={t}
                         type="button"
-                        disabled={!allowed}
+                        disabled={!allowed || loadingAvail}
                         onClick={() => handleSelectType(t)}
                         className={`flex flex-col items-center justify-center rounded-2xl border p-4 text-center transition-all ${
                           allowed
@@ -356,7 +370,7 @@ export function SeanceWizardDrawer({
                   <button
                     key={grp.id}
                     type="button"
-                    disabled={grp.busy}
+                    disabled={grp.busy || loadingAvail}
                     onClick={() => handleSelectGroup(grp.id)}
                     className={`flex w-full items-center justify-between rounded-2xl border px-3.5 py-2.5 text-start transition-colors ${
                       grp.busy
@@ -393,7 +407,7 @@ export function SeanceWizardDrawer({
                     <button
                       key={t.id}
                       type="button"
-                      disabled={t.busy}
+                      disabled={t.busy || loadingAvail}
                       onClick={() => handleSelectTeacher(t.id)}
                       className={`flex w-full items-center justify-between rounded-2xl border px-3.5 py-2.5 text-start transition-colors ${
                         t.busy
@@ -421,7 +435,7 @@ export function SeanceWizardDrawer({
                   <button
                     key={r.code}
                     type="button"
-                    disabled={r.disabled || saving}
+                    disabled={r.disabled || saving || loadingAvail}
                     onClick={() => void handleSelectRoom(r.code)}
                     className={`flex flex-col justify-between rounded-2xl border p-3 text-start transition-colors ${
                       r.disabled

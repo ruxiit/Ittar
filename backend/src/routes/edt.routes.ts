@@ -7,6 +7,8 @@ import {
   WORKING_DAYS,
   generateSemesterOccurrenceDates,
   isWorkingDay,
+  normalizeDay,
+  normalizeSlotString,
   parseSlotToMinutes,
 } from '../config/timetable.constants.js';
 import {
@@ -21,10 +23,14 @@ import store, {
 } from '../data/store.js';
 import { authenticateJWT, requireRole } from '../middleware/auth.middleware.js';
 import { logAudit } from '../services/audit.service.js';
+import { detectConflicts } from '../services/conflict-engine.service.js';
 import { invalidateCache } from '../services/data-cache.service.js';
 import { checkRoomAvailability } from '../services/r13.service.js';
 import { updateRoomStatusAndHandleMaintenance } from '../services/room-status.service.js';
-import { loadTimetableContext } from '../services/timetable-data.service.js';
+import {
+  loadTimetableContext,
+  withTimetableWriteLock,
+} from '../services/timetable-data.service.js';
 import {
   assertN1OwnsEdt,
   assertN2OwnsEdt,
@@ -116,6 +122,20 @@ function resolveSeanceTimes(seance: Seance): { start: string; end: string } {
   };
 }
 
+function buildRevisionCode(baseCode: string, existingCodes: Set<string>): string {
+  const stem = baseCode.replace(/-(?:REV-?\d+|V\d+)$/i, '').trim() || 'EDT';
+  for (let ver = 2; ver <= 99; ver += 1) {
+    const suffix = `-V${ver}`;
+    const trimmedStem = stem.slice(0, 50 - suffix.length);
+    const candidate = `${trimmedStem}${suffix}`;
+    if (!existingCodes.has(candidate.toLowerCase())) {
+      return candidate;
+    }
+  }
+  const fallbackSuffix = `-${Date.now().toString(36).slice(-5).toUpperCase()}`;
+  return `${stem.slice(0, 50 - fallbackSuffix.length)}${fallbackSuffix}`;
+}
+
 /**
  * GET /api/edt
  * Lists emplois_du_temps strictly scoped to the user's RBAC permissions.
@@ -138,7 +158,13 @@ router.get('/', authenticateJWT, async (req: Request, res: Response, next: NextF
         (!sectionId || e.section_id === sectionId)
     );
 
-    const visibleSeances = filterVisibleSeances(ctx.seances, ctx.edts, req.user!, ctx.groupes);
+    const visibleSeances = filterVisibleSeances(
+      ctx.seances,
+      ctx.edts,
+      req.user!,
+      ctx.groupes,
+      ctx.departements
+    );
     const deptMap = new Map(ctx.departements.map((d) => [d.id, d]));
     const countMap = new Map<string, number>();
 
@@ -295,7 +321,7 @@ router.get(
       const visibleEdtIds = new Set(visibleEdts.map((e) => e.id));
 
       const activeSeances = ctx.seances.filter((s) => {
-        if (s.statut === 'ANNULEE') return false;
+        if (s.statut === 'ANNULEE' || s.archivee) return false;
         const edtId = getSeanceEdtId(s);
         return Boolean(edtId && visibleEdtIds.has(edtId));
       });
@@ -540,6 +566,27 @@ router.post(
         });
       }
 
+      const existingForSectionSemester = ctx.edts.find(
+        (e) =>
+          e.statut !== 'ARCHIVE' &&
+          e.section_id === section_id &&
+          (e.semestre ?? '').trim().toLowerCase() === semestre.toLowerCase() &&
+          (e.periode ?? 'AUTOMNE').trim().toUpperCase() === periode &&
+          (e.annee_universitaire ?? ANNEE_UNIVERSITAIRE).trim() === annee_universitaire
+      );
+
+      if (existingForSectionSemester) {
+        return res.status(409).json({
+          error:
+            existingForSectionSemester.statut === 'PUBLIE'
+              ? `Cette section possède déjà un emploi du temps publié pour ${semestre} (${existingForSectionSemester.code}). Utilisez « Modifier en brouillon » pour préparer une mise à jour.`
+              : `Cette section possède déjà un brouillon pour ${semestre} (${existingForSectionSemester.code}). Modifiez-le ou supprimez-le.`,
+          reasonCode: 'EDT_ALREADY_EXISTS',
+          existingEdtId: existingForSectionSemester.id,
+          existingStatut: existingForSectionSemester.statut,
+        });
+      }
+
       const departement_id = req.user?.departement_id ?? section.departement_id;
       const now = new Date().toISOString();
       const newId = crypto.randomUUID();
@@ -622,6 +669,281 @@ router.post(
 );
 
 /**
+ * DELETE /api/edt/:id
+ * Deletes a BROUILLON EmploiDuTemps and its draft seances (N1_CHEF_DEPT of that department only).
+ */
+router.delete(
+  '/:id',
+  authenticateJWT,
+  requireRole(ROLES.N1_CHEF_DEPT),
+  async (req: Request<{ id: string }>, res: Response, next: NextFunction) => {
+    try {
+      return await withTimetableWriteLock(async () => {
+        const { id } = req.params;
+        const ctx = await loadTimetableContext();
+        const edt = ctx.maps.edts.get(id);
+
+        if (!edt) {
+          return res.status(404).json({ error: `Emploi du temps '${id}' introuvable` });
+        }
+
+        const ownership = assertN1OwnsEdt(edt, req.user!);
+        if (!ownership.ok) {
+          return res.status(ownership.status).json({ error: ownership.error });
+        }
+
+        if (edt.statut !== 'BROUILLON' || isEdtLocked(edt)) {
+          return res.status(409).json({
+            error:
+              'Impossible de supprimer un emploi du temps publié ou archivé : seuls les brouillons peuvent être supprimés.',
+            reasonCode: 'EDT_NOT_DRAFT',
+          });
+        }
+
+        if (isSupabaseActive() && supabaseAdmin) {
+          const { error } = await supabaseAdmin.from('emplois_du_temps').delete().eq('id', id);
+          if (error) {
+            return res.status(500).json({ error: error.message });
+          }
+          invalidateCache('table:emplois_du_temps', 'table:seances', 'table:seance_occurrences');
+        } else {
+          const seanceIds = new Set(
+            store.seances.filter((s) => getSeanceEdtId(s) === id).map((s) => s.id)
+          );
+          store.seance_occurrences = store.seance_occurrences.filter(
+            (o) => !seanceIds.has(o.seance_id)
+          );
+          store.demandes_rattrapage = store.demandes_rattrapage.filter(
+            (d) => d.emploi_du_temps_id !== id && !seanceIds.has(d.seance_origine_id)
+          );
+          store.seances = store.seances.filter((s) => getSeanceEdtId(s) !== id);
+          store.emplois_du_temps = store.emplois_du_temps.filter((e) => e.id !== id);
+        }
+
+        await logAudit({
+          entiteType: 'EMPLOI_DU_TEMPS',
+          entiteId: id,
+          action: 'DELETE_EDT',
+          acteurId: req.user?.id ?? null,
+          details: {
+            code: edt.code ?? null,
+            semestre: edt.semestre ?? null,
+            section_id: edt.section_id ?? null,
+            replaces_edt_id: edt.replaces_edt_id ?? null,
+          },
+        });
+
+        return res.json({
+          deleted: true,
+          id,
+          restoredEdtId: edt.replaces_edt_id ?? null,
+        });
+      });
+    } catch (err) {
+      return next(err);
+    }
+  }
+);
+
+/**
+ * POST /api/edt/:id/revise
+ * Clones a PUBLIE EmploiDuTemps into a BROUILLON revision draft (or returns the existing draft).
+ */
+router.post(
+  '/:id/revise',
+  authenticateJWT,
+  requireRole(ROLES.N1_CHEF_DEPT),
+  async (req: Request<{ id: string }>, res: Response, next: NextFunction) => {
+    try {
+      return await withTimetableWriteLock(async () => {
+        const { id } = req.params;
+        const ctx = await loadTimetableContext();
+        const edt = ctx.maps.edts.get(id);
+
+        if (!edt) {
+          return res.status(404).json({ error: `Emploi du temps '${id}' introuvable` });
+        }
+
+        const ownership = assertN1OwnsEdt(edt, req.user!);
+        if (!ownership.ok) {
+          return res.status(ownership.status).json({ error: ownership.error });
+        }
+
+        if (edt.statut !== 'PUBLIE') {
+          return res.status(409).json({
+            error: 'Seul un emploi du temps publié peut être ouvert en brouillon de mise à jour.',
+            reasonCode: 'EDT_NOT_PUBLISHED',
+          });
+        }
+
+        const sourceSeances = ctx.seances.filter(
+          (s) => getSeanceEdtId(s) === id && s.statut !== 'ANNULEE' && !s.archivee
+        );
+
+        const existingDraft = ctx.edts.find(
+          (e) =>
+            e.statut === 'BROUILLON' &&
+            (e.replaces_edt_id === id ||
+              (Boolean(edt.section_id) &&
+                e.section_id === edt.section_id &&
+                (e.semestre ?? '').trim().toLowerCase() ===
+                  (edt.semestre ?? '').trim().toLowerCase() &&
+                (e.annee_universitaire ?? ANNEE_UNIVERSITAIRE) ===
+                  (edt.annee_universitaire ?? ANNEE_UNIVERSITAIRE)))
+        );
+
+        if (existingDraft) {
+          const draftSeancesCount = ctx.seances.filter(
+            (s) =>
+              getSeanceEdtId(s) === existingDraft.id && s.statut !== 'ANNULEE' && !s.archivee
+          ).length;
+          return res.json({
+            edt: { ...existingDraft, est_verrouille: false, seances_count: draftSeancesCount },
+            alreadyExisted: true,
+            clonedSeancesCount: draftSeancesCount,
+          });
+        }
+
+        const existingCodes = new Set(ctx.edts.map((e) => (e.code ?? '').toLowerCase()));
+        const newCode = buildRevisionCode(edt.code ?? `EDT-${id.slice(0, 6)}`, existingCodes);
+        const now = new Date().toISOString();
+        const newEdtId = crypto.randomUUID();
+
+        let createdEdt: EmploiDuTemps | null = null;
+        const clonedSeances: Seance[] = sourceSeances.map((orig) => ({
+          id: crypto.randomUUID(),
+          emploi_id: newEdtId,
+          emploi_du_temps_id: newEdtId,
+          section_id: orig.section_id || edt.section_id || '',
+          module_id: orig.module_id,
+          groupe_id: orig.groupe_id,
+          enseignant_id: orig.enseignant_id,
+          salle_code: orig.salle_code,
+          type: orig.type ?? 'CM',
+          jour_semaine: orig.jour_semaine,
+          creneau_horaire: orig.creneau_horaire,
+          heure_debut: orig.heure_debut,
+          heure_fin: orig.heure_fin,
+          date_seance: orig.date_seance,
+          statut: 'BROUILLON',
+          r13_verifie: orig.r13_verifie ?? true,
+          qr_actif: false,
+          archivee: false,
+          motif_annulation: null,
+          seance_origine_id: orig.id,
+          created_at: now,
+          updated_at: now,
+        }));
+
+        if (isSupabaseActive() && supabaseAdmin) {
+          const { data: edtData, error: edtErr } = await supabaseAdmin
+            .from('emplois_du_temps')
+            .insert({
+              id: newEdtId,
+              code: newCode,
+              semestre: edt.semestre ?? 'S5',
+              periode: edt.periode ?? 'AUTOMNE',
+              annee_universitaire: edt.annee_universitaire ?? ANNEE_UNIVERSITAIRE,
+              departement_id: edt.departement_id,
+              section_id: edt.section_id,
+              cree_par: req.user?.id ?? null,
+              replaces_edt_id: id,
+              statut: 'BROUILLON',
+              date_debut: edt.date_debut ?? SEMESTER_START_DATE,
+              date_fin: edt.date_fin ?? SEMESTER_END_DATE,
+              date_publication: null,
+            })
+            .select('*')
+            .single();
+
+          if (edtErr || !edtData) {
+            return res.status(500).json({ error: edtErr?.message ?? 'Erreur création brouillon' });
+          }
+
+          if (clonedSeances.length > 0) {
+            const { error: seanceErr } = await supabaseAdmin.from('seances').insert(
+              clonedSeances.map((s) => ({
+                id: s.id,
+                emploi_du_temps_id: s.emploi_du_temps_id,
+                section_id: s.section_id,
+                module_id: s.module_id,
+                groupe_id: s.groupe_id,
+                enseignant_id: s.enseignant_id,
+                salle_code: s.salle_code,
+                type: s.type,
+                statut: 'BROUILLON',
+                jour_semaine: s.jour_semaine,
+                creneau_horaire: s.creneau_horaire,
+                heure_debut: s.heure_debut,
+                heure_fin: s.heure_fin,
+                date_seance: s.date_seance,
+                r13_verifie: s.r13_verifie,
+                qr_actif: false,
+                archivee: false,
+                seance_origine_id: s.seance_origine_id,
+              }))
+            );
+            if (seanceErr) {
+              await supabaseAdmin.from('emplois_du_temps').delete().eq('id', newEdtId);
+              return res.status(500).json({ error: seanceErr.message });
+            }
+          }
+
+          invalidateCache('table:emplois_du_temps', 'table:seances');
+          createdEdt = { ...(edtData as EmploiDuTemps), est_verrouille: false };
+        } else {
+          createdEdt = {
+            id: newEdtId,
+            code: newCode,
+            semestre: edt.semestre ?? 'S5',
+            periode: edt.periode ?? 'AUTOMNE',
+            annee_universitaire: edt.annee_universitaire ?? ANNEE_UNIVERSITAIRE,
+            departement_id: edt.departement_id,
+            section_id: edt.section_id,
+            cree_par: req.user?.id ?? null,
+            publie_par: null,
+            replaces_edt_id: id,
+            statut: 'BROUILLON',
+            est_verrouille: false,
+            date_debut: edt.date_debut ?? SEMESTER_START_DATE,
+            date_fin: edt.date_fin ?? SEMESTER_END_DATE,
+            date_publication: null,
+            created_at: now,
+            updated_at: now,
+          };
+          store.emplois_du_temps.push(createdEdt);
+          store.seances.push(...clonedSeances);
+        }
+
+        await logAudit({
+          entiteType: 'EMPLOI_DU_TEMPS',
+          entiteId: newEdtId,
+          action: 'REVISE_EDT',
+          acteurId: req.user?.id ?? null,
+          details: {
+            sourceEdtId: id,
+            code: newCode,
+            clonedSeancesCount: clonedSeances.length,
+          },
+        });
+
+        return res.status(201).json({
+          edt: {
+            ...createdEdt,
+            est_verrouille: false,
+            seances_count: clonedSeances.length,
+          },
+          alreadyExisted: false,
+          clonedSeancesCount: clonedSeances.length,
+        });
+      });
+    } catch (err) {
+      return next(err);
+    }
+  }
+);
+
+/**
  * PATCH /api/edt/:id/publish
  * Locks and publishes an EDT (N1 of that department only).
  * Verifies non-empty, re-checks any R13-unverified seances, generates semester occurrences,
@@ -646,14 +968,51 @@ router.patch(
         return res.status(ownership.status).json({ error: ownership.error });
       }
 
+      if (edt.statut === 'ARCHIVE') {
+        return res.status(409).json({
+          error: 'Impossible de publier un emploi du temps archivé.',
+          reasonCode: 'EDT_ARCHIVED',
+        });
+      }
+
       const activeSeances = ctx.seances.filter(
-        (s) => getSeanceEdtId(s) === id && s.statut !== 'ANNULEE'
+        (s) => getSeanceEdtId(s) === id && s.statut !== 'ANNULEE' && !s.archivee
       );
 
       if (activeSeances.length === 0) {
         return res.status(400).json({
           error: 'Impossible de publier un emploi du temps vide : ajoutez au moins une séance.',
         });
+      }
+
+      // Enforce zero room, teacher, group, or section-CM conflicts across all active seances before publish
+      for (const s of activeSeances) {
+        const conflicts = detectConflicts(
+          ctx.seances,
+          {
+            emploi_du_temps_id: id,
+            section_id: s.section_id || edt.section_id || '',
+            module_id: s.module_id,
+            type: (s.type ?? 'CM') as 'CM' | 'TD' | 'TP',
+            groupe_id: s.groupe_id,
+            enseignant_id: s.enseignant_id,
+            salle_code: s.salle_code,
+            jour_semaine: normalizeDay(s.jour_semaine ?? 'DIMANCHE'),
+            creneau_horaire: normalizeSlotString(s.creneau_horaire ?? '08:00-09:30'),
+          },
+          ctx.maps,
+          s.id
+        );
+        if (conflicts.length > 0) {
+          const primary = conflicts[0];
+          return res.status(409).json({
+            error: primary.message,
+            resource: primary.resource,
+            reasonCode: primary.reasonCode,
+            message: primary.message,
+            conflicts,
+          });
+        }
       }
 
       // Re-verify any seances created during Mode Dégradé (r13_verifie === false)
@@ -729,9 +1088,9 @@ router.patch(
 
         const { data: seanceData, error: seanceError } = await supabaseAdmin
           .from('seances')
-          .update({ statut: 'PUBLIEE' })
+          .update({ statut: 'PUBLIEE', archivee: false })
           .eq('emploi_du_temps_id', id)
-          .eq('statut', 'BROUILLON')
+          .neq('statut', 'ANNULEE')
           .select('id');
 
         if (!seanceError && Array.isArray(seanceData)) {
@@ -928,6 +1287,12 @@ router.patch(
         return res.status(404).json({ error: `Emploi du temps '${id}' introuvable` });
       }
 
+      if (edt.statut === 'ARCHIVE') {
+        return res.status(409).json({
+          error: 'Impossible de déverrouiller un emploi du temps archivé.',
+        });
+      }
+
       const ownership = assertN2OwnsEdt(edt, req.user!, ctx.departements);
       if (!ownership.ok) {
         return res.status(ownership.status).json({ error: ownership.error });
@@ -950,7 +1315,7 @@ router.patch(
 
         await supabaseAdmin
           .from('seances')
-          .update({ statut: 'BROUILLON' })
+          .update({ statut: 'BROUILLON', archivee: false })
           .eq('emploi_du_temps_id', id)
           .eq('statut', 'PUBLIEE');
 
@@ -1041,39 +1406,56 @@ router.get(
   async (req: Request<{ id: string }>, res: Response, next: NextFunction) => {
     try {
       const { id } = req.params;
+      const isAllMode = id.trim().toLowerCase() === 'all';
       const ctx = await loadTimetableContext();
-      const edt = ctx.maps.edts.get(id);
+      const singleEdt = isAllMode ? undefined : ctx.maps.edts.get(id);
 
-      if (!edt) {
+      if (!isAllMode && !singleEdt) {
         return res.status(404).json({ error: `Emploi du temps '${id}' introuvable` });
       }
 
-      if (!canUserAccessEdt(edt, req.user!, ctx.departements, ctx.groupes)) {
+      if (singleEdt && !canUserAccessEdt(singleEdt, req.user!, ctx.departements, ctx.groupes)) {
         return res.status(403).json({
           error: 'Accès refusé : vous ne pouvez pas exporter cet emploi du temps',
         });
       }
 
-      const seances = filterVisibleSeances(ctx.seances, ctx.edts, req.user!, ctx.groupes).filter(
-        (s) => getSeanceEdtId(s) === id && s.statut !== 'ANNULEE'
+      const visibleEdts = filterVisibleEdts(ctx.edts, req.user!, ctx.departements, ctx.groupes);
+      const visibleSeances = filterVisibleSeances(
+        ctx.seances,
+        ctx.edts,
+        req.user!,
+        ctx.groupes,
+        ctx.departements
+      );
+      const seances = visibleSeances.filter(
+        (s) => s.statut !== 'ANNULEE' && (isAllMode || getSeanceEdtId(s) === id)
       );
 
+      const fallbackEdt = singleEdt ?? visibleEdts[0] ?? ctx.edts[0];
       const dtStamp = formatUtcIcsTimestamp(new Date());
-      const untilStr = (edt.date_fin || SEMESTER_END_DATE).slice(0, 10).replace(/-/g, '') + 'T235959Z';
+      const calendarTitle = isAllMode
+        ? `Ittar - ${req.user?.nom_complet ?? 'Planning'}`
+        : `Ittar - ${singleEdt?.code ?? id}`;
+
       const lines: string[] = [
         'BEGIN:VCALENDAR',
         'VERSION:2.0',
         'PRODID:-//UBMA//Ittar PUI R2//FR',
         'CALSCALE:GREGORIAN',
         'METHOD:PUBLISH',
-        foldIcsLine(`X-WR-CALNAME:${escapeIcsText(`Ittar - ${edt.code ?? id}`)}`),
+        foldIcsLine(`X-WR-CALNAME:${escapeIcsText(calendarTitle)}`),
         'X-WR-TIMEZONE:Africa/Algiers',
       ];
 
       for (const seance of seances) {
+        const seanceEdt =
+          singleEdt ?? ctx.maps.edts.get(getSeanceEdtId(seance) ?? '') ?? fallbackEdt;
+        if (!seanceEdt) continue;
+
         const mod = ctx.maps.modules.get(seance.module_id);
         const grp = seance.groupe_id ? ctx.maps.groupes.get(seance.groupe_id) : undefined;
-        const sec = ctx.maps.sections.get(seance.section_id || edt.section_id || '');
+        const sec = ctx.maps.sections.get(seance.section_id || seanceEdt.section_id || '');
         const ens = ctx.maps.utilisateurs.get(seance.enseignant_id);
         const salle = ctx.maps.salles.get(seance.salle_code.toUpperCase());
 
@@ -1086,8 +1468,10 @@ router.get(
           ? `${seance.salle_code} (${salle.batiment})`
           : seance.salle_code;
 
-        const dateStr = resolveFirstSeanceDateStr(seance, edt);
+        const dateStr = resolveFirstSeanceDateStr(seance, seanceEdt);
         const { start, end } = resolveSeanceTimes(seance);
+        const untilStr =
+          (seanceEdt.date_fin || SEMESTER_END_DATE).slice(0, 10).replace(/-/g, '') + 'T235959Z';
         const seanceType = seance.type ?? 'CM';
 
         const summary = `${seanceType} ${moduleCode} - ${targetCode}`;
@@ -1115,7 +1499,11 @@ router.get(
 
       lines.push('END:VCALENDAR', '');
 
-      const safeCode = (edt.code || id).replace(/[^A-Za-z0-9._-]/g, '_');
+      const safeCode = isAllMode
+        ? req.user?.role === ROLES.A2_ENSEIGNANT
+          ? 'enseignant'
+          : 'planning'
+        : (singleEdt?.code || id).replace(/[^A-Za-z0-9._-]/g, '_');
       const filename = `ittar-edt-${safeCode}.ics`;
       res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
       res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);

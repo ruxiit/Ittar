@@ -61,7 +61,12 @@ function sameAcademicPeriod(
   edtB: EmploiDuTemps | undefined
 ): boolean {
   if (!edtA || !edtB) return true;
+  // Seances inside the exact same EDT must ALWAYS be checked against each other.
+  if (edtA.id === edtB.id) return true;
   if (edtA.statut === 'ARCHIVE' || edtB.statut === 'ARCHIVE') return false;
+  // A draft revision replaces its target published EDT, so they do not conflict with each other.
+  if (edtA.replaces_edt_id && edtA.replaces_edt_id === edtB.id) return false;
+  if (edtB.replaces_edt_id && edtB.replaces_edt_id === edtA.id) return false;
   const yearA = edtA.annee_universitaire ?? '2026-2027';
   const yearB = edtB.annee_universitaire ?? '2026-2027';
   const perA = (edtA.periode ?? 'AUTOMNE').toUpperCase();
@@ -110,7 +115,7 @@ export function detectConflicts(
   };
 
   for (const existing of seances) {
-    if (existing.statut === 'ANNULEE') continue;
+    if (existing.statut === 'ANNULEE' || existing.archivee) continue;
     if (excludedIds.has(existing.id)) continue;
 
     const existingEdtId = getSeanceEdtId(existing);
@@ -332,7 +337,7 @@ export function computeSlotAvailability(params: {
 
   const overlappingSeances = validDay
     ? seances.filter((s) => {
-        if (s.statut === 'ANNULEE') return false;
+        if (s.statut === 'ANNULEE' || s.archivee) return false;
         if (excludeSeanceId && s.id === excludeSeanceId) return false;
         const sEdtId = getSeanceEdtId(s);
         const sEdt = sEdtId ? maps.edts.get(sEdtId) : undefined;

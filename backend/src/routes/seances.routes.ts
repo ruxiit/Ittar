@@ -25,6 +25,7 @@ import {
   enrichSeanceRecord,
   loadOccurrencesBySeances,
   loadTimetableContext,
+  withTimetableWriteLock,
 } from '../services/timetable-data.service.js';
 import {
   assertN1OwnsEdt,
@@ -52,20 +53,20 @@ export function mapPostgresConflict(error: PostgresLikeError): {
   if (error.code !== '23505') return null;
   const text = `${error.message ?? ''} ${error.details ?? ''} ${error.hint ?? ''}`;
 
-  if (text.includes('uq_seance_salle_slot')) {
+  if (text.includes('uq_seance_salle_slot') || text.includes('uq_edt_seance_salle_slot')) {
     const message = 'Conflit détecté : la salle est déjà occupée sur ce créneau.';
     return { status: 409, error: message, resource: 'SALLE', message };
   }
-  if (text.includes('uq_seance_enseignant_slot')) {
+  if (text.includes('uq_seance_enseignant_slot') || text.includes('uq_edt_seance_enseignant_slot')) {
     const message =
       "Conflit détecté : l'enseignant est déjà affecté à une autre séance sur ce créneau.";
     return { status: 409, error: message, resource: 'ENSEIGNANT', message };
   }
-  if (text.includes('uq_seance_groupe_slot')) {
+  if (text.includes('uq_seance_groupe_slot') || text.includes('uq_edt_seance_groupe_slot')) {
     const message = 'Conflit détecté : le groupe a déjà une séance programmée sur ce créneau.';
     return { status: 409, error: message, resource: 'GROUPE', message };
   }
-  if (text.includes('uq_seance_section_cm_slot')) {
+  if (text.includes('uq_seance_section_cm_slot') || text.includes('uq_edt_seance_section_cm_slot')) {
     const message = 'Conflit section : un CM existe déjà pour cette section sur ce créneau.';
     return { status: 409, error: message, resource: 'SECTION', message };
   }
@@ -169,7 +170,13 @@ router.get('/', authenticateJWT, async (req: Request, res: Response, next: NextF
     const includeOccurrences = req.query.include_occurrences === 'true';
 
     const ctx = await loadTimetableContext();
-    const roleScoped = filterVisibleSeances(ctx.seances, ctx.edts, req.user!, ctx.groupes);
+    const roleScoped = filterVisibleSeances(
+      ctx.seances,
+      ctx.edts,
+      req.user!,
+      ctx.groupes,
+      ctx.departements
+    );
 
     const filtered = roleScoped.filter((s) => {
       if (edtId && getSeanceEdtId(s) !== edtId) return false;
@@ -224,6 +231,7 @@ router.post(
   requireRole(ROLES.N1_CHEF_DEPT),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
+      return await withTimetableWriteLock(async () => {
       const body = (req.body ?? {}) as Record<string, unknown>;
 
       const edtIdRaw = body.emploi_du_temps_id ?? body.emploi_id;
@@ -545,6 +553,7 @@ router.post(
           ? 'Mode Dégradé actif (R13 hors ligne) : séance enregistrée en brouillon non vérifié.'
           : null,
       });
+      });
     } catch (err) {
       return next(err);
     }
@@ -561,6 +570,7 @@ router.post(
   requireRole(ROLES.N1_CHEF_DEPT),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
+      return await withTimetableWriteLock(async () => {
       const body = (req.body ?? {}) as Record<string, unknown>;
       const seanceAId =
         typeof body.seance_a_id === 'string' ? body.seance_a_id.trim() : '';
@@ -584,9 +594,14 @@ router.post(
       if (!seanceA || !seanceB) {
         return res.status(404).json({ error: 'Séance introuvable pour l’échange.' });
       }
-      if (seanceA.statut === 'ANNULEE' || seanceB.statut === 'ANNULEE') {
+      if (
+        seanceA.statut === 'ANNULEE' ||
+        seanceB.statut === 'ANNULEE' ||
+        seanceA.archivee ||
+        seanceB.archivee
+      ) {
         return res.status(409).json({
-          error: 'Impossible d’échanger une séance annulée.',
+          error: 'Impossible d’échanger une séance annulée ou archivée.',
         });
       }
 
@@ -838,6 +853,7 @@ router.post(
           ? 'Mode Dégradé actif (R13 hors ligne) : échange enregistré en brouillon.'
           : null,
       });
+      });
     } catch (err) {
       return next(err);
     }
@@ -854,12 +870,19 @@ router.patch(
   requireRole(ROLES.N1_CHEF_DEPT),
   async (req: Request<{ id: string }>, res: Response, next: NextFunction) => {
     try {
+      return await withTimetableWriteLock(async () => {
       const { id } = req.params;
       const ctx = await loadTimetableContext();
       const existing = ctx.seances.find((s) => s.id === id);
 
       if (!existing) {
         return res.status(404).json({ error: `Séance '${id}' introuvable` });
+      }
+      if (existing.archivee) {
+        return res.status(409).json({
+          error: 'Impossible de modifier une séance archivée.',
+          resource: 'EDT',
+        });
       }
 
       const edtId = getSeanceEdtId(existing) ?? '';
@@ -1142,6 +1165,7 @@ router.patch(
           ? 'Mode Dégradé actif (R13 hors ligne) : séance enregistrée en brouillon.'
           : null,
       });
+      });
     } catch (err) {
       return next(err);
     }
@@ -1158,12 +1182,19 @@ router.delete(
   requireRole(ROLES.N1_CHEF_DEPT),
   async (req: Request<{ id: string }>, res: Response, next: NextFunction) => {
     try {
+      return await withTimetableWriteLock(async () => {
       const { id } = req.params;
       const ctx = await loadTimetableContext();
       const existing = ctx.seances.find((s) => s.id === id);
 
       if (!existing) {
         return res.status(404).json({ error: `Séance '${id}' introuvable` });
+      }
+      if (existing.archivee) {
+        return res.status(409).json({
+          error: 'Impossible d’annuler une séance archivée.',
+          resource: 'EDT',
+        });
       }
 
       const edtId = getSeanceEdtId(existing);
@@ -1233,6 +1264,7 @@ router.delete(
       return res.json({
         message: 'Séance annulée',
         seance: enrichSeanceRecord(cancelledSeance, ctx.maps),
+      });
       });
     } catch (err) {
       return next(err);

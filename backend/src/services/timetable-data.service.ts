@@ -212,6 +212,7 @@ export async function loadCachedEdts(): Promise<EmploiDuTemps[]> {
             ...e,
             section_id: e.section_id ?? fb?.section_id,
             periode: e.periode ?? fb?.periode ?? 'AUTOMNE',
+            replaces_edt_id: e.replaces_edt_id ?? fb?.replaces_edt_id ?? null,
             date_debut: e.date_debut ?? fb?.date_debut ?? null,
             date_fin: e.date_fin ?? fb?.date_fin ?? null,
           };
@@ -241,7 +242,8 @@ export async function loadCachedSeances(): Promise<Seance[]> {
           return {
             ...s,
             section_id: s.section_id ?? fb?.section_id ?? '',
-            groupe_id: fb ? fb.groupe_id : s.groupe_id,
+            groupe_id: s.groupe_id !== undefined ? s.groupe_id : (fb?.groupe_id ?? null),
+            archivee: Boolean(s.archivee ?? fb?.archivee ?? false),
           };
         });
       }
@@ -329,6 +331,7 @@ export function enrichSeanceRecord(seance: Seance, maps: EngineMaps): Record<str
   const grp = seance.groupe_id ? maps.groupes.get(seance.groupe_id) : undefined;
   const ens = maps.utilisateurs.get(seance.enseignant_id);
   const salle = maps.salles.get(seance.salle_code.toUpperCase());
+  const salleStatut = (salle?.statut_r13 ?? salle?.statut ?? 'DISPONIBLE').toUpperCase();
 
   return {
     ...seance,
@@ -343,6 +346,9 @@ export function enrichSeanceRecord(seance: Seance, maps: EngineMaps): Record<str
     enseignant_nom: ens?.nom_complet ?? null,
     salle_nom: salle?.nom ?? null,
     salle_batiment: salle?.batiment ?? null,
+    salle_statut: salleStatut,
+    room_maintenance_disabled: salleStatut === 'MAINTENANCE' || salleStatut === 'INDISPONIBLE',
+    archivee: Boolean(seance.archivee),
     r13_verifie: seance.r13_verifie ?? true,
   };
 }
@@ -356,6 +362,21 @@ export async function loadOccurrencesBySeances(
   return allOccurrences
     .filter((o) => idSet.has(o.seance_id))
     .sort((a, b) => a.date_seance.localeCompare(b.date_seance));
+}
+
+let timetableWriteQueue: Promise<unknown> = Promise.resolve();
+
+/**
+ * Serializes timetable/seance mutations in-process so two simultaneous HTTP requests
+ * cannot race past conflict checks into the same room, teacher, or group slot.
+ */
+export function withTimetableWriteLock<T>(task: () => Promise<T>): Promise<T> {
+  const next = timetableWriteQueue.then(task, task);
+  timetableWriteQueue = next.then(
+    () => undefined,
+    () => undefined
+  );
+  return next;
 }
 
 export async function warmUpTimetableCache(): Promise<void> {

@@ -507,7 +507,7 @@ export function SeanceDetailModal({
                     <button
                       key={r.code}
                       type="button"
-                      disabled={r.disabled || saving}
+                      disabled={r.disabled || saving || loadingAvail}
                       onClick={() => !isCurrent && void patchField({ salle_code: r.code })}
                       className={`flex w-full items-center justify-between rounded-2xl border px-3 py-2 text-start transition-colors ${
                         isCurrent
@@ -549,7 +549,7 @@ export function SeanceDetailModal({
                       <button
                         key={t.id}
                         type="button"
-                        disabled={t.busy || saving}
+                        disabled={t.busy || saving || loadingAvail}
                         onClick={() => handleSelectTeacher(t.id)}
                         className={`flex w-full items-center justify-between rounded-2xl border px-3 py-2.5 text-start transition-colors ${
                           isCurrent
@@ -582,7 +582,7 @@ export function SeanceDetailModal({
                     <button
                       key={g.id}
                       type="button"
-                      disabled={g.busy || saving}
+                      disabled={g.busy || saving || loadingAvail}
                       onClick={() => !isCurrent && void patchField({ groupe_id: g.id })}
                       className={`flex w-full items-center justify-between rounded-2xl border px-3 py-2.5 text-start transition-colors ${
                         isCurrent
