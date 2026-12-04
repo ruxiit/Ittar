@@ -16,8 +16,10 @@ import {
   type DemoUser,
 } from '@/components/ui/DemoControlBar';
 import {
+  getStoredAuthUser,
   logoutSession,
   roleToDemoPreset,
+  TOKEN_STORAGE_KEY,
   verifyCurrentSession,
   type AuthSessionUser,
 } from '@/lib/auth';
@@ -100,6 +102,24 @@ function PortalWorkspace() {
         return;
       }
 
+      const storedToken =
+        typeof window !== 'undefined' ? window.localStorage.getItem(TOKEN_STORAGE_KEY) : null;
+      const optimisticUser =
+        storedToken && !storedToken.startsWith('local-demo-jwt-') ? getStoredAuthUser() : null;
+
+      if (optimisticUser) {
+        setAuthUser(optimisticUser);
+        const allowed = ROLE_ALLOWED_TABS[optimisticUser.role];
+        const hasQrParams = Boolean(qrSeanceParam && qrTokenParam && allowed.includes('attendance'));
+        if (hasQrParams && qrSeanceParam && qrTokenParam) {
+          setPendingQrScan({ seanceId: qrSeanceParam.trim(), token: qrTokenParam.trim() });
+          setSelectedTab('attendance');
+        } else {
+          setSelectedTab(tabParam && allowed.includes(tabParam) ? tabParam : allowed[0]);
+        }
+        setAuthReady(true);
+      }
+
       const verified = await verifyCurrentSession();
       if (cancelled) return;
 
@@ -111,15 +131,17 @@ function PortalWorkspace() {
       }
 
       setAuthUser(verified);
-      const allowed = ROLE_ALLOWED_TABS[verified.role];
-      const hasQrParams = Boolean(qrSeanceParam && qrTokenParam && allowed.includes('attendance'));
-      if (hasQrParams && qrSeanceParam && qrTokenParam) {
-        setPendingQrScan({ seanceId: qrSeanceParam.trim(), token: qrTokenParam.trim() });
-        setSelectedTab('attendance');
-      } else {
-        setSelectedTab(tabParam && allowed.includes(tabParam) ? tabParam : allowed[0]);
+      if (!optimisticUser) {
+        const allowed = ROLE_ALLOWED_TABS[verified.role];
+        const hasQrParams = Boolean(qrSeanceParam && qrTokenParam && allowed.includes('attendance'));
+        if (hasQrParams && qrSeanceParam && qrTokenParam) {
+          setPendingQrScan({ seanceId: qrSeanceParam.trim(), token: qrTokenParam.trim() });
+          setSelectedTab('attendance');
+        } else {
+          setSelectedTab(tabParam && allowed.includes(tabParam) ? tabParam : allowed[0]);
+        }
+        setAuthReady(true);
       }
-      setAuthReady(true);
     }
 
     void initAuth();

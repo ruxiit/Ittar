@@ -1,5 +1,5 @@
-import { supabaseAdmin } from '../../config/supabase.js';
-import store, { ROLES, isSupabaseActive } from '../data/store.js';
+import store, { ROLES, isSupabaseActive, loadInscriptionsEtudiantes } from '../data/store.js';
+import { loadCachedGroupes } from './timetable-data.service.js';
 import type {
   AuthUser,
   Departement,
@@ -197,17 +197,16 @@ export async function getSeanceRecipientStudentIds(
   inscriptionsList?: InscriptionEtudiant[]
 ): Promise<string[]> {
   let groupes = groupesList ?? store.groupes;
-  let inscriptions = inscriptionsList ?? store.etudiant_groupes;
+  let inscriptions: Array<{ etudiant_id: string; groupe_id: string }> =
+    inscriptionsList ?? store.etudiant_groupes;
 
-  if (isSupabaseActive() && supabaseAdmin) {
+  if (isSupabaseActive()) {
     try {
       if (!groupesList) {
-        const { data } = await supabaseAdmin.from('groupes').select('*');
-        if (Array.isArray(data) && data.length > 0) groupes = data as Groupe[];
+        groupes = await loadCachedGroupes();
       }
       if (!inscriptionsList) {
-        const { data } = await supabaseAdmin.from('inscriptions_etudiants').select('*');
-        if (Array.isArray(data) && data.length > 0) inscriptions = data as InscriptionEtudiant[];
+        inscriptions = await loadInscriptionsEtudiantes();
       }
     } catch {
       // fall back to store arrays

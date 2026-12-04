@@ -1,4 +1,4 @@
-import { apiRequest, ApiError } from '@/lib/api';
+import { apiRequest, ApiError, clearApiCache } from '@/lib/api';
 import type { DemoPreset } from '@/i18n/dictionaries';
 
 export type CanonicalRole =
@@ -99,6 +99,7 @@ export function saveAuthSession(token: string, user: AuthSessionUser): void {
 }
 
 export function logoutSession(): void {
+  clearApiCache();
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.removeItem(TOKEN_STORAGE_KEY);
@@ -127,6 +128,7 @@ export async function loginWithCredentials(
   }
 
   saveAuthSession(res.token, normalized);
+  clearApiCache();
   return { token: res.token, user: normalized };
 }
 

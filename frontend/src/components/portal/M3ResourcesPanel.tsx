@@ -427,20 +427,20 @@ export function M3ResourcesPanel({ userId, userRole }: M3ResourcesPanelProps) {
 
   const fetchResources = useCallback(async () => {
     try {
-      const data = await apiRequest<ResourcesListResponse>('/resources');
+      const [data, meta] = await Promise.all([
+        apiRequest<ResourcesListResponse>('/resources'),
+        canCreate
+          ? apiRequest<EdtMetaResponse>('/edt/meta').catch(() => null)
+          : Promise.resolve(null),
+      ]);
       const list = Array.isArray(data?.resources) ? data.resources : [];
       setResources(list);
       setErrorBanner(null);
 
-      if (canCreate) {
-        try {
-          const meta = await apiRequest<EdtMetaResponse>('/edt/meta');
-          const mods = Array.isArray(meta?.modules) ? meta.modules : [];
-          setModules(mods);
-          setNewModuleId((prev) => prev || mods[0]?.id || '');
-        } catch {
-          // Non-fatal: fallback to modules derived from resources
-        }
+      if (meta) {
+        const mods = Array.isArray(meta?.modules) ? meta.modules : [];
+        setModules(mods);
+        setNewModuleId((prev) => prev || mods[0]?.id || '');
       }
     } catch (err) {
       const msg = err instanceof ApiError ? err.message : c.errorGeneric;

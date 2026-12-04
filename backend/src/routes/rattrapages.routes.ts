@@ -20,8 +20,10 @@ import {
 import { checkRoomAvailability } from '../services/r13.service.js';
 import {
   detectTeacherAbsences,
+  getTeacherAbsencesFast,
   linkRattrapageToTeacherAbsence,
 } from '../services/teacher-absence.service.js';
+import { CACHE_TTL, cachedQuery, invalidateCache } from '../services/data-cache.service.js';
 import { loadTimetableContext } from '../services/timetable-data.service.js';
 import {
   getSeanceEdtId,
@@ -33,13 +35,24 @@ const router = Router();
 
 async function loadDemandes(): Promise<DemandeRattrapage[]> {
   if (isSupabaseActive() && supabaseAdmin) {
-    const { data, error } = await supabaseAdmin
-      .from('demandes_rattrapage')
-      .select('*')
-      .order('soumis_a', { ascending: false });
-    if (!error && Array.isArray(data)) {
-      return data as DemandeRattrapage[];
-    }
+    const admin = supabaseAdmin;
+    return cachedQuery(
+      'table:demandes_rattrapage',
+      CACHE_TTL.DYNAMIC_MS,
+      async () => {
+        const { data, error } = await admin
+          .from('demandes_rattrapage')
+          .select('*')
+          .order('soumis_a', { ascending: false });
+        if (!error && Array.isArray(data)) {
+          return data as DemandeRattrapage[];
+        }
+        return [...store.demandes_rattrapage].sort((a, b) =>
+          (b.soumis_a || '').localeCompare(a.soumis_a || '')
+        );
+      },
+      { staleMaxMs: CACHE_TTL.DYNAMIC_STALE_MS }
+    );
   }
   return [...store.demandes_rattrapage].sort((a, b) =>
     (b.soumis_a || '').localeCompare(a.soumis_a || '')
@@ -83,6 +96,7 @@ async function createNotif(params: {
       metadata: entry.metadata,
       created_at: now,
     });
+    invalidateCache('table:notifications');
   } else {
     store.notifications.push(entry);
   }
@@ -471,6 +485,7 @@ router.post(
       }
 
       linkRattrapageToTeacherAbsence(seance_origine_id);
+      invalidateCache('table:demandes_rattrapage');
 
       await logAudit({
         entiteType: 'DEMANDE_RATTRAPAGE',
@@ -822,18 +837,45 @@ router.patch(
           : `${mod?.code ?? 'Séance'} : ${demande.jour_semaine ?? orig.jour_semaine} ${demande.creneau_horaire ?? orig.creneau_horaire} en ${demande.salle_code ?? orig.salle_code}.`;
 
         const students = await getSeanceRecipientStudentIds(orig, ctx.groupes);
-        for (const sid of students) {
-          await createNotif({
-            destinataire_id: sid,
-            titre: studentNotifTitle,
-            message: studentNotifMessage,
-            type: 'RATTRAPAGE',
-            severite: 'INFO',
-            metadata: { demande_id: id, seance_id: createdSeance?.id ?? orig.id },
-          });
+        if (students.length > 0) {
+          const notifMeta = { demande_id: id, seance_id: createdSeance?.id ?? orig.id };
+          if (isSupabaseActive() && supabaseAdmin) {
+            const rows = students.map((sid) => ({
+              id: crypto.randomUUID(),
+              destinataire_id: sid,
+              titre: studentNotifTitle,
+              message: studentNotifMessage,
+              type: 'RATTRAPAGE',
+              severite: 'INFO' as const,
+              lue: false,
+              lien_action: '/portal?tab=timetable',
+              metadata: notifMeta,
+              created_at: now,
+            }));
+            await supabaseAdmin.from('notifications').insert(rows);
+            invalidateCache('table:notifications');
+          } else {
+            for (const sid of students) {
+              store.notifications.push({
+                id: crypto.randomUUID(),
+                destinataire_id: sid,
+                titre: studentNotifTitle,
+                message: studentNotifMessage,
+                type: 'RATTRAPAGE',
+                severite: 'INFO',
+                lu: false,
+                lue: false,
+                lien_action: '/portal?tab=timetable',
+                metadata: notifMeta,
+                lue_a: null,
+                created_at: now,
+              });
+            }
+          }
         }
       }
 
+      invalidateCache('table:demandes_rattrapage', 'table:seances', 'table:seance_occurrences');
       return res.json({ demande, seance: createdSeance });
     } catch (err) {
       return next(err);
@@ -898,11 +940,24 @@ router.get(
   requireRole(ROLES.A2_ENSEIGNANT, ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN, ROLES.N3_RECTORAT),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
-      const [sweep, ctx] = await Promise.all([detectTeacherAbsences(), loadTimetableContext()]);
+      const ctx = await loadTimetableContext();
+      const sweep = await getTeacherAbsencesFast(ctx);
       const scoped = filterSignalsByRole(sweep.signals, req.user!, ctx);
-      const absences = enrichTeacherAbsenceSignals(scoped, ctx);
+      const limitRaw = typeof req.query.limit === 'string' ? Number(req.query.limit) : 50;
+      const limit =
+        Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(500, Math.floor(limitRaw)) : 50;
+      const prioritized = [...scoped].sort((a, b) => {
+        const aOpen = a.statut === 'SIGNALE' || a.statut === 'RATTRAPAGE_DEMANDE' ? 0 : 1;
+        const bOpen = b.statut === 'SIGNALE' || b.statut === 'RATTRAPAGE_DEMANDE' ? 0 : 1;
+        if (aOpen !== bOpen) return aOpen - bOpen;
+        return (
+          b.date_seance.localeCompare(a.date_seance) || b.detected_at.localeCompare(a.detected_at)
+        );
+      });
+      const sliced = prioritized.slice(0, limit);
+      const absences = enrichTeacherAbsenceSignals(sliced, ctx);
       return res.json({
-        count: absences.length,
+        count: scoped.length,
         newlyDetectedCount: sweep.newlyDetectedCount,
         absences,
       });
@@ -928,7 +983,8 @@ router.post(
           ? new Date(rawRef)
           : new Date();
 
-      const [sweep, ctx] = await Promise.all([detectTeacherAbsences(refDate), loadTimetableContext()]);
+      const ctx = await loadTimetableContext();
+      const sweep = await detectTeacherAbsences(refDate, ctx);
       const scoped = filterSignalsByRole(sweep.signals, req.user!, ctx);
       const absences = enrichTeacherAbsenceSignals(scoped, ctx);
       return res.json({

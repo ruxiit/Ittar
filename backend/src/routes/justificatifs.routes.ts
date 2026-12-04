@@ -13,6 +13,7 @@ import store, {
 } from '../data/store.js';
 import { authenticateJWT, requireRole } from '../middleware/auth.middleware.js';
 import { logAudit } from '../services/audit.service.js';
+import { CACHE_TTL, cachedQuery, invalidateCache } from '../services/data-cache.service.js';
 import { syncFinalAbsenceCase, type ProgresSyncResult } from '../services/progres.service.js';
 import { isStudentInSeanceSync } from '../services/timetable-scope.service.js';
 import type {
@@ -98,14 +99,23 @@ function safeEqualStrings(a: string, b: string): boolean {
 
 export async function loadJustificatifs(): Promise<Justificatif[]> {
   if (isSupabaseActive() && supabaseAdmin) {
+    const admin = supabaseAdmin;
     try {
-      const { data, error } = await supabaseAdmin
-        .from('justificatifs')
-        .select('*')
-        .order('soumis_a', { ascending: false });
-      if (!error && Array.isArray(data)) {
-        return data as Justificatif[];
-      }
+      return await cachedQuery(
+        'table:justificatifs',
+        CACHE_TTL.DYNAMIC_MS,
+        async () => {
+          const { data, error } = await admin
+            .from('justificatifs')
+            .select('*')
+            .order('soumis_a', { ascending: false });
+          if (!error && Array.isArray(data)) {
+            return data as Justificatif[];
+          }
+          return store.justificatifs;
+        },
+        { staleMaxMs: CACHE_TTL.DYNAMIC_STALE_MS }
+      );
     } catch (err) {
       console.warn('[Justificatifs] Supabase load fallback to memory:', err);
     }
@@ -532,6 +542,7 @@ router.post(
           if (!error && data) {
             Object.assign(entry, data);
           }
+          invalidateCache('table:justificatifs');
         } catch (err) {
           console.warn('[Justificatifs] Supabase insert fallback to memory:', err);
         }
@@ -660,6 +671,7 @@ router.patch(
               commentaire_decision: commentaireDecision || null,
             })
             .eq('id', id);
+          invalidateCache('table:justificatifs');
         } catch (err) {
           console.warn('[Justificatifs] Supabase update fallback to memory:', err);
         }
@@ -688,6 +700,7 @@ router.patch(
                   .from('presences')
                   .update({ statut: 'JUSTIFIE' })
                   .eq('id', linkedPresence.id);
+                invalidateCache('table:presences');
               } catch (err) {
                 console.warn('[Justificatifs] Supabase presence JUSTIFIE fallback:', err);
               }

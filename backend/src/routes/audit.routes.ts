@@ -2,6 +2,8 @@ import { Router, type NextFunction, type Request, type Response } from 'express'
 import { supabaseAdmin } from '../../config/supabase.js';
 import store, { ROLES, isSupabaseActive } from '../data/store.js';
 import { authenticateJWT, requireRole } from '../middleware/auth.middleware.js';
+import { CACHE_TTL, cachedQuery, invalidateCache } from '../services/data-cache.service.js';
+import { loadCachedUtilisateurs } from '../services/timetable-data.service.js';
 import type { AuditLog, Notification, Utilisateur } from '../types/domain.js';
 
 export const auditRouter = Router();
@@ -24,6 +26,13 @@ function normalizeNotification(notification: Notification): Notification {
   };
 }
 
+function parseLimit(raw: unknown, defaultLimit: number, maxLimit: number): number {
+  if (typeof raw !== 'string' && typeof raw !== 'number') return defaultLimit;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed <= 0) return defaultLimit;
+  return Math.min(maxLimit, Math.floor(parsed));
+}
+
 /**
  * GET /api/audit
  * Lists immutable audit_logs sorted newest-first, filterable by entite_type and entite_id,
@@ -34,74 +43,89 @@ auditRouter.get(
   authenticateJWT,
   requireRole(ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN, ROLES.N3_RECTORAT),
   async (req: Request, res: Response, next: NextFunction) => {
-  try {
-    const entiteType =
-      typeof req.query.entite_type === 'string' && req.query.entite_type.trim()
-        ? req.query.entite_type.trim().toUpperCase()
-        : undefined;
-    const entiteId =
-      typeof req.query.entite_id === 'string' && req.query.entite_id.trim()
-        ? req.query.entite_id.trim()
-        : undefined;
+    try {
+      const entiteType =
+        typeof req.query.entite_type === 'string' && req.query.entite_type.trim()
+          ? req.query.entite_type.trim().toUpperCase()
+          : undefined;
+      const entiteId =
+        typeof req.query.entite_id === 'string' && req.query.entite_id.trim()
+          ? req.query.entite_id.trim()
+          : undefined;
+      const limit = parseLimit(req.query.limit, 100, 500);
 
-    let logs: AuditLog[] = [];
-    let users: Utilisateur[] = store.utilisateurs;
-    let loadedFromSupabase = false;
+      let logs: AuditLog[] = [];
+      let users: Utilisateur[] = store.utilisateurs;
+      let loadedFromSupabase = false;
 
-    if (isSupabaseActive() && supabaseAdmin) {
-      try {
-        let query = supabaseAdmin
-          .from('audit_logs')
-          .select('*')
-          .order('created_at', { ascending: false });
+      if (isSupabaseActive() && supabaseAdmin) {
+        const admin = supabaseAdmin;
+        try {
+          const [logsResult, usersList] = await Promise.all([
+            cachedQuery(
+              `table:audit_logs:${entiteType ?? 'ALL'}:${entiteId ?? 'ALL'}:${limit}`,
+              CACHE_TTL.VOLATILE_MS,
+              async () => {
+                let query = admin
+                  .from('audit_logs')
+                  .select('*')
+                  .order('created_at', { ascending: false })
+                  .limit(limit);
 
-        if (entiteType) query = query.eq('entite_type', entiteType);
-        if (entiteId) query = query.eq('entite_id', entiteId);
+                if (entiteType) query = query.eq('entite_type', entiteType);
+                if (entiteId) query = query.eq('entite_id', entiteId);
 
-        const [logsRes, usersRes] = await Promise.all([
-          query,
-          supabaseAdmin.from('utilisateurs').select('id, nom_complet, role'),
-        ]);
+                const { data, error } = await query;
+                if (!error && Array.isArray(data)) {
+                  return data as AuditLog[];
+                }
+                return null;
+              },
+              { staleMaxMs: CACHE_TTL.VOLATILE_STALE_MS }
+            ),
+            loadCachedUtilisateurs(),
+          ]);
 
-        if (!logsRes.error && Array.isArray(logsRes.data)) {
-          logs = logsRes.data as AuditLog[];
-          loadedFromSupabase = true;
+          if (logsResult) {
+            logs = logsResult;
+            loadedFromSupabase = true;
+          }
+          users = usersList;
+        } catch (err) {
+          console.warn('[Audit] Supabase fetch fallback to memory:', err);
         }
-        if (!usersRes.error && Array.isArray(usersRes.data)) {
-          users = usersRes.data as Utilisateur[];
-        }
-      } catch (err) {
-        console.warn('[Audit] Supabase fetch fallback to memory:', err);
       }
-    }
 
-    if (!loadedFromSupabase) {
-      logs = store.audit_logs.filter((entry) => {
-        if (entiteType && entry.entite_type.toUpperCase() !== entiteType) return false;
-        if (entiteId && entry.entite_id !== entiteId) return false;
-        return true;
+      if (!loadedFromSupabase) {
+        logs = sortNewestFirst(
+          store.audit_logs.filter((entry) => {
+            if (entiteType && entry.entite_type.toUpperCase() !== entiteType) return false;
+            if (entiteId && entry.entite_id !== entiteId) return false;
+            return true;
+          })
+        ).slice(0, limit);
+      }
+
+      const userMap = new Map(users.map((u) => [u.id, u]));
+      const sorted = sortNewestFirst(logs).map((entry) => {
+        const actor = entry.acteur_id ? userMap.get(entry.acteur_id) : undefined;
+        return {
+          ...entry,
+          acteur_nom: actor?.nom_complet ?? null,
+          acteur_role: entry.acteur_role ?? actor?.role ?? null,
+        };
       });
+
+      return res.json({
+        logs: sorted,
+        audit_logs: sorted,
+        count: sorted.length,
+      });
+    } catch (err) {
+      return next(err);
     }
-
-    const userMap = new Map(users.map((u) => [u.id, u]));
-    const sorted = sortNewestFirst(logs).map((entry) => {
-      const actor = entry.acteur_id ? userMap.get(entry.acteur_id) : undefined;
-      return {
-        ...entry,
-        acteur_nom: actor?.nom_complet ?? null,
-        acteur_role: entry.acteur_role ?? actor?.role ?? null,
-      };
-    });
-
-    return res.json({
-      logs: sorted,
-      audit_logs: sorted,
-      count: sorted.length,
-    });
-  } catch (err) {
-    return next(err);
   }
-});
+);
 
 /**
  * GET /api/notifications
@@ -117,19 +141,47 @@ notificationsRouter.get(
         return res.status(401).json({ error: 'Authentification requise' });
       }
 
+      const limit = parseLimit(req.query.limit, 50, 200);
       let items: Notification[] = [];
+      let totalUnreadCount: number | null = null;
       let loadedFromSupabase = false;
 
       if (isSupabaseActive() && supabaseAdmin) {
+        const admin = supabaseAdmin;
         try {
-          const { data, error } = await supabaseAdmin
-            .from('notifications')
-            .select('*')
-            .eq('destinataire_id', userId)
-            .order('created_at', { ascending: false });
+          const cached = await cachedQuery(
+            `table:notifications:${userId}:${limit}`,
+            CACHE_TTL.VOLATILE_MS,
+            async () => {
+              const [listRes, unreadRes] = await Promise.all([
+                admin
+                  .from('notifications')
+                  .select('*')
+                  .eq('destinataire_id', userId)
+                  .order('created_at', { ascending: false })
+                  .limit(limit),
+                admin
+                  .from('notifications')
+                  .select('id', { count: 'exact', head: true })
+                  .eq('destinataire_id', userId)
+                  .eq('lue', false),
+              ]);
 
-          if (!error && Array.isArray(data)) {
-            items = data as Notification[];
+              if (!listRes.error && Array.isArray(listRes.data)) {
+                return {
+                  items: listRes.data as Notification[],
+                  unreadCount:
+                    typeof unreadRes.count === 'number' ? unreadRes.count : null,
+                };
+              }
+              return null;
+            },
+            { staleMaxMs: CACHE_TTL.VOLATILE_STALE_MS }
+          );
+
+          if (cached) {
+            items = cached.items;
+            totalUnreadCount = cached.unreadCount;
             loadedFromSupabase = true;
           }
         } catch (err) {
@@ -138,11 +190,16 @@ notificationsRouter.get(
       }
 
       if (!loadedFromSupabase) {
-        items = store.notifications.filter((n) => n.destinataire_id === userId);
+        const allUserNotifs = store.notifications.filter((n) => n.destinataire_id === userId);
+        totalUnreadCount = allUserNotifs.filter((n) => !n.lue && !n.lu).length;
+        items = sortNewestFirst(allUserNotifs).slice(0, limit);
       }
 
       const sorted = sortNewestFirst(items).map(normalizeNotification);
-      const unreadCount = sorted.filter((n) => !n.lue).length;
+      const unreadCount =
+        totalUnreadCount !== null
+          ? totalUnreadCount
+          : sorted.filter((n) => !n.lue).length;
 
       return res.json({
         notifications: sorted,
@@ -202,6 +259,7 @@ notificationsRouter.patch(
               .single();
 
             if (!updateError && updated) {
+              invalidateCache(`table:notifications:${userId}`, 'table:notifications');
               return res.json({
                 notification: normalizeNotification(updated as Notification),
               });

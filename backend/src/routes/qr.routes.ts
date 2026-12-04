@@ -6,6 +6,7 @@ import { supabaseAdmin } from '../../config/supabase.js';
 import store, { ROLES, findRoomByCode, isSupabaseActive } from '../data/store.js';
 import { authenticateJWT, requireRole } from '../middleware/auth.middleware.js';
 import { logAudit } from '../services/audit.service.js';
+import { invalidateCache } from '../services/data-cache.service.js';
 import {
   clearGraceSecrets,
   generateNonceSecret,
@@ -184,6 +185,7 @@ router.post(
       }
 
       store.sessions_qr.push(newSession);
+      invalidateCache('table:sessions_qr');
       await setSeanceQrActif(seanceId, true);
       seance.qr_actif = true;
       await markOccurrenceCompleted(seanceId, occurrenceId);
@@ -317,6 +319,7 @@ router.post(
               if (!stoppedSessionId) stoppedSessionId = row.id;
             }
           }
+          invalidateCache('table:sessions_qr');
         } catch (err) {
           console.warn('[QR] Supabase stop session fallback to memory:', err);
         }

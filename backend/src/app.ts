@@ -1,3 +1,4 @@
+import zlib from 'node:zlib';
 import express, {
   type Express,
   type NextFunction,
@@ -76,6 +77,33 @@ app.use(
   })
 );
 app.use(express.json());
+
+// Gzip compression for JSON payloads >= 1 KB to speed up API transfers
+app.use((req: Request, res: Response, next: NextFunction) => {
+  const acceptEncoding = req.headers['accept-encoding'] ?? '';
+  if (typeof acceptEncoding !== 'string' || !acceptEncoding.includes('gzip')) {
+    return next();
+  }
+
+  const originalJson = res.json.bind(res);
+  res.json = ((body: unknown) => {
+    if (res.headersSent || res.getHeader('Content-Encoding')) {
+      return originalJson(body);
+    }
+    const serialized = JSON.stringify(body);
+    if (!serialized || serialized.length < 1024) {
+      return originalJson(body);
+    }
+    const compressed = zlib.gzipSync(Buffer.from(serialized, 'utf8'));
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Content-Encoding', 'gzip');
+    res.setHeader('Vary', 'Accept-Encoding');
+    res.setHeader('Content-Length', String(compressed.length));
+    return res.end(compressed);
+  }) as Response['json'];
+
+  return next();
+});
 
 app.get('/', (_req: Request, res: Response) => {
   res.json({

@@ -1,6 +1,7 @@
 import { supabaseAdmin } from '../../config/supabase.js';
 import { isSupabaseActive } from '../data/store.js';
 import type { DecisionExclusion } from '../types/domain.js';
+import { invalidateCache } from './data-cache.service.js';
 
 export interface DecisionCommentMeta {
   statut?: DecisionExclusion['statut'];
@@ -112,6 +113,8 @@ export async function persistDecisionToSupabase(
   if (!isSupabaseActive() || !supabaseAdmin) {
     return null;
   }
+
+  invalidateCache('table:decisions_exclusion');
 
   const fullFields = {
     etudiant_id: decision.etudiant_id,

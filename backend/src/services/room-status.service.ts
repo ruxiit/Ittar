@@ -3,6 +3,7 @@ import { supabaseAdmin } from '../../config/supabase.js';
 import store, { findRoomByCode, isSupabaseActive } from '../data/store.js';
 import type { Notification, Salle, SalleStatut } from '../types/domain.js';
 import { logAudit } from './audit.service.js';
+import { invalidateCache } from './data-cache.service.js';
 import { loadTimetableContext } from './timetable-data.service.js';
 import { getSeanceRecipientStudentIds } from './timetable-scope.service.js';
 
@@ -65,6 +66,7 @@ export async function updateRoomStatusAndHandleMaintenance(params: {
   }
 
   // Keep in-memory store synced for immediate R13 mock & fallback consistency
+  invalidateCache('table:salles');
   const memRoom = store.salles.find((r) => r.code.toUpperCase() === normCode);
   if (memRoom) {
     memRoom.statut = params.nextStatus;
@@ -112,6 +114,7 @@ export async function updateRoomStatusAndHandleMaintenance(params: {
           .update({ active: false, cloture_a: now })
           .in('seance_id', affectedIds)
           .eq('active', true);
+        invalidateCache('table:seances', 'table:seance_occurrences', 'table:sessions_qr');
       }
 
       const affectedIdSet = new Set(affectedIds);
@@ -210,6 +213,7 @@ export async function updateRoomStatusAndHandleMaintenance(params: {
               created_at: n.created_at,
             }))
           );
+          invalidateCache('table:notifications');
         } else {
           store.notifications.push(...notifRows);
         }

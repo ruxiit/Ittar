@@ -49,18 +49,65 @@ export function resolveApiUrl(pathOrUrl: string): string {
   return `${cleanBase}${normalizedPath}`;
 }
 
+interface ClientCacheEntry {
+  data: unknown;
+  expiresAt: number;
+}
+
+const responseCache = new Map<string, ClientCacheEntry>();
+const inFlightRequests = new Map<string, Promise<unknown>>();
+
+function getDefaultGetTtlMs(path: string): number {
+  const lower = path.toLowerCase();
+  if (
+    lower.includes('/qr/') ||
+    lower.includes('/roster') ||
+    lower.includes('/availability') ||
+    lower.includes('/mocks/progres/') ||
+    lower.includes('/mocks/chaos') ||
+    lower.includes('/auth/me')
+  ) {
+    return 0;
+  }
+  if (lower.includes('/edt/meta')) {
+    return 60_000;
+  }
+  if (lower.includes('/notifications')) {
+    return 8_000;
+  }
+  return 15_000;
+}
+
+export function clearApiCache(pathPrefix?: string): void {
+  if (!pathPrefix) {
+    responseCache.clear();
+    inFlightRequests.clear();
+    return;
+  }
+  for (const key of Array.from(responseCache.keys())) {
+    if (key.includes(pathPrefix)) {
+      responseCache.delete(key);
+    }
+  }
+}
+
 export async function apiRequest<T>(
   path: string,
-  options: RequestInit & { skipAuth?: boolean } = {}
+  options: RequestInit & { skipAuth?: boolean; cacheTtlMs?: number; skipCache?: boolean } = {}
 ): Promise<T> {
-  const { skipAuth = false, headers: customHeaders, body, ...rest } = options;
+  const {
+    skipAuth = false,
+    cacheTtlMs,
+    skipCache = false,
+    headers: customHeaders,
+    body,
+    ...rest
+  } = options;
   const headers = new Headers(customHeaders);
 
-  if (!skipAuth) {
-    const token = getAuthToken();
-    if (token && !headers.has('Authorization')) {
-      headers.set('Authorization', `Bearer ${token}`);
-    }
+  const token = !skipAuth ? getAuthToken() : null;
+  if (token && !headers.has('Authorization')) {
+    headers.set('Authorization', `Bearer ${token}`);
   }
 
   const isFormData = typeof FormData !== 'undefined' && body instanceof FormData;
@@ -68,32 +115,86 @@ export async function apiRequest<T>(
     headers.set('Content-Type', 'application/json');
   }
 
-  const response = await fetch(resolveApiUrl(path), {
-    ...rest,
-    body,
-    headers,
-  });
+  const method = (rest.method ?? 'GET').toUpperCase();
+  const url = resolveApiUrl(path);
+  const cacheKey = `${token ?? 'anon'}:${url}`;
 
-  const text = await response.text();
-  let parsed: unknown = null;
-  if (text) {
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      parsed = { message: text };
+  if (method !== 'GET') {
+    // Invalidate cached GET entries when mutating data so subsequent reads reflect changes immediately.
+    if (path.includes('/auth/')) {
+      clearApiCache();
+    } else if (path.includes('/rooms/') || path.includes('/edt') || path.includes('/seances')) {
+      clearApiCache();
+    } else {
+      for (const key of Array.from(responseCache.keys())) {
+        if (!key.includes('/edt/meta')) {
+          responseCache.delete(key);
+        }
+      }
+    }
+  } else if (!skipCache) {
+    const ttl = typeof cacheTtlMs === 'number' ? cacheTtlMs : getDefaultGetTtlMs(path);
+    if (ttl > 0) {
+      const hit = responseCache.get(cacheKey);
+      if (hit && Date.now() < hit.expiresAt) {
+        return hit.data as T;
+      }
+    }
+    const existingFlight = inFlightRequests.get(cacheKey);
+    if (existingFlight) {
+      return existingFlight as Promise<T>;
     }
   }
 
-  if (!response.ok) {
-    const payload = (parsed && typeof parsed === 'object' ? parsed : {}) as ApiErrorPayload;
-    const msg =
-      (typeof payload.message === 'string' && payload.message) ||
-      (typeof payload.error === 'string' && payload.error) ||
-      `HTTP ${response.status}`;
-    throw new ApiError(response.status, msg, payload);
+  const run = (async () => {
+    const response = await fetch(url, {
+      ...rest,
+      method,
+      body,
+      headers,
+    });
+
+    const text = await response.text();
+    let parsed: unknown = null;
+    if (text) {
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        parsed = { message: text };
+      }
+    }
+
+    if (!response.ok) {
+      const payload = (parsed && typeof parsed === 'object' ? parsed : {}) as ApiErrorPayload;
+      const msg =
+        (typeof payload.message === 'string' && payload.message) ||
+        (typeof payload.error === 'string' && payload.error) ||
+        `HTTP ${response.status}`;
+      throw new ApiError(response.status, msg, payload);
+    }
+
+    if (method === 'GET' && !skipCache) {
+      const ttl = typeof cacheTtlMs === 'number' ? cacheTtlMs : getDefaultGetTtlMs(path);
+      if (ttl > 0) {
+        responseCache.set(cacheKey, { data: parsed, expiresAt: Date.now() + ttl });
+      }
+    }
+
+    return parsed as T;
+  })();
+
+  if (method === 'GET' && !skipCache) {
+    inFlightRequests.set(cacheKey, run);
+    try {
+      return await run;
+    } finally {
+      if (inFlightRequests.get(cacheKey) === run) {
+        inFlightRequests.delete(cacheKey);
+      }
+    }
   }
 
-  return parsed as T;
+  return run;
 }
 
 export async function apiDownloadBlob(

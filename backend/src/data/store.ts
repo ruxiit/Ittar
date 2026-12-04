@@ -1,4 +1,5 @@
 import { isSupabaseConfigured, supabaseAdmin } from '../../config/supabase.js';
+import { CACHE_TTL, cachedQuery } from '../services/data-cache.service.js';
 import type {
   AuthUser,
   ChaosState,
@@ -168,19 +169,57 @@ export function sanitizeUser(
   };
 }
 
-export async function findUserByEmail(email: string): Promise<Utilisateur | null> {
+export async function findUserByEmail(
+  email: string,
+  options: { includePasswordHash?: boolean } = {}
+): Promise<Utilisateur | null> {
   if (!email || typeof email !== 'string') return null;
   const normalized = email.trim().toLowerCase();
+  const includePasswordHash = options.includePasswordHash ?? true;
 
   if (isSupabaseActive() && supabaseAdmin) {
+    const admin = supabaseAdmin;
     try {
-      const { data, error } = await supabaseAdmin
-        .from('utilisateurs')
-        .select('*')
-        .ilike('email', normalized)
-        .maybeSingle();
+      if (!includePasswordHash) {
+        const users = await cachedQuery(
+          'table:utilisateurs',
+          CACHE_TTL.REFERENCE_MS,
+          async () => {
+            const { data, error } = await admin
+              .from('utilisateurs')
+              .select('id, email, nom_complet, role, matricule, departement_id, faculte_id, actif');
+            if (!error && Array.isArray(data) && data.length > 0) {
+              return data as Utilisateur[];
+            }
+            return store.utilisateurs;
+          },
+          { staleMaxMs: CACHE_TTL.REFERENCE_STALE_MS }
+        );
+        const hit = users.find((u) => u.email.toLowerCase() === normalized);
+        if (hit) return hit;
+      }
 
-      if (!error && data) return data as Utilisateur;
+      const cacheKey = includePasswordHash
+        ? `auth:email_full:${normalized}`
+        : `auth:email_public:${normalized}`;
+      const selectCols = includePasswordHash
+        ? '*'
+        : 'id, email, nom_complet, role, matricule, departement_id, faculte_id, actif';
+      const user = await cachedQuery(
+        cacheKey,
+        CACHE_TTL.REFERENCE_MS,
+        async () => {
+          const { data, error } = await admin
+            .from('utilisateurs')
+            .select(selectCols)
+            .ilike('email', normalized)
+            .maybeSingle();
+          if (!error && data) return data as unknown as Utilisateur;
+          return null;
+        },
+        { staleMaxMs: CACHE_TTL.REFERENCE_STALE_MS }
+      );
+      if (user) return user;
     } catch (err) {
       console.warn('[Store] Supabase findUserByEmail fallback to memory:', getErrorMessage(err));
     }
@@ -193,14 +232,23 @@ export async function findUserById(id: string): Promise<Utilisateur | null> {
   if (!id) return null;
 
   if (isSupabaseActive() && supabaseAdmin) {
+    const admin = supabaseAdmin;
     try {
-      const { data, error } = await supabaseAdmin
-        .from('utilisateurs')
-        .select('*')
-        .eq('id', id)
-        .maybeSingle();
-
-      if (!error && data) return data as Utilisateur;
+      const user = await cachedQuery(
+        `user:id:${id}`,
+        CACHE_TTL.REFERENCE_MS,
+        async () => {
+          const { data, error } = await admin
+            .from('utilisateurs')
+            .select('id, email, nom_complet, role, matricule, departement_id, faculte_id, actif')
+            .eq('id', id)
+            .maybeSingle();
+          if (!error && data) return data as Utilisateur;
+          return null;
+        },
+        { staleMaxMs: CACHE_TTL.REFERENCE_STALE_MS }
+      );
+      if (user) return user;
     } catch (err) {
       console.warn('[Store] Supabase findUserById fallback to memory:', getErrorMessage(err));
     }
@@ -211,6 +259,12 @@ export async function findUserById(id: string): Promise<Utilisateur | null> {
 
 export async function getUserGroupIds(userId: string): Promise<string[]> {
   if (!userId) return [];
+
+  const links = await loadInscriptionsEtudiantes();
+  const matched = links.filter((l) => l.etudiant_id === userId).map((l) => l.groupe_id);
+  if (matched.length > 0 || !isSupabaseActive()) {
+    return matched;
+  }
 
   if (isSupabaseActive() && supabaseAdmin) {
     try {
@@ -243,14 +297,25 @@ export interface EtudiantGroupeLink {
  */
 export async function loadInscriptionsEtudiantes(): Promise<EtudiantGroupeLink[]> {
   if (isSupabaseActive() && supabaseAdmin) {
+    const admin = supabaseAdmin;
     try {
-      const { data, error } = await supabaseAdmin
-        .from('inscriptions_etudiants')
-        .select('etudiant_id, groupe_id');
-
-      if (!error && Array.isArray(data) && data.length > 0) {
-        return data as EtudiantGroupeLink[];
-      }
+      return await cachedQuery(
+        'table:inscriptions_etudiants',
+        CACHE_TTL.REFERENCE_MS,
+        async () => {
+          const { data, error } = await admin
+            .from('inscriptions_etudiants')
+            .select('etudiant_id, groupe_id');
+          if (!error && Array.isArray(data) && data.length > 0) {
+            return data as EtudiantGroupeLink[];
+          }
+          return store.etudiant_groupes.map((eg) => ({
+            etudiant_id: eg.etudiant_id,
+            groupe_id: eg.groupe_id,
+          }));
+        },
+        { staleMaxMs: CACHE_TTL.REFERENCE_STALE_MS }
+      );
     } catch (err) {
       console.warn(
         '[Store] Supabase loadInscriptionsEtudiantes fallback to memory:',
@@ -270,20 +335,28 @@ export async function getUserSectionIds(userId: string, knownGroupIds?: string[]
   if (groupIds.length === 0) return [];
 
   if (isSupabaseActive() && supabaseAdmin) {
+    const admin = supabaseAdmin;
     try {
-      const { data, error } = await supabaseAdmin
-        .from('groupes')
-        .select('section_id')
-        .in('id', groupIds);
-      if (!error && Array.isArray(data)) {
-        return Array.from(
-          new Set(
-            (data as Array<{ section_id?: string | null }>)
-              .map((g) => g.section_id)
-              .filter((sid): sid is string => Boolean(sid))
-          )
-        );
-      }
+      const groupes = await cachedQuery(
+        'table:groupes',
+        CACHE_TTL.REFERENCE_MS,
+        async () => {
+          const { data, error } = await admin.from('groupes').select('*');
+          if (!error && Array.isArray(data) && data.length > 0) {
+            return data as Array<{ id: string; section_id?: string | null }>;
+          }
+          return store.groupes;
+        },
+        { staleMaxMs: CACHE_TTL.REFERENCE_STALE_MS }
+      );
+      return Array.from(
+        new Set(
+          groupes
+            .filter((g) => groupIds.includes(g.id) && g.section_id)
+            .map((g) => g.section_id)
+            .filter((sid): sid is string => Boolean(sid))
+        )
+      );
     } catch (err) {
       console.warn('[Store] Supabase getUserSectionIds fallback to memory:', getErrorMessage(err));
     }
@@ -300,15 +373,23 @@ export async function getUserSectionIds(userId: string, knownGroupIds?: string[]
 
 export async function listRooms(): Promise<Salle[]> {
   if (isSupabaseActive() && supabaseAdmin) {
+    const admin = supabaseAdmin;
     try {
-      const { data, error } = await supabaseAdmin
-        .from('salles')
-        .select('*')
-        .order('code', { ascending: true });
-
-      if (!error && Array.isArray(data) && data.length > 0) {
-        return data as Salle[];
-      }
+      return await cachedQuery(
+        'table:salles',
+        CACHE_TTL.DYNAMIC_MS,
+        async () => {
+          const { data, error } = await admin
+            .from('salles')
+            .select('*')
+            .order('code', { ascending: true });
+          if (!error && Array.isArray(data) && data.length > 0) {
+            return data as Salle[];
+          }
+          return store.salles;
+        },
+        { staleMaxMs: CACHE_TTL.DYNAMIC_STALE_MS }
+      );
     } catch (err) {
       console.warn('[Store] Supabase listRooms fallback to memory:', getErrorMessage(err));
     }
@@ -351,15 +432,27 @@ export async function getStudentModuleIds(studentId: string): Promise<string[]> 
   if (groupIds.length === 0) return [];
 
   if (isSupabaseActive() && supabaseAdmin) {
+    const admin = supabaseAdmin;
     try {
-      const { data, error } = await supabaseAdmin
-        .from('module_groupes')
-        .select('module_id')
-        .in('groupe_id', groupIds);
-
-      if (!error && Array.isArray(data)) {
-        return Array.from(new Set(data.map((row: { module_id: string }) => row.module_id)));
-      }
+      const moduleGroupes = await cachedQuery(
+        'table:module_groupes',
+        CACHE_TTL.REFERENCE_MS,
+        async () => {
+          const { data, error } = await admin.from('module_groupes').select('*');
+          if (!error && Array.isArray(data) && data.length > 0) {
+            return data as Array<{ module_id: string; groupe_id: string }>;
+          }
+          return store.module_groupes;
+        },
+        { staleMaxMs: CACHE_TTL.REFERENCE_STALE_MS }
+      );
+      return Array.from(
+        new Set(
+          moduleGroupes
+            .filter((mg) => groupIds.includes(mg.groupe_id))
+            .map((mg) => mg.module_id)
+        )
+      );
     } catch (err) {
       console.warn('[Store] Supabase getStudentModuleIds fallback to memory:', getErrorMessage(err));
     }
@@ -384,15 +477,27 @@ export async function isStudentEnrolledInModule(
 
 export async function getChefDeptUsers(departementId?: string | null): Promise<Utilisateur[]> {
   if (isSupabaseActive() && supabaseAdmin) {
+    const admin = supabaseAdmin;
     try {
-      let query = supabaseAdmin.from('utilisateurs').select('*').eq('role', ROLES.N1_CHEF_DEPT);
-      if (departementId) {
-        query = query.eq('departement_id', departementId);
-      }
-      const { data, error } = await query;
-      if (!error && Array.isArray(data) && data.length > 0) {
-        return data as Utilisateur[];
-      }
+      const users = await cachedQuery(
+        'table:utilisateurs',
+        CACHE_TTL.REFERENCE_MS,
+        async () => {
+          const { data, error } = await admin
+            .from('utilisateurs')
+            .select('id, email, nom_complet, role, matricule, departement_id, faculte_id, actif');
+          if (!error && Array.isArray(data) && data.length > 0) {
+            return data as Utilisateur[];
+          }
+          return store.utilisateurs;
+        },
+        { staleMaxMs: CACHE_TTL.REFERENCE_STALE_MS }
+      );
+      return users.filter(
+        (u) =>
+          u.role === ROLES.N1_CHEF_DEPT &&
+          (!departementId || !u.departement_id || u.departement_id === departementId)
+      );
     } catch (err) {
       console.warn('[Store] Supabase getChefDeptUsers fallback to memory:', getErrorMessage(err));
     }

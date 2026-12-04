@@ -109,7 +109,7 @@ router.post('/demo-switch', async (req: Request, res: Response, next: NextFuncti
       });
     }
 
-    const user = await findUserByEmail(targetEmail);
+    const user = await findUserByEmail(targetEmail, { includePasswordHash: false });
     if (!user) {
       return res.status(404).json({
         error: `Compte démo introuvable pour le preset ${preset}`,

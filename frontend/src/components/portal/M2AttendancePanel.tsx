@@ -34,7 +34,7 @@ import {
   Users,
   XCircle,
 } from 'lucide-react';
-import { ApiError, apiDownloadBlob, apiRequest } from '@/lib/api';
+import { ApiError, apiDownloadBlob, apiRequest, clearApiCache } from '@/lib/api';
 import { StatusBadge, type StatusVariant } from '@/components/ui/StatusBadge';
 import { useLanguage } from '@/i18n/LanguageProvider';
 import type { Lang } from '@/i18n/dictionaries';
@@ -1168,6 +1168,7 @@ export function M2AttendancePanel({
     async (isManualRefresh = false) => {
       if (isManualRefresh) {
         setRefreshing(true);
+        clearApiCache();
       }
       setGlobalError(null);
 

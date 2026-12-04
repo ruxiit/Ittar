@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { AlertTriangle, CalendarPlus, CheckCircle2, Radar, ShieldCheck } from 'lucide-react';
 import { apiRequest } from '@/lib/api';
 import { useLanguage } from '@/i18n/LanguageProvider';
@@ -95,6 +95,11 @@ export function TeacherAbsenceAlertsCard({
   const c = COPY[lang];
   const [scanning, setScanning] = useState(false);
   const [busyOccId, setBusyOccId] = useState<string | null>(null);
+  const [showAll, setShowAll] = useState(false);
+
+  const seancesById = useMemo(() => new Map(seances.map((s) => [s.id, s])), [seances]);
+  const INITIAL_VISIBLE_COUNT = 10;
+  const visibleAbsences = showAll ? absences : absences.slice(0, INITIAL_VISIBLE_COUNT);
 
   const handleScan = async () => {
     setScanning(true);
@@ -167,9 +172,9 @@ export function TeacherAbsenceAlertsCard({
         </div>
       ) : (
         <div className="space-y-2">
-          {absences.map((ab) => {
+          {visibleAbsences.map((ab) => {
             const badge = statusBadge(ab.statut);
-            const matchedSeance = seances.find((s) => s.id === ab.seance_id) ?? null;
+            const matchedSeance = seancesById.get(ab.seance_id) ?? null;
             const isBusy = busyOccId === ab.occurrence_id;
             const isOpen = ab.statut === 'SIGNALE' || ab.statut === 'RATTRAPAGE_DEMANDE';
 
@@ -241,6 +246,25 @@ export function TeacherAbsenceAlertsCard({
               </div>
             );
           })}
+          {absences.length > INITIAL_VISIBLE_COUNT && (
+            <button
+              type="button"
+              onClick={() => setShowAll((prev) => !prev)}
+              className="w-full rounded-2xl border border-[#E5E5EA] bg-white px-3 py-2 text-center text-xs font-semibold text-[#00752E] transition-colors hover:bg-[#EAF6EE] cursor-pointer"
+            >
+              {showAll
+                ? lang === 'ar'
+                  ? 'عرض أقل'
+                  : lang === 'fr'
+                    ? 'Afficher moins'
+                    : 'Show less'
+                : lang === 'ar'
+                  ? `عرض الكل (${absences.length})`
+                  : lang === 'fr'
+                    ? `Afficher tout (${absences.length})`
+                    : `Show all (${absences.length})`}
+            </button>
+          )}
         </div>
       )}
     </div>

@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { ShieldAlert, Sparkles, Wifi, WifiOff } from 'lucide-react';
 import { getApiBaseUrl } from '@/config/index';
+import { clearApiCache } from '@/lib/api';
 import { useLanguage } from '@/i18n/LanguageProvider';
 import type { DemoPreset } from '@/i18n/dictionaries';
 
@@ -134,6 +135,7 @@ export async function switchDemoPresetApi(
     };
 
     try {
+      clearApiCache();
       if (data.token) {
         window.localStorage.setItem('ittar_token', data.token);
       }

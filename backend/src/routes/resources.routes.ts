@@ -6,11 +6,14 @@ import { supabaseAdmin } from '../../config/supabase.js';
 import store, {
   ROLES,
   findUserById,
+  getStudentModuleIds,
   isStudentEnrolledInModule,
   isSupabaseActive,
 } from '../data/store.js';
 import { authenticateJWT, requireRole } from '../middleware/auth.middleware.js';
 import { logAudit } from '../services/audit.service.js';
+import { CACHE_TTL, cachedQuery, invalidateCache } from '../services/data-cache.service.js';
+import { loadCachedModules, loadCachedUtilisateurs } from '../services/timetable-data.service.js';
 import { createNotification } from './presences.routes.js';
 import type {
   Module,
@@ -223,37 +226,13 @@ function sanitizeResource(
 }
 
 async function loadModules(): Promise<Module[]> {
-  if (isSupabaseActive() && supabaseAdmin) {
-    try {
-      const { data, error } = await supabaseAdmin.from('modules').select('*');
-      if (!error && Array.isArray(data) && data.length > 0) {
-        return data as Module[];
-      }
-    } catch (err) {
-      console.warn('[Resources] Supabase loadModules fallback:', getErrorMessage(err));
-    }
-  }
-  return store.modules;
+  return loadCachedModules();
 }
 
 async function loadTeachersMap(): Promise<Map<string, Pick<Utilisateur, 'id' | 'nom_complet'>>> {
   const map = new Map<string, Pick<Utilisateur, 'id' | 'nom_complet'>>();
-  if (isSupabaseActive() && supabaseAdmin) {
-    try {
-      const { data, error } = await supabaseAdmin
-        .from('utilisateurs')
-        .select('id, nom_complet');
-      if (!error && Array.isArray(data) && data.length > 0) {
-        for (const u of data as Array<Pick<Utilisateur, 'id' | 'nom_complet'>>) {
-          map.set(u.id, u);
-        }
-        return map;
-      }
-    } catch (err) {
-      console.warn('[Resources] Supabase loadTeachersMap fallback:', getErrorMessage(err));
-    }
-  }
-  for (const u of store.utilisateurs) {
+  const users = await loadCachedUtilisateurs();
+  for (const u of users) {
     map.set(u.id, { id: u.id, nom_complet: u.nom_complet });
   }
   return map;
@@ -261,18 +240,24 @@ async function loadTeachersMap(): Promise<Map<string, Pick<Utilisateur, 'id' | '
 
 async function loadResources(moduleId?: string): Promise<Ressource[]> {
   if (isSupabaseActive() && supabaseAdmin) {
+    const admin = supabaseAdmin;
     try {
-      let query = supabaseAdmin
-        .from('ressources')
-        .select('*')
-        .order('created_at', { ascending: false });
-      if (moduleId) {
-        query = query.eq('module_id', moduleId);
-      }
-      const { data, error } = await query;
-      if (!error && Array.isArray(data)) {
-        return data as Ressource[];
-      }
+      const allResources = await cachedQuery(
+        'table:ressources',
+        CACHE_TTL.DYNAMIC_MS,
+        async () => {
+          const { data, error } = await admin
+            .from('ressources')
+            .select('*')
+            .order('created_at', { ascending: false });
+          if (!error && Array.isArray(data)) {
+            return data as Ressource[];
+          }
+          return store.ressources;
+        },
+        { staleMaxMs: CACHE_TTL.DYNAMIC_STALE_MS }
+      );
+      return moduleId ? allResources.filter((r) => r.module_id === moduleId) : allResources;
     } catch (err) {
       console.warn('[Resources] Supabase loadResources fallback:', getErrorMessage(err));
     }
@@ -285,18 +270,24 @@ async function loadResources(moduleId?: string): Promise<Ressource[]> {
 
 async function loadResourceVersions(resourceId?: string): Promise<RessourceVersion[]> {
   if (isSupabaseActive() && supabaseAdmin) {
+    const admin = supabaseAdmin;
     try {
-      let query = supabaseAdmin
-        .from('ressource_versions')
-        .select('*')
-        .order('numero_version', { ascending: false });
-      if (resourceId) {
-        query = query.eq('ressource_id', resourceId);
-      }
-      const { data, error } = await query;
-      if (!error && Array.isArray(data)) {
-        return data as RessourceVersion[];
-      }
+      const allVersions = await cachedQuery(
+        'table:ressource_versions',
+        CACHE_TTL.DYNAMIC_MS,
+        async () => {
+          const { data, error } = await admin
+            .from('ressource_versions')
+            .select('*')
+            .order('numero_version', { ascending: false });
+          if (!error && Array.isArray(data)) {
+            return data as RessourceVersion[];
+          }
+          return store.ressource_versions;
+        },
+        { staleMaxMs: CACHE_TTL.DYNAMIC_STALE_MS }
+      );
+      return resourceId ? allVersions.filter((v) => v.ressource_id === resourceId) : allVersions;
     } catch (err) {
       console.warn('[Resources] Supabase loadResourceVersions fallback:', getErrorMessage(err));
     }
@@ -381,19 +372,24 @@ async function storePrivateResourceFile(
  */
 router.get('/', authenticateJWT, async (req: Request, res: Response, next: NextFunction) => {
   try {
-    await syncCommentsFromDb();
     const moduleIdParam =
       typeof req.query.module_id === 'string' && req.query.module_id.trim()
         ? req.query.module_id.trim()
         : undefined;
 
-    const [resources, allVersions, modules, teachersMap] = await Promise.all([
+    const user = req.user;
+    const isStudent = user?.role === ROLES.A1_ETUDIANT;
+
+    const [, resources, allVersions, modules, teachersMap, enrolledModuleIds] = await Promise.all([
+      syncCommentsFromDb(),
       loadResources(moduleIdParam),
       loadResourceVersions(),
       loadModules(),
       loadTeachersMap(),
+      isStudent && user ? getStudentModuleIds(user.id) : Promise.resolve<string[]>([]),
     ]);
 
+    const enrolledModuleSet = new Set(enrolledModuleIds);
     const modulesMap = new Map<string, Module>(modules.map((m) => [m.id, m]));
     const versionsByResource = new Map<string, RessourceVersion[]>();
     for (const v of allVersions) {
@@ -402,21 +398,12 @@ router.get('/', authenticateJWT, async (req: Request, res: Response, next: NextF
       versionsByResource.set(v.ressource_id, list);
     }
 
-    const user = req.user;
-    const isStudent = user?.role === ROLES.A1_ETUDIANT;
-
-    const enriched = await Promise.all(
-      resources.map(async (r) => {
-        const enrolled = isStudent && user
-          ? await isStudentEnrolledInModule(user.id, r.module_id)
-          : true;
-
-        return sanitizeResource(r, {
-          module: modulesMap.get(r.module_id) ?? null,
-          teacher: teachersMap.get(r.enseignant_id) ?? null,
-          versions: versionsByResource.get(r.id) ?? [],
-          enrolled,
-        });
+    const enriched = resources.map((r) =>
+      sanitizeResource(r, {
+        module: modulesMap.get(r.module_id) ?? null,
+        teacher: teachersMap.get(r.enseignant_id) ?? null,
+        versions: versionsByResource.get(r.id) ?? [],
+        enrolled: isStudent && user ? enrolledModuleSet.has(r.module_id) : true,
       })
     );
 
@@ -563,6 +550,7 @@ router.post(
               createdResource = resData as Ressource;
               createdVersion = verData as RessourceVersion;
               persistedInSupabase = true;
+              invalidateCache('table:ressources', 'table:ressource_versions');
             } else if (verErr) {
               console.warn('[Resources] Supabase insert version fallback:', verErr.message);
             }
@@ -736,6 +724,7 @@ router.post(
             if (!resErr && resData) {
               updatedResource = resData as Ressource;
               persistedInSupabase = true;
+              invalidateCache('table:ressources', 'table:ressource_versions');
             }
           } else if (verErr) {
             console.warn('[Resources] Supabase POST /:id/versions fallback:', verErr.message);
@@ -1055,16 +1044,27 @@ router.get(
  */
 async function syncCommentsFromDb(resourceId?: string): Promise<void> {
   if (!isSupabaseActive() || !supabaseAdmin) return;
+  const admin = supabaseAdmin;
   try {
-    let query = supabaseAdmin.from('ressource_commentaires').select('*');
-    if (resourceId) query = query.eq('ressource_id', resourceId);
-    const { data, error } = await query;
-    if (error || !Array.isArray(data)) {
-      if (error) console.warn('[Resources] Supabase comments load failed:', error.message);
-      return;
-    }
+    const cacheKey = resourceId ? `table:ressource_commentaires:${resourceId}` : 'table:ressource_commentaires';
+    const data = await cachedQuery(
+      cacheKey,
+      CACHE_TTL.DYNAMIC_MS,
+      async () => {
+        let query = admin.from('ressource_commentaires').select('*');
+        if (resourceId) query = query.eq('ressource_id', resourceId);
+        const { data: rows, error } = await query;
+        if (error || !Array.isArray(rows)) {
+          if (error) console.warn('[Resources] Supabase comments load failed:', error.message);
+          return null;
+        }
+        return rows as RessourceCommentaire[];
+      },
+      { staleMaxMs: CACHE_TTL.DYNAMIC_STALE_MS }
+    );
+    if (!data) return;
     const byId = new Map(store.ressource_commentaires.map((c) => [c.id, c]));
-    for (const row of data as RessourceCommentaire[]) {
+    for (const row of data) {
       const existing = byId.get(row.id);
       if (existing) {
         Object.assign(existing, row);
@@ -1198,6 +1198,7 @@ router.post(
           });
         }
         if (data) Object.assign(entry, data);
+        invalidateCache('table:ressource_commentaires');
       }
       store.ressource_commentaires.push(entry);
 

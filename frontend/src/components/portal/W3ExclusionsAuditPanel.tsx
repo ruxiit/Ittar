@@ -461,40 +461,35 @@ export function W3ExclusionsAuditPanel({
 
   const fetchData = useCallback(async () => {
     try {
-      const exRes = await apiRequest<ExclusionsResponse>('/exclusions');
+      const [exRes, auditRes, meta, sumRes] = await Promise.all([
+        apiRequest<ExclusionsResponse>('/exclusions'),
+        isGovernance ? apiRequest<AuditResponse>('/audit').catch(() => null) : Promise.resolve(null),
+        isN1 ? apiRequest<EdtMetaResponse>('/edt/meta').catch(() => null) : Promise.resolve(null),
+        isN1
+          ? apiRequest<{ studentStats?: FlaggedCandidate[] }>('/presences/summary').catch(() => null)
+          : Promise.resolve(null),
+      ]);
+
       const items = exRes.exclusions ?? exRes.decisions ?? [];
       setExclusions(Array.isArray(items) ? items : []);
 
-      // CRITICAL: ONLY call /audit if userRole is governance (N1 / N2 / N3)
-      if (isGovernance) {
-        try {
-          const auditRes = await apiRequest<AuditResponse>('/audit');
-          const logs = auditRes.audit_logs ?? auditRes.logs ?? [];
-          setAuditLogs(Array.isArray(logs) ? logs : []);
-        } catch {
-          setAuditLogs([]);
-        }
+      // CRITICAL: ONLY expose /audit if userRole is governance (N1 / N2 / N3)
+      if (isGovernance && auditRes) {
+        const logs = auditRes.audit_logs ?? auditRes.logs ?? [];
+        setAuditLogs(Array.isArray(logs) ? logs : []);
       } else {
         setAuditLogs([]);
       }
 
       if (isN1) {
-        try {
-          const [meta, sumRes] = await Promise.all([
-            apiRequest<EdtMetaResponse>('/edt/meta'),
-            apiRequest<{ studentStats?: FlaggedCandidate[] }>('/presences/summary').catch(() => null),
-          ]);
-          const stList = Array.isArray(meta?.etudiants) ? meta.etudiants : [];
-          const modList = Array.isArray(meta?.modules) ? meta.modules : [];
-          setStudents(stList);
-          setModules(modList);
-          setPropStudentId((prev) => prev || stList[0]?.id || '');
-          setPropModuleId((prev) => prev || modList[0]?.id || '');
-          const flagged = (sumRes?.studentStats ?? []).filter((s) => s.thresholdExceeded);
-          setFlaggedCandidates(flagged);
-        } catch {
-          // Non-fatal
-        }
+        const stList = Array.isArray(meta?.etudiants) ? meta.etudiants : [];
+        const modList = Array.isArray(meta?.modules) ? meta.modules : [];
+        setStudents(stList);
+        setModules(modList);
+        setPropStudentId((prev) => prev || stList[0]?.id || '');
+        setPropModuleId((prev) => prev || modList[0]?.id || '');
+        const flagged = (sumRes?.studentStats ?? []).filter((s) => s.thresholdExceeded);
+        setFlaggedCandidates(flagged);
       }
 
       setErrorMsg(null);

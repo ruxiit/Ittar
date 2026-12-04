@@ -21,6 +21,7 @@ import store, {
 } from '../data/store.js';
 import { authenticateJWT, requireRole } from '../middleware/auth.middleware.js';
 import { logAudit } from '../services/audit.service.js';
+import { invalidateCache } from '../services/data-cache.service.js';
 import { checkRoomAvailability } from '../services/r13.service.js';
 import { updateRoomStatusAndHandleMaintenance } from '../services/room-status.service.js';
 import { loadTimetableContext } from '../services/timetable-data.service.js';
@@ -573,6 +574,7 @@ router.post(
           return res.status(500).json({ error: error.message });
         }
         created = { ...(data as EmploiDuTemps), est_verrouille: false };
+        invalidateCache('table:emplois_du_temps');
       } else {
         const duplicate = store.emplois_du_temps.some(
           (e) => (e.code ?? '').toLowerCase() === code.toLowerCase()
@@ -673,7 +675,34 @@ router.patch(
       let updatedEdt: EmploiDuTemps | null = null;
       let publishedSeancesCount = 0;
 
+      // Archive any previously published timetable for the same section, semester, and academic year
+      // to satisfy uq_edt_section_semestre_publie.
+      const conflictingPublishedIds = edt.section_id
+        ? ctx.edts
+            .filter(
+              (e) =>
+                e.id !== id &&
+                e.statut === 'PUBLIE' &&
+                e.section_id === edt.section_id &&
+                (e.semestre ?? '').toLowerCase() === (edt.semestre ?? '').toLowerCase() &&
+                e.annee_universitaire === edt.annee_universitaire
+            )
+            .map((e) => e.id)
+        : [];
+
       if (isSupabaseActive() && supabaseAdmin) {
+        if (conflictingPublishedIds.length > 0) {
+          await supabaseAdmin
+            .from('emplois_du_temps')
+            .update({ statut: 'ARCHIVE' })
+            .in('id', conflictingPublishedIds);
+
+          await supabaseAdmin
+            .from('seances')
+            .update({ archivee: true })
+            .in('emploi_du_temps_id', conflictingPublishedIds);
+        }
+
         if (verifiedNowIds.length > 0) {
           await supabaseAdmin
             .from('seances')
@@ -708,7 +737,24 @@ router.patch(
         if (!seanceError && Array.isArray(seanceData)) {
           publishedSeancesCount = seanceData.length;
         }
+        invalidateCache('table:emplois_du_temps', 'table:seances');
       } else {
+        if (conflictingPublishedIds.length > 0) {
+          for (const oldEdt of store.emplois_du_temps) {
+            if (conflictingPublishedIds.includes(oldEdt.id)) {
+              oldEdt.statut = 'ARCHIVE';
+              oldEdt.updated_at = now;
+            }
+          }
+          for (const oldSeance of store.seances) {
+            const oldEdtId = getSeanceEdtId(oldSeance);
+            if (oldEdtId && conflictingPublishedIds.includes(oldEdtId)) {
+              oldSeance.archivee = true;
+              oldSeance.updated_at = now;
+            }
+          }
+        }
+
         const memEdt = store.emplois_du_temps.find((e) => e.id === id);
         if (!memEdt) {
           return res.status(404).json({ error: `Emploi du temps '${id}' introuvable` });
@@ -767,6 +813,7 @@ router.patch(
           await supabaseAdmin
             .from('seance_occurrences')
             .upsert(occurrencesToInsert, { onConflict: 'seance_id,date_seance' });
+          invalidateCache('table:seance_occurrences');
         } else {
           const existingKeys = new Set(
             store.seance_occurrences.map((o) => `${o.seance_id}|${o.date_seance}`)
@@ -835,6 +882,7 @@ router.patch(
               created_at: n.created_at,
             }))
           );
+          invalidateCache('table:notifications');
         } else {
           store.notifications.push(...notificationsToCreate);
         }
@@ -907,6 +955,7 @@ router.patch(
           .eq('statut', 'PUBLIEE');
 
         updatedEdt = { ...(data as EmploiDuTemps), est_verrouille: false };
+        invalidateCache('table:emplois_du_temps', 'table:seances');
       } else {
         const memEdt = store.emplois_du_temps.find((e) => e.id === id);
         if (!memEdt) {
@@ -969,6 +1018,7 @@ router.patch(
             lien_action: notif.lien_action,
             metadata: notif.metadata,
           });
+          invalidateCache('table:notifications');
         } else {
           store.notifications.push(notif);
         }

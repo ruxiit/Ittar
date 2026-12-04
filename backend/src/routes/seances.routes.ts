@@ -11,6 +11,7 @@ import {
 import store, { ROLES, isSupabaseActive } from '../data/store.js';
 import { authenticateJWT, requireRole } from '../middleware/auth.middleware.js';
 import { logAudit } from '../services/audit.service.js';
+import { invalidateCache } from '../services/data-cache.service.js';
 import {
   computeSlotAvailability,
   detectConflicts,
@@ -490,6 +491,7 @@ router.post(
           return res.status(500).json({ error: error.message });
         }
         createdSeance = data as Seance;
+        invalidateCache('table:seances');
       } else {
         createdSeance = {
           id: newId,
@@ -785,6 +787,7 @@ router.post(
 
         updatedA = dA as Seance;
         updatedB = dB as Seance;
+        invalidateCache('table:seances');
       } else {
         const memA = store.seances.find((s) => s.id === seanceA.id);
         const memB = store.seances.find((s) => s.id === seanceB.id);
@@ -1096,6 +1099,7 @@ router.patch(
           return res.status(500).json({ error: error.message });
         }
         updatedSeance = data as Seance;
+        invalidateCache('table:seances');
       } else {
         const memSeance = store.seances.find((s) => s.id === id);
         if (!memSeance) {
@@ -1201,6 +1205,7 @@ router.delete(
           return res.status(500).json({ error: error.message });
         }
         cancelledSeance = data as Seance;
+        invalidateCache('table:seances');
       } else {
         const memSeance = store.seances.find((s) => s.id === id);
         if (!memSeance) {

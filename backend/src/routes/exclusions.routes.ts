@@ -9,6 +9,7 @@ import store, {
 } from '../data/store.js';
 import { authenticateJWT, requireRole } from '../middleware/auth.middleware.js';
 import { logAudit } from '../services/audit.service.js';
+import { CACHE_TTL, cachedQuery } from '../services/data-cache.service.js';
 import { generateExclusionPdfBuffer } from '../services/exclusion-pdf.service.js';
 import {
   hydrateDecisionRow,
@@ -66,13 +67,25 @@ async function findModuleById(moduleId: string): Promise<Module | null> {
 
 export async function loadDecisions(): Promise<DecisionExclusion[]> {
   if (isSupabaseActive() && supabaseAdmin) {
+    const admin = supabaseAdmin;
     try {
-      const { data, error } = await supabaseAdmin
-        .from('decisions_exclusion')
-        .select('*')
-        .order('date_proposition', { ascending: false });
-      if (!error && Array.isArray(data) && data.length > 0) {
-        const merged = (data as DecisionExclusion[]).map((row) => {
+      const data = await cachedQuery(
+        'table:decisions_exclusion',
+        CACHE_TTL.DYNAMIC_MS,
+        async () => {
+          const { data: rows, error } = await admin
+            .from('decisions_exclusion')
+            .select('*')
+            .order('date_proposition', { ascending: false });
+          if (!error && Array.isArray(rows)) {
+            return rows as DecisionExclusion[];
+          }
+          return null;
+        },
+        { staleMaxMs: CACHE_TTL.DYNAMIC_STALE_MS }
+      );
+      if (data && data.length > 0) {
+        const merged = data.map((row) => {
           const hydrated = hydrateDecisionRow(row);
           const mem = store.decisions_exclusion.find((m) => m.id === hydrated.id);
           return mem ? { ...hydrated, ...mem } : hydrated;

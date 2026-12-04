@@ -12,6 +12,16 @@ import store, {
 } from '../data/store.js';
 import { authenticateJWT, requireRole } from '../middleware/auth.middleware.js';
 import { generateGroupAttendanceReportPdf } from '../services/attendance-pdf.service.js';
+import { CACHE_TTL, cachedQuery, invalidateCache } from '../services/data-cache.service.js';
+import {
+  loadCachedDepartements,
+  loadCachedGroupes,
+  loadCachedModules,
+  loadCachedOccurrences,
+  loadCachedSeances,
+  loadCachedSections,
+  loadCachedUtilisateurs,
+} from '../services/timetable-data.service.js';
 import { logAudit } from '../services/audit.service.js';
 import {
   hydrateDecisionRow,
@@ -82,54 +92,44 @@ const VALID_PRESENCE_STATUTS = new Set<Presence['statut']>([
 ]);
 
 export async function loadModules(): Promise<Module[]> {
-  if (isSupabaseActive() && supabaseAdmin) {
-    try {
-      const { data, error } = await supabaseAdmin.from('modules').select('*');
-      if (!error && Array.isArray(data) && data.length > 0) {
-        const memMap = new Map(store.modules.map((m) => [m.id, m]));
-        return (data as Module[]).map((row) => {
-          const mem = memMap.get(row.id);
-          return {
-            ...row,
-            max_absences_non_justifiees:
-              row.max_absences_non_justifiees ??
-              mem?.max_absences_non_justifiees ??
-              MAX_UNJUSTIFIED_ABSENCES,
-            max_absences_totales:
-              row.max_absences_totales ??
-              mem?.max_absences_totales ??
-              MAX_TOTAL_ABSENCES,
-          };
-        });
-      }
-    } catch (err) {
-      console.warn('[Presences] Supabase loadModules fallback to memory:', err);
-    }
-  }
-  return store.modules;
+  const modules = await loadCachedModules();
+  const memMap = new Map(store.modules.map((m) => [m.id, m]));
+  return modules.map((row) => {
+    const mem = memMap.get(row.id);
+    return {
+      ...row,
+      max_absences_non_justifiees:
+        row.max_absences_non_justifiees ??
+        mem?.max_absences_non_justifiees ??
+        MAX_UNJUSTIFIED_ABSENCES,
+      max_absences_totales:
+        row.max_absences_totales ??
+        mem?.max_absences_totales ??
+        MAX_TOTAL_ABSENCES,
+    };
+  });
 }
 
 export async function loadSeances(): Promise<Seance[]> {
-  if (isSupabaseActive() && supabaseAdmin) {
-    try {
-      const { data, error } = await supabaseAdmin.from('seances').select('*');
-      if (!error && Array.isArray(data) && data.length > 0) {
-        return data as Seance[];
-      }
-    } catch (err) {
-      console.warn('[Presences] Supabase loadSeances fallback to memory:', err);
-    }
-  }
-  return store.seances;
+  return loadCachedSeances();
 }
 
 export async function loadPresences(): Promise<Presence[]> {
   if (isSupabaseActive() && supabaseAdmin) {
+    const admin = supabaseAdmin;
     try {
-      const { data, error } = await supabaseAdmin.from('presences').select('*');
-      if (!error && Array.isArray(data)) {
-        return data as Presence[];
-      }
+      return await cachedQuery(
+        'table:presences',
+        CACHE_TTL.DYNAMIC_MS,
+        async () => {
+          const { data, error } = await admin.from('presences').select('*');
+          if (!error && Array.isArray(data)) {
+            return data as Presence[];
+          }
+          return store.presences;
+        },
+        { staleMaxMs: CACHE_TTL.DYNAMIC_STALE_MS }
+      );
     } catch (err) {
       console.warn('[Presences] Supabase loadPresences fallback to memory:', err);
     }
@@ -138,70 +138,37 @@ export async function loadPresences(): Promise<Presence[]> {
 }
 
 export async function loadGroupes(): Promise<Groupe[]> {
-  if (isSupabaseActive() && supabaseAdmin) {
-    try {
-      const { data, error } = await supabaseAdmin.from('groupes').select('*');
-      if (!error && Array.isArray(data) && data.length > 0) {
-        return data as Groupe[];
-      }
-    } catch (err) {
-      console.warn('[Presences] Supabase loadGroupes fallback to memory:', err);
-    }
-  }
-  return store.groupes;
+  return loadCachedGroupes();
 }
 
 export async function loadSections(): Promise<Section[]> {
-  if (isSupabaseActive() && supabaseAdmin) {
-    try {
-      const { data, error } = await supabaseAdmin.from('sections').select('*');
-      if (!error && Array.isArray(data) && data.length > 0) {
-        return data as Section[];
-      }
-    } catch (err) {
-      console.warn('[Presences] Supabase loadSections fallback to memory:', err);
-    }
-  }
-  return store.sections;
+  return loadCachedSections();
 }
 
 export async function loadUsers(): Promise<Utilisateur[]> {
-  if (isSupabaseActive() && supabaseAdmin) {
-    try {
-      const { data, error } = await supabaseAdmin
-        .from('utilisateurs')
-        .select('id, email, nom_complet, role, matricule, departement_id, faculte_id, actif');
-      if (!error && Array.isArray(data) && data.length > 0) {
-        return data as Utilisateur[];
-      }
-    } catch (err) {
-      console.warn('[Presences] Supabase loadUsers fallback to memory:', err);
-    }
-  }
-  return store.utilisateurs;
+  return loadCachedUtilisateurs();
 }
 
 export async function loadDepartements(): Promise<Departement[]> {
-  if (isSupabaseActive() && supabaseAdmin) {
-    try {
-      const { data, error } = await supabaseAdmin.from('departements').select('*');
-      if (!error && Array.isArray(data) && data.length > 0) {
-        return data as Departement[];
-      }
-    } catch (err) {
-      console.warn('[Presences] Supabase loadDepartements fallback to memory:', err);
-    }
-  }
-  return store.departements;
+  return loadCachedDepartements();
 }
 
 export async function loadInscriptions(): Promise<InscriptionEtudiant[]> {
   if (isSupabaseActive() && supabaseAdmin) {
+    const admin = supabaseAdmin;
     try {
-      const { data, error } = await supabaseAdmin.from('inscriptions_etudiants').select('*');
-      if (!error && Array.isArray(data) && data.length > 0) {
-        return data as InscriptionEtudiant[];
-      }
+      return await cachedQuery(
+        'table:inscriptions_etudiants_full',
+        CACHE_TTL.REFERENCE_MS,
+        async () => {
+          const { data, error } = await admin.from('inscriptions_etudiants').select('*');
+          if (!error && Array.isArray(data) && data.length > 0) {
+            return data as InscriptionEtudiant[];
+          }
+          return store.etudiant_groupes;
+        },
+        { staleMaxMs: CACHE_TTL.REFERENCE_STALE_MS }
+      );
     } catch (err) {
       console.warn('[Presences] Supabase loadInscriptions fallback to memory:', err);
     }
@@ -210,35 +177,12 @@ export async function loadInscriptions(): Promise<InscriptionEtudiant[]> {
 }
 
 export async function loadOccurrences(): Promise<SeanceOccurrence[]> {
-  if (isSupabaseActive() && supabaseAdmin) {
-    try {
-      const { data, error } = await supabaseAdmin.from('seance_occurrences').select('*');
-      if (!error && Array.isArray(data)) {
-        return data as SeanceOccurrence[];
-      }
-    } catch (err) {
-      console.warn('[Presences] Supabase loadOccurrences fallback to memory:', err);
-    }
-  }
-  return store.seance_occurrences;
+  return loadCachedOccurrences();
 }
 
 export async function findSeance(seanceId: string): Promise<Seance | null> {
-  if (isSupabaseActive() && supabaseAdmin) {
-    try {
-      const { data, error } = await supabaseAdmin
-        .from('seances')
-        .select('*')
-        .eq('id', seanceId)
-        .maybeSingle();
-      if (!error && data) {
-        return data as Seance;
-      }
-    } catch (err) {
-      console.warn('[Presences] Supabase findSeance fallback to memory:', err);
-    }
-  }
-  return store.seances.find((s) => s.id === seanceId) ?? null;
+  const allSeances = await loadSeances();
+  return allSeances.find((s) => s.id === seanceId) ?? null;
 }
 
 export async function findActiveSessionQR(seanceId: string): Promise<SessionQR | null> {
@@ -285,6 +229,7 @@ export async function setSeanceQrActif(seanceId: string, qrActif: boolean): Prom
         .from('seances')
         .update({ qr_actif: qrActif })
         .eq('id', seanceId);
+      invalidateCache('table:seances');
     } catch (err) {
       console.warn('[Presences] Supabase setSeanceQrActif warning:', err);
     }
@@ -435,6 +380,7 @@ export async function upsertPresenceRecord(params: {
           Object.assign(record, data);
         }
       }
+      invalidateCache('table:presences');
     } catch (err) {
       console.warn('[Presences] Supabase upsertPresenceRecord fallback to memory:', err);
     }
@@ -478,6 +424,7 @@ export async function withdrawPresenceRecord(params: {
       if (!error && Array.isArray(data) && data.length > 0) {
         removed = true;
       }
+      invalidateCache('table:presences');
     } catch (err) {
       console.warn('[Presences] Supabase withdrawPresenceRecord warning:', err);
     }
@@ -511,6 +458,7 @@ export async function resetSlotPresences(
         ? delQuery.eq('occurrence_id', occurrenceId)
         : delQuery.is('occurrence_id', null);
       await delQuery;
+      invalidateCache('table:presences');
     } catch (err) {
       console.warn('[Presences] Supabase resetSlotPresences warning:', err);
     }
@@ -562,6 +510,7 @@ export async function createNotification(params: {
 
       if (!error && data) {
         Object.assign(entry, data);
+        invalidateCache('table:notifications');
       }
     } catch (err) {
       console.warn('[Notifications] Supabase insert fallback to memory:', err);
@@ -1058,6 +1007,7 @@ export async function finalizeSeanceAbsences(params: {
         .update({ active: false, cloture_a: nowIso })
         .eq('seance_id', seance.id)
         .eq('active', true);
+      invalidateCache('table:sessions_qr');
     } catch (err) {
       console.warn('[Presences] Supabase close QR on finalize warning:', err);
     }
@@ -1651,6 +1601,7 @@ router.patch(
               max_absences_totales: maxTotal,
             })
             .eq('id', moduleId);
+          invalidateCache('table:modules');
         } catch (err) {
           console.warn('[Presences] Supabase threshold update fallback to memory:', err);
         }
@@ -1979,6 +1930,7 @@ router.post(
             .from('sessions_qr')
             .update({ nonce_secret: nextSecret })
             .eq('id', activeSession.id);
+          invalidateCache('table:sessions_qr');
         } catch (err) {
           console.warn('[Presences] Supabase rotate nonce_secret warning:', err);
         }

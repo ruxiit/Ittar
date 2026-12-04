@@ -1,5 +1,5 @@
 import { supabaseAdmin } from '../../config/supabase.js';
-import store, { isSupabaseActive } from '../data/store.js';
+import store, { isSupabaseActive, loadInscriptionsEtudiantes } from '../data/store.js';
 import type {
   Departement,
   EmploiDuTemps,
@@ -14,6 +14,7 @@ import type {
   Utilisateur,
 } from '../types/domain.js';
 import type { EngineMaps } from './conflict-engine.service.js';
+import { CACHE_TTL, cachedQuery } from './data-cache.service.js';
 import { getSeanceEdtId } from './timetable-scope.service.js';
 
 export interface FullTimetableContext {
@@ -30,108 +31,270 @@ export interface FullTimetableContext {
   maps: EngineMaps;
 }
 
+export async function loadCachedDepartements(): Promise<Departement[]> {
+  if (!isSupabaseActive() || !supabaseAdmin) return store.departements;
+  const admin = supabaseAdmin;
+  return cachedQuery(
+    'table:departements',
+    CACHE_TTL.REFERENCE_MS,
+    async () => {
+      const { data, error } = await admin.from('departements').select('*');
+      if (!error && Array.isArray(data) && data.length > 0) {
+        return data as Departement[];
+      }
+      return store.departements;
+    },
+    { staleMaxMs: CACHE_TTL.REFERENCE_STALE_MS }
+  );
+}
+
+export async function loadCachedSections(): Promise<Section[]> {
+  if (!isSupabaseActive() || !supabaseAdmin) return store.sections;
+  const admin = supabaseAdmin;
+  return cachedQuery(
+    'table:sections',
+    CACHE_TTL.REFERENCE_MS,
+    async () => {
+      const { data, error } = await admin.from('sections').select('*');
+      if (!error && Array.isArray(data) && data.length > 0) {
+        return data as Section[];
+      }
+      return store.sections;
+    },
+    { staleMaxMs: CACHE_TTL.REFERENCE_STALE_MS }
+  );
+}
+
+export async function loadCachedGroupes(): Promise<Groupe[]> {
+  if (!isSupabaseActive() || !supabaseAdmin) return store.groupes;
+  const admin = supabaseAdmin;
+  return cachedQuery(
+    'table:groupes',
+    CACHE_TTL.REFERENCE_MS,
+    async () => {
+      const { data, error } = await admin.from('groupes').select('*');
+      if (!error && Array.isArray(data) && data.length > 0) {
+        const fallbackById = new Map(store.groupes.map((g) => [g.id, g]));
+        return (data as Groupe[]).map((g) => ({
+          ...g,
+          section_id: g.section_id ?? fallbackById.get(g.id)?.section_id ?? '',
+        }));
+      }
+      return store.groupes;
+    },
+    { staleMaxMs: CACHE_TTL.REFERENCE_STALE_MS }
+  );
+}
+
+export async function loadCachedModules(): Promise<CourseModule[]> {
+  if (!isSupabaseActive() || !supabaseAdmin) return store.modules;
+  const admin = supabaseAdmin;
+  return cachedQuery(
+    'table:modules',
+    CACHE_TTL.REFERENCE_MS,
+    async () => {
+      const { data, error } = await admin.from('modules').select('*');
+      if (!error && Array.isArray(data) && data.length > 0) {
+        const fallbackById = new Map(store.modules.map((m) => [m.id, m]));
+        return (data as CourseModule[]).map((m) => {
+          const fb = fallbackById.get(m.id);
+          return {
+            ...m,
+            has_cm: m.has_cm ?? fb?.has_cm ?? true,
+            has_td: m.has_td ?? fb?.has_td ?? true,
+            has_tp: m.has_tp ?? fb?.has_tp ?? false,
+            volume_cm: m.volume_cm ?? fb?.volume_cm ?? 21,
+            volume_td: m.volume_td ?? fb?.volume_td ?? 21,
+            volume_tp: m.volume_tp ?? fb?.volume_tp ?? 0,
+            specialite: m.specialite ?? fb?.specialite,
+          };
+        });
+      }
+      return store.modules;
+    },
+    { staleMaxMs: CACHE_TTL.REFERENCE_STALE_MS }
+  );
+}
+
+export async function loadCachedModuleEnseignants(): Promise<ModuleEnseignant[]> {
+  if (!isSupabaseActive() || !supabaseAdmin) return store.module_enseignants;
+  const admin = supabaseAdmin;
+  return cachedQuery(
+    'table:module_enseignants',
+    CACHE_TTL.REFERENCE_MS,
+    async () => {
+      const { data, error } = await admin.from('module_enseignants').select('*');
+      if (!error && Array.isArray(data) && data.length > 0) {
+        return data as ModuleEnseignant[];
+      }
+      return store.module_enseignants;
+    },
+    { staleMaxMs: CACHE_TTL.REFERENCE_STALE_MS }
+  );
+}
+
+export async function loadCachedModuleGroupes(): Promise<ModuleGroupe[]> {
+  if (!isSupabaseActive() || !supabaseAdmin) return store.module_groupes;
+  const admin = supabaseAdmin;
+  return cachedQuery(
+    'table:module_groupes',
+    CACHE_TTL.REFERENCE_MS,
+    async () => {
+      const { data, error } = await admin.from('module_groupes').select('*');
+      if (!error && Array.isArray(data) && data.length > 0) {
+        return data as ModuleGroupe[];
+      }
+      return store.module_groupes;
+    },
+    { staleMaxMs: CACHE_TTL.REFERENCE_STALE_MS }
+  );
+}
+
+export async function loadCachedUtilisateurs(): Promise<Utilisateur[]> {
+  if (!isSupabaseActive() || !supabaseAdmin) return store.utilisateurs;
+  const admin = supabaseAdmin;
+  return cachedQuery(
+    'table:utilisateurs',
+    CACHE_TTL.REFERENCE_MS,
+    async () => {
+      const { data, error } = await admin
+        .from('utilisateurs')
+        .select('id, email, nom_complet, role, matricule, departement_id, faculte_id, actif');
+      if (!error && Array.isArray(data) && data.length > 0) {
+        const fallbackById = new Map(store.utilisateurs.map((u) => [u.id, u]));
+        return (data as Utilisateur[]).map((u) => {
+          const fb = fallbackById.get(u.id);
+          return {
+            ...u,
+            specialite: u.specialite ?? fb?.specialite,
+          };
+        });
+      }
+      return store.utilisateurs;
+    },
+    { staleMaxMs: CACHE_TTL.REFERENCE_STALE_MS }
+  );
+}
+
+export async function loadCachedSalles(): Promise<Salle[]> {
+  if (!isSupabaseActive() || !supabaseAdmin) return store.salles;
+  const admin = supabaseAdmin;
+  return cachedQuery(
+    'table:salles',
+    CACHE_TTL.DYNAMIC_MS,
+    async () => {
+      const { data, error } = await admin.from('salles').select('*').order('code', { ascending: true });
+      if (!error && Array.isArray(data) && data.length > 0) {
+        return data as Salle[];
+      }
+      return store.salles;
+    },
+    { staleMaxMs: CACHE_TTL.DYNAMIC_STALE_MS }
+  );
+}
+
+export async function loadCachedEdts(): Promise<EmploiDuTemps[]> {
+  if (!isSupabaseActive() || !supabaseAdmin) return store.emplois_du_temps;
+  const admin = supabaseAdmin;
+  return cachedQuery(
+    'table:emplois_du_temps',
+    CACHE_TTL.DYNAMIC_MS,
+    async () => {
+      const { data, error } = await admin
+        .from('emplois_du_temps')
+        .select('*')
+        .order('created_at', { ascending: false });
+      if (!error && Array.isArray(data) && data.length > 0) {
+        const fallbackById = new Map(store.emplois_du_temps.map((e) => [e.id, e]));
+        return (data as EmploiDuTemps[]).map((e) => {
+          const fb = fallbackById.get(e.id);
+          return {
+            ...e,
+            section_id: e.section_id ?? fb?.section_id,
+            periode: e.periode ?? fb?.periode ?? 'AUTOMNE',
+            date_debut: e.date_debut ?? fb?.date_debut ?? null,
+            date_fin: e.date_fin ?? fb?.date_fin ?? null,
+          };
+        });
+      }
+      return store.emplois_du_temps;
+    },
+    { staleMaxMs: CACHE_TTL.DYNAMIC_STALE_MS }
+  );
+}
+
+export async function loadCachedSeances(): Promise<Seance[]> {
+  if (!isSupabaseActive() || !supabaseAdmin) return store.seances;
+  const admin = supabaseAdmin;
+  return cachedQuery(
+    'table:seances',
+    CACHE_TTL.DYNAMIC_MS,
+    async () => {
+      const { data, error } = await admin
+        .from('seances')
+        .select('*')
+        .order('created_at', { ascending: true });
+      if (!error && Array.isArray(data) && data.length > 0) {
+        const fallbackById = new Map(store.seances.map((s) => [s.id, s]));
+        return (data as Seance[]).map((s) => {
+          const fb = fallbackById.get(s.id);
+          return {
+            ...s,
+            section_id: s.section_id ?? fb?.section_id ?? '',
+            groupe_id: fb ? fb.groupe_id : s.groupe_id,
+          };
+        });
+      }
+      return store.seances;
+    },
+    { staleMaxMs: CACHE_TTL.DYNAMIC_STALE_MS }
+  );
+}
+
+export async function loadCachedOccurrences(): Promise<SeanceOccurrence[]> {
+  if (!isSupabaseActive() || !supabaseAdmin) return store.seance_occurrences;
+  const admin = supabaseAdmin;
+  return cachedQuery(
+    'table:seance_occurrences',
+    CACHE_TTL.DYNAMIC_MS,
+    async () => {
+      const { data, error } = await admin
+        .from('seance_occurrences')
+        .select('*')
+        .order('date_seance', { ascending: true });
+      if (!error && Array.isArray(data)) {
+        return data as SeanceOccurrence[];
+      }
+      return store.seance_occurrences;
+    },
+    { staleMaxMs: CACHE_TTL.DYNAMIC_STALE_MS }
+  );
+}
+
 export async function loadTimetableContext(): Promise<FullTimetableContext> {
-  let departements = store.departements;
-  let sections = store.sections;
-  let groupes = store.groupes;
-  let modules = store.modules;
-  let moduleEnseignants = store.module_enseignants;
-  let moduleGroupes = store.module_groupes;
-  let utilisateurs = store.utilisateurs;
-  let salles = store.salles;
-  let edts = store.emplois_du_temps;
-  let seances = store.seances;
-
-  if (isSupabaseActive() && supabaseAdmin) {
-    const [dRes, secRes, gRes, mRes, meRes, mgRes, uRes, sRes, eRes, seRes] =
-      await Promise.all([
-        supabaseAdmin.from('departements').select('*'),
-        supabaseAdmin.from('sections').select('*'),
-        supabaseAdmin.from('groupes').select('*'),
-        supabaseAdmin.from('modules').select('*'),
-        supabaseAdmin.from('module_enseignants').select('*'),
-        supabaseAdmin.from('module_groupes').select('*'),
-        supabaseAdmin
-          .from('utilisateurs')
-          .select('id, email, nom_complet, role, matricule, departement_id, faculte_id, actif'),
-        supabaseAdmin.from('salles').select('*'),
-        supabaseAdmin.from('emplois_du_temps').select('*').order('created_at', { ascending: false }),
-        supabaseAdmin.from('seances').select('*').order('created_at', { ascending: true }),
-      ]);
-
-    if (!dRes.error && Array.isArray(dRes.data) && dRes.data.length > 0) {
-      departements = dRes.data as Departement[];
-    }
-    if (!secRes.error && Array.isArray(secRes.data) && secRes.data.length > 0) {
-      sections = secRes.data as Section[];
-    }
-    if (!gRes.error && Array.isArray(gRes.data) && gRes.data.length > 0) {
-      const fallbackById = new Map(store.groupes.map((g) => [g.id, g]));
-      groupes = (gRes.data as Groupe[]).map((g) => ({
-        ...g,
-        section_id: g.section_id ?? fallbackById.get(g.id)?.section_id ?? '',
-      }));
-    }
-    if (!mRes.error && Array.isArray(mRes.data) && mRes.data.length > 0) {
-      const fallbackById = new Map(store.modules.map((m) => [m.id, m]));
-      modules = (mRes.data as CourseModule[]).map((m) => {
-        const fb = fallbackById.get(m.id);
-        return {
-          ...m,
-          has_cm: m.has_cm ?? fb?.has_cm ?? true,
-          has_td: m.has_td ?? fb?.has_td ?? true,
-          has_tp: m.has_tp ?? fb?.has_tp ?? false,
-          volume_cm: m.volume_cm ?? fb?.volume_cm ?? 21,
-          volume_td: m.volume_td ?? fb?.volume_td ?? 21,
-          volume_tp: m.volume_tp ?? fb?.volume_tp ?? 0,
-          specialite: m.specialite ?? fb?.specialite,
-        };
-      });
-    }
-    if (!meRes.error && Array.isArray(meRes.data) && meRes.data.length > 0) {
-      moduleEnseignants = meRes.data as ModuleEnseignant[];
-    }
-    if (!mgRes.error && Array.isArray(mgRes.data) && mgRes.data.length > 0) {
-      moduleGroupes = mgRes.data as ModuleGroupe[];
-    }
-    if (!uRes.error && Array.isArray(uRes.data) && uRes.data.length > 0) {
-      const fallbackById = new Map(store.utilisateurs.map((u) => [u.id, u]));
-      utilisateurs = (uRes.data as Utilisateur[]).map((u) => {
-        const fb = fallbackById.get(u.id);
-        return {
-          ...u,
-          specialite: u.specialite ?? fb?.specialite,
-        };
-      });
-    }
-    if (!sRes.error && Array.isArray(sRes.data) && sRes.data.length > 0) {
-      salles = sRes.data as Salle[];
-    }
-    if (!eRes.error && Array.isArray(eRes.data) && eRes.data.length > 0) {
-      const fallbackById = new Map(store.emplois_du_temps.map((e) => [e.id, e]));
-      edts = (eRes.data as EmploiDuTemps[]).map((e) => {
-        const fb = fallbackById.get(e.id);
-        return {
-          ...e,
-          section_id: e.section_id ?? fb?.section_id,
-          periode: e.periode ?? fb?.periode ?? 'AUTOMNE',
-          date_debut: e.date_debut ?? fb?.date_debut ?? null,
-          date_fin: e.date_fin ?? fb?.date_fin ?? null,
-        };
-      });
-    }
-    if (!seRes.error && Array.isArray(seRes.data) && seRes.data.length > 0) {
-      const fallbackById = new Map(store.seances.map((s) => [s.id, s]));
-      seances = (seRes.data as Seance[]).map((s) => {
-        const fb = fallbackById.get(s.id);
-        return {
-          ...s,
-          section_id: s.section_id ?? fb?.section_id ?? '',
-          groupe_id: fb ? fb.groupe_id : s.groupe_id,
-        };
-      });
-    }
-  }
+  const [
+    departements,
+    sections,
+    groupes,
+    modules,
+    moduleEnseignants,
+    moduleGroupes,
+    utilisateurs,
+    salles,
+    edts,
+    seances,
+  ] = await Promise.all([
+    loadCachedDepartements(),
+    loadCachedSections(),
+    loadCachedGroupes(),
+    loadCachedModules(),
+    loadCachedModuleEnseignants(),
+    loadCachedModuleGroupes(),
+    loadCachedUtilisateurs(),
+    loadCachedSalles(),
+    loadCachedEdts(),
+    loadCachedSeances(),
+  ]);
 
   const maps: EngineMaps = {
     edts: new Map(edts.map((e) => [e.id, e])),
@@ -189,19 +352,21 @@ export async function loadOccurrencesBySeances(
 ): Promise<SeanceOccurrence[]> {
   if (seanceIds.length === 0) return [];
   const idSet = new Set(seanceIds);
-
-  if (isSupabaseActive() && supabaseAdmin) {
-    const { data, error } = await supabaseAdmin
-      .from('seance_occurrences')
-      .select('*')
-      .in('seance_id', seanceIds)
-      .order('date_seance', { ascending: true });
-    if (!error && Array.isArray(data)) {
-      return data as SeanceOccurrence[];
-    }
-  }
-
-  return store.seance_occurrences
+  const allOccurrences = await loadCachedOccurrences();
+  return allOccurrences
     .filter((o) => idSet.has(o.seance_id))
     .sort((a, b) => a.date_seance.localeCompare(b.date_seance));
+}
+
+export async function warmUpTimetableCache(): Promise<void> {
+  if (process.env.ITTAR_TEST_MODE === '1' || !isSupabaseActive()) return;
+  try {
+    await Promise.all([
+      loadTimetableContext(),
+      loadCachedOccurrences(),
+      loadInscriptionsEtudiantes(),
+    ]);
+  } catch (err) {
+    console.warn('[Cache] Warmup warning:', err);
+  }
 }

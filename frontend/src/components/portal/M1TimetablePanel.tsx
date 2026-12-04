@@ -17,7 +17,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { apiDownloadBlob, apiRequest } from '@/lib/api';
+import { apiDownloadBlob, apiRequest, clearApiCache } from '@/lib/api';
 import { IttarMark } from '@/components/brand/IttarLogo';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { useLanguage } from '@/i18n/LanguageProvider';
@@ -86,7 +86,7 @@ export function M1TimetablePanel({
   const [edts, setEdts] = useState<EdtItem[]>([]);
   const [meta, setMeta] = useState<EdtMetaResponse | null>(null);
   const [selectedEdtId, setSelectedEdtId] = useState<string>('');
-  const [seances, setSeances] = useState<SeanceItem[]>([]);
+  const [allSeances, setAllSeances] = useState<SeanceItem[]>([]);
   const [demandes, setDemandes] = useState<DemandeRattrapageItem[]>([]);
   const [teacherAbsences, setTeacherAbsences] = useState<TeacherAbsenceAlertItem[]>([]);
   const [stats, setStats] = useState<EdtStatsResponse | null>(null);
@@ -116,7 +116,10 @@ export function M1TimetablePanel({
   const [deleteDraftOpen, setDeleteDraftOpen] = useState(false);
   const [roomsModalOpen, setRoomsModalOpen] = useState(false);
 
-  const triggerRefresh = useCallback(() => setRefreshTick((n) => n + 1), []);
+  const triggerRefresh = useCallback(() => {
+    clearApiCache();
+    setRefreshTick((n) => n + 1);
+  }, []);
 
   const showError = useCallback(
     (err: unknown) => {
@@ -126,14 +129,15 @@ export function M1TimetablePanel({
     [lang]
   );
 
-  // Load EDTs, Meta, Rattrapages, Stats
+  // Load EDTs, Meta, Seances, Rattrapages, Stats in a single parallel batch (no waterfall)
   useEffect(() => {
     let active = true;
     async function loadBase() {
       try {
-        const [edtRes, metaRes, ratRes, teacherAbsRes, statsRes] = await Promise.all([
+        const [edtRes, metaRes, seancesRes, ratRes, teacherAbsRes, statsRes] = await Promise.all([
           apiRequest<{ emplois_du_temps: EdtItem[] }>('/edt'),
           apiRequest<EdtMetaResponse>('/edt/meta'),
+          apiRequest<{ seances: SeanceItem[] }>('/seances'),
           isTeacher || isN1 || isN2 || isN3
             ? apiRequest<{ demandes: DemandeRattrapageItem[] }>('/rattrapages').catch(() => ({
                 demandes: [],
@@ -154,6 +158,7 @@ export function M1TimetablePanel({
         const list = Array.isArray(edtRes.emplois_du_temps) ? edtRes.emplois_du_temps : [];
         setEdts(list);
         setMeta(metaRes);
+        setAllSeances(Array.isArray(seancesRes.seances) ? seancesRes.seances : []);
         setDemandes(ratRes.demandes ?? []);
         setTeacherAbsences(teacherAbsRes.absences ?? []);
         setStats(statsRes);
@@ -176,26 +181,11 @@ export function M1TimetablePanel({
     };
   }, [isN1, isN2, isN3, isStudent, isTeacher, refreshTick, showError, userId, userRole]);
 
-  // Load Seances for selected EDT
-  useEffect(() => {
-    if (!selectedEdtId) return;
-    let active = true;
-    const isAllMode = selectedEdtId === 'ALL';
-    apiRequest<{ seances: SeanceItem[] }>(
-      isAllMode ? '/seances' : `/seances?edt_id=${encodeURIComponent(selectedEdtId)}`
-    )
-      .then((seancesRes) => {
-        if (!active) return;
-        setSeances(Array.isArray(seancesRes.seances) ? seancesRes.seances : []);
-      })
-      .catch((err) => {
-        if (active) showError(err);
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [selectedEdtId, refreshTick, showError]);
+  const seances = useMemo(() => {
+    if (!selectedEdtId) return [];
+    if (selectedEdtId === 'ALL') return allSeances;
+    return allSeances.filter((s) => s.emploi_du_temps_id === selectedEdtId);
+  }, [allSeances, selectedEdtId]);
 
   const selectedEdt = useMemo(
     () => (selectedEdtId === 'ALL' ? null : edts.find((e) => e.id === selectedEdtId) ?? null),

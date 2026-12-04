@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { supabaseAdmin } from '../../config/supabase.js';
 import store, { isSupabaseActive } from '../data/store.js';
 import type { AuditLog } from '../types/domain.js';
+import { invalidateCache } from './data-cache.service.js';
 
 export interface LogAuditParams {
   entiteType: string;
@@ -40,6 +41,7 @@ export async function logAudit({
         .single();
 
       if (!error && data) {
+        invalidateCache('table:audit_logs');
         return data as AuditLog;
       }
       if (error) {

@@ -61,7 +61,8 @@ export function NotificationBell({
   const loadNotifications = useCallback(async () => {
     try {
       const res = await apiRequest<{ notifications: NotificationItem[]; unreadCount: number }>(
-        '/notifications'
+        '/notifications',
+        { skipCache: true }
       );
       const list = Array.isArray(res.notifications) ? res.notifications : [];
       setItems(list);
