@@ -3,11 +3,18 @@ import type { AppConfig } from '../src/types/domain.js';
 /**
  * Centralized application configuration.
  * All settings are stored directly here instead of using .env files.
+ *
+ * The HTTP port can still be overridden at runtime with the PORT environment
+ * variable; scripts/dev.mjs uses that to pick a free port when the default one
+ * is already taken on the machine. The default (5000) is unchanged, so the
+ * Docker image and docker-compose mapping keep working as before.
  */
+const port = Number(process.env.PORT ?? 5000);
+
 const config: AppConfig = {
   app: {
     name: 'Ittar Backend',
-    port: 5000,
+    port,
     env: 'development',
     corsOrigin: 'http://localhost:3000',
   },
@@ -33,8 +40,8 @@ const config: AppConfig = {
   },
   externalMocks: {
     timeoutMs: 2000,
-    r13BaseUrl: 'http://localhost:5000/api/mocks/r13',
-    progresBaseUrl: 'http://localhost:5000/api/mocks/progres',
+    r13BaseUrl: `http://localhost:${port}/api/mocks/r13`,
+    progresBaseUrl: `http://localhost:${port}/api/mocks/progres`,
   },
 };
 

@@ -103,11 +103,9 @@ BEGIN
     WHERE t.typname = 'exclusion_statut_enum' AND n.nspname = 'public'
   ) THEN
     CREATE TYPE exclusion_statut_enum AS ENUM (
-      'EN_ATTENTE_CHEF',
       'PROPOSEE',
       'CONFIRMEE',
-      'REFUSEE',
-      'EXONERE'
+      'REFUSEE'
     );
   END IF;
 END
@@ -221,8 +219,6 @@ CREATE TABLE IF NOT EXISTS modules (
   niveau VARCHAR(30) DEFAULT 'L3',
   semestre VARCHAR(20) NOT NULL DEFAULT 'S5',
   seuil_absence_pct INTEGER NOT NULL DEFAULT 20 CHECK (seuil_absence_pct >= 0 AND seuil_absence_pct <= 100),
-  max_absences_non_justifiees INTEGER NOT NULL DEFAULT 3 CHECK (max_absences_non_justifiees >= 1),
-  max_absences_totales INTEGER NOT NULL DEFAULT 5 CHECK (max_absences_totales >= 1),
   has_cm BOOLEAN NOT NULL DEFAULT TRUE,
   has_td BOOLEAN NOT NULL DEFAULT TRUE,
   has_tp BOOLEAN NOT NULL DEFAULT FALSE,
@@ -241,8 +237,6 @@ ALTER TABLE modules ADD COLUMN IF NOT EXISTS has_tp BOOLEAN NOT NULL DEFAULT FAL
 ALTER TABLE modules ADD COLUMN IF NOT EXISTS volume_cm INTEGER NOT NULL DEFAULT 21;
 ALTER TABLE modules ADD COLUMN IF NOT EXISTS volume_td INTEGER NOT NULL DEFAULT 21;
 ALTER TABLE modules ADD COLUMN IF NOT EXISTS volume_tp INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE modules ADD COLUMN IF NOT EXISTS max_absences_non_justifiees INTEGER NOT NULL DEFAULT 3;
-ALTER TABLE modules ADD COLUMN IF NOT EXISTS max_absences_totales INTEGER NOT NULL DEFAULT 5;
 
 -- (6b) module_enseignants (qualified instructors per module)
 CREATE TABLE IF NOT EXISTS module_enseignants (
@@ -286,7 +280,6 @@ CREATE TABLE IF NOT EXISTS emplois_du_temps (
   section_id UUID REFERENCES sections(id) ON DELETE CASCADE,
   cree_par UUID REFERENCES utilisateurs(id) ON DELETE SET NULL,
   publie_par UUID REFERENCES utilisateurs(id) ON DELETE SET NULL,
-  replaces_edt_id UUID REFERENCES emplois_du_temps(id) ON DELETE SET NULL,
   statut VARCHAR(30) NOT NULL DEFAULT 'BROUILLON' CHECK (statut IN ('BROUILLON', 'PUBLIE', 'ARCHIVE')),
   date_debut DATE,
   date_fin DATE,
@@ -299,7 +292,6 @@ ALTER TABLE emplois_du_temps ADD COLUMN IF NOT EXISTS section_id UUID REFERENCES
 ALTER TABLE emplois_du_temps ADD COLUMN IF NOT EXISTS publie_par UUID REFERENCES utilisateurs(id) ON DELETE SET NULL;
 ALTER TABLE emplois_du_temps ADD COLUMN IF NOT EXISTS date_debut DATE;
 ALTER TABLE emplois_du_temps ADD COLUMN IF NOT EXISTS date_fin DATE;
-ALTER TABLE emplois_du_temps ADD COLUMN IF NOT EXISTS replaces_edt_id UUID REFERENCES emplois_du_temps(id) ON DELETE SET NULL;
 
 -- (10) seances (weekly template per section; groupe_id NULL for section-wide CM)
 CREATE TABLE IF NOT EXISTS seances (
@@ -319,7 +311,6 @@ CREATE TABLE IF NOT EXISTS seances (
   date_seance DATE,
   r13_verifie BOOLEAN NOT NULL DEFAULT TRUE,
   qr_actif BOOLEAN NOT NULL DEFAULT FALSE,
-  archivee BOOLEAN NOT NULL DEFAULT FALSE,
   motif_annulation TEXT,
   seance_origine_id UUID REFERENCES seances(id) ON DELETE SET NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -331,7 +322,6 @@ ALTER TABLE seances ADD COLUMN IF NOT EXISTS heure_debut VARCHAR(10);
 ALTER TABLE seances ADD COLUMN IF NOT EXISTS heure_fin VARCHAR(10);
 ALTER TABLE seances ADD COLUMN IF NOT EXISTS r13_verifie BOOLEAN NOT NULL DEFAULT TRUE;
 ALTER TABLE seances ADD COLUMN IF NOT EXISTS qr_actif BOOLEAN NOT NULL DEFAULT FALSE;
-ALTER TABLE seances ADD COLUMN IF NOT EXISTS archivee BOOLEAN NOT NULL DEFAULT FALSE;
 
 -- (10b) seance_occurrences (dated semester instances for attendance & semester view)
 CREATE TABLE IF NOT EXISTS seance_occurrences (
@@ -429,13 +419,10 @@ CREATE TABLE IF NOT EXISTS decisions_exclusion (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   etudiant_id UUID NOT NULL REFERENCES utilisateurs(id) ON DELETE CASCADE,
   module_id UUID NOT NULL REFERENCES modules(id) ON DELETE CASCADE,
-  taux_absence_pct NUMERIC(5, 2) DEFAULT 0 CHECK (taux_absence_pct >= 0 AND taux_absence_pct <= 100),
+  taux_absence_pct NUMERIC(5, 2) NOT NULL CHECK (taux_absence_pct >= 0 AND taux_absence_pct <= 100),
   nb_absences_non_justifiees INTEGER NOT NULL DEFAULT 0,
-  nb_absences_justifiees INTEGER NOT NULL DEFAULT 0,
-  nb_absences_totales INTEGER NOT NULL DEFAULT 0,
   nb_total_seances INTEGER NOT NULL DEFAULT 0,
-  motif_depassement VARCHAR(40),
-  statut exclusion_statut_enum NOT NULL DEFAULT 'EN_ATTENTE_CHEF',
+  statut exclusion_statut_enum NOT NULL DEFAULT 'PROPOSEE',
   proposee_par UUID REFERENCES utilisateurs(id) ON DELETE SET NULL,
   validee_par UUID REFERENCES utilisateurs(id) ON DELETE SET NULL,
   motif TEXT,
@@ -507,36 +494,25 @@ CREATE TABLE IF NOT EXISTS notifications (
 );
 ALTER TABLE notifications ADD COLUMN IF NOT EXISTS type VARCHAR(50) DEFAULT 'SYSTEME';
 
--- 5. Mandatory Partial Composite Unique Indexes on seances & emplois_du_temps
-DROP INDEX IF EXISTS uq_edt_section_semestre_brouillon;
-CREATE UNIQUE INDEX IF NOT EXISTS uq_edt_section_semestre_brouillon
-  ON emplois_du_temps (section_id, LOWER(semestre), annee_universitaire)
-  WHERE statut = 'BROUILLON' AND section_id IS NOT NULL;
-
-DROP INDEX IF EXISTS uq_edt_section_semestre_publie;
-CREATE UNIQUE INDEX IF NOT EXISTS uq_edt_section_semestre_publie
-  ON emplois_du_temps (section_id, LOWER(semestre), annee_universitaire)
-  WHERE statut = 'PUBLIE' AND section_id IS NOT NULL;
-
+-- 5. Mandatory Partial Composite Unique Indexes on seances (prevent scheduling conflicts)
 DROP INDEX IF EXISTS uq_seance_salle_slot;
 CREATE UNIQUE INDEX IF NOT EXISTS uq_seance_salle_slot
   ON seances (jour_semaine, creneau_horaire, salle_code)
-  WHERE statut IN ('PUBLIEE', 'RATTRAPAGE') AND archivee = FALSE;
+  WHERE statut != 'ANNULEE';
 
 DROP INDEX IF EXISTS uq_seance_enseignant_slot;
 CREATE UNIQUE INDEX IF NOT EXISTS uq_seance_enseignant_slot
   ON seances (jour_semaine, creneau_horaire, enseignant_id)
-  WHERE statut IN ('PUBLIEE', 'RATTRAPAGE') AND archivee = FALSE;
+  WHERE statut != 'ANNULEE';
 
 DROP INDEX IF EXISTS uq_seance_groupe_slot;
 CREATE UNIQUE INDEX IF NOT EXISTS uq_seance_groupe_slot
   ON seances (jour_semaine, creneau_horaire, groupe_id)
-  WHERE statut IN ('PUBLIEE', 'RATTRAPAGE') AND archivee = FALSE AND groupe_id IS NOT NULL;
+  WHERE statut != 'ANNULEE' AND groupe_id IS NOT NULL;
 
-DROP INDEX IF EXISTS uq_seance_section_cm_slot;
 CREATE UNIQUE INDEX IF NOT EXISTS uq_seance_section_cm_slot
   ON seances (jour_semaine, creneau_horaire, section_id)
-  WHERE statut IN ('PUBLIEE', 'RATTRAPAGE') AND archivee = FALSE AND type = 'CM' AND section_id IS NOT NULL;
+  WHERE statut != 'ANNULEE' AND type = 'CM' AND section_id IS NOT NULL;
 
 -- 6. Mandatory & Useful Performance Indexes
 CREATE INDEX IF NOT EXISTS idx_audit_logs_entite

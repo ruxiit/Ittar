@@ -1,13 +1,17 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import {
   AlertTriangle,
   Award,
   BookOpen,
+  CalendarX2,
+  ExternalLink,
   GraduationCap,
   Lock,
   RefreshCw,
+  ShieldAlert,
   ShieldCheck,
 } from 'lucide-react';
 import { useLanguage } from '@/i18n/LanguageProvider';
@@ -19,6 +23,14 @@ export interface ProgresReadOnlyPanelProps {
   userId?: string;
   userRole?: string;
   progresOffline?: boolean;
+  refreshSignal?: number;
+}
+
+interface ProgresExclusionInfo {
+  decision_id: string;
+  taux_absence_pct: number;
+  date_decision: string | null;
+  pdf_verification_code: string | null;
 }
 
 interface ProgresGradeItem {
@@ -32,6 +44,27 @@ interface ProgresGradeItem {
   moyenne_module: number;
   credits_acquis: number;
   session: string;
+  statut_module?: 'VALIDE' | 'EN_COURS' | 'EXCLU';
+  absences_non_justifiees?: number;
+  exclusion?: ProgresExclusionInfo | null;
+}
+
+interface ProgresAbsenceRecord {
+  presence_id: string;
+  module_id: string;
+  module_code: string;
+  module_nom: string;
+  date_seance: string | null;
+  creneau_horaire: string | null;
+  horodatage: string;
+  statut: string;
+  sync_status:
+    | 'CONFIRMEE_PROGRES'
+    | 'EN_ATTENTE_SYNC'
+    | 'JUSTIFICATIF_EN_ATTENTE'
+    | 'NON_JUSTIFIEE';
+  progres_received_at: string | null;
+  motif_decision: string | null;
 }
 
 interface ProgresReportResponse {
@@ -44,7 +77,11 @@ interface ProgresReportResponse {
   semestre: string;
   moyenne_semestre: number;
   credits_acquis: number;
+  absences_non_justifiees_total?: number;
+  confirmed_absences_count?: number;
+  exclusions_count?: number;
   grades: ProgresGradeItem[];
+  absence_records?: ProgresAbsenceRecord[];
 }
 
 interface StudentOption {
@@ -109,17 +146,32 @@ const COPY: Record<
     averageLabel: string;
     creditsLabel: string;
     academicYearLabel: string;
+    absencesKpiLabel: string;
+    exclusionsKpiSuffix: string;
+    confirmedSyncSuffix: string;
     colModule: string;
     colCoeff: string;
     colCredits: string;
     colCc: string;
     colExam: string;
     colAvg: string;
+    colAbsences: string;
     colAcquired: string;
     colSession: string;
     footerNote: string;
     passedLabel: string;
     retakeLabel: string;
+    excludedLabel: string;
+    absencesSectionTitle: string;
+    absencesSectionDesc: string;
+    absencesEmpty: string;
+    syncConfirmedLabel: string;
+    syncPendingLabel: string;
+    justifPendingLabel: string;
+    unjustifiedLabel: string;
+    exclusionBannerTitle: string;
+    verifyCodeLabel: string;
+    absenceRateLabel: string;
   }
 > = {
   ar: {
@@ -130,7 +182,7 @@ const COPY: Record<
     lockBadge: 'PROGRES · Read-Only',
     degradedBadge: 'وضع متدهور · 503',
     readOnlyBanner:
-      'واجهة مقفلة للقراءة فقط (editable: false) — تبقى كل تعديلات النقاط حصرية داخل نظام PROGRES.',
+      'واجهة مقفلة للقراءة فقط (editable: false) — تبقى كل تعديلات النقاط حصرية داخل نظام PROGRES، وتصل الغيابات المؤكدة والإقصاءات تلقائياً.',
     studentSelectLabel: 'اختر طالباً لمعاينة كشف نقاطه (قراءة فقط)',
     refresh: 'تحديث',
     degradedTitle: 'نظام PROGRES غير متاح مؤقتاً (503 Mode Dégradé)',
@@ -145,17 +197,33 @@ const COPY: Record<
     averageLabel: 'معدل السداسي',
     creditsLabel: 'الأرصدة المكتسبة',
     academicYearLabel: 'السنة · السداسي',
+    absencesKpiLabel: 'الغيابات غير المبررة',
+    exclusionsKpiSuffix: 'إقصاء مؤكّد',
+    confirmedSyncSuffix: 'مؤكّد في PROGRES',
     colModule: 'المقياس',
     colCoeff: 'المعامل',
     colCredits: 'الأرصدة',
     colCc: 'المراقبة',
     colExam: 'الامتحان',
     colAvg: 'المعدل',
-    colAcquired: 'المكتسب',
+    colAbsences: 'الغيابات',
+    colAcquired: 'المكتسب / الحالة',
     colSession: 'الدورة',
     footerNote: 'المصدر: PROGRES_READ_ONLY · تعديل النقاط معطّل كلياً',
     passedLabel: 'مكتسب',
     retakeLabel: 'استدراك',
+    excludedLabel: 'مقصى (EXCLU)',
+    absencesSectionTitle: 'الغيابات والإقصاءات المزامنة تلقائياً مع PROGRES',
+    absencesSectionDesc:
+      'كل غياب يُسجَّل أو يتأكد برفض المبرر أو إقصاء العميد يظهر هنا تلقائياً ضمن سجل الطالب.',
+    absencesEmpty: 'لا توجد غيابات غير مبررة أو قرارات إقصاء مؤكدة في السداسي الحالي.',
+    syncConfirmedLabel: 'مؤكّد في PROGRES',
+    syncPendingLabel: 'بانتظار المزامنة',
+    justifPendingLabel: 'مبرر قيد المراجعة',
+    unjustifiedLabel: 'غياب غير مبرر',
+    exclusionBannerTitle: 'قرار إقصاء بيداغوجي مؤكّد',
+    verifyCodeLabel: 'رمز التحقق',
+    absenceRateLabel: 'نسبة الغياب',
   },
   fr: {
     eyebrow: 'PROGRES · LECTURE SEULE',
@@ -165,7 +233,7 @@ const COPY: Record<
     lockBadge: 'PROGRES · Read-Only',
     degradedBadge: 'Mode Dégradé · 503',
     readOnlyBanner:
-      'Consultation strictement verrouillée (editable: false) — toute modification de note demeure exclusive au système national PROGRES.',
+      'Consultation strictement verrouillée (editable: false) — les notes restent exclusives à PROGRES et les absences confirmées y remontent automatiquement.',
     studentSelectLabel: 'Sélectionner un étudiant à consulter (lecture seule)',
     refresh: 'Actualiser',
     degradedTitle: 'Service PROGRES hors ligne (503 Mode Dégradé)',
@@ -180,17 +248,33 @@ const COPY: Record<
     averageLabel: 'Moyenne Semestre',
     creditsLabel: 'Crédits Acquis',
     academicYearLabel: 'Année · Semestre',
+    absencesKpiLabel: 'Absences non justifiées',
+    exclusionsKpiSuffix: 'exclusion(s)',
+    confirmedSyncSuffix: 'confirmée(s) PROGRES',
     colModule: 'Module',
     colCoeff: 'Coef',
     colCredits: 'Crédits',
     colCc: 'CC',
     colExam: 'Examen',
     colAvg: 'Moyenne',
-    colAcquired: 'Acquis',
+    colAbsences: 'Absences',
+    colAcquired: 'Acquis / Statut',
     colSession: 'Session',
     footerNote: 'Source : PROGRES_READ_ONLY · Aucune édition possible',
     passedLabel: 'Acquis',
     retakeLabel: 'Ajourné',
+    excludedLabel: 'EXCLU',
+    absencesSectionTitle: 'Absences et Exclusions Synchronisées vers PROGRES',
+    absencesSectionDesc:
+      'Toute absence enregistrée, confirmée après refus de justificatif ou exclusion validée par le Doyen apparaît automatiquement ici.',
+    absencesEmpty: 'Aucune absence non justifiée ni exclusion confirmée pour ce semestre.',
+    syncConfirmedLabel: 'Confirmée PROGRES',
+    syncPendingLabel: 'Synchro en attente',
+    justifPendingLabel: 'Justificatif en attente',
+    unjustifiedLabel: 'Non justifiée',
+    exclusionBannerTitle: 'Décision officielle d’exclusion confirmée',
+    verifyCodeLabel: 'Code vérification',
+    absenceRateLabel: 'Taux d’absence',
   },
   en: {
     eyebrow: 'PROGRES · READ-ONLY',
@@ -200,7 +284,7 @@ const COPY: Record<
     lockBadge: 'PROGRES · Read-Only',
     degradedBadge: 'Degraded Mode · 503',
     readOnlyBanner:
-      'Strictly locked Read-Only view (editable: false) — grade mutations remain exclusive to the national PROGRES system.',
+      'Strictly locked Read-Only view (editable: false) — grade mutations remain exclusive to PROGRES while confirmed absences sync automatically.',
     studentSelectLabel: 'Select a student to inspect (read-only)',
     refresh: 'Refresh',
     degradedTitle: 'PROGRES Service Offline (503 Degraded Mode)',
@@ -215,17 +299,33 @@ const COPY: Record<
     averageLabel: 'Semester Average',
     creditsLabel: 'Credits Earned',
     academicYearLabel: 'Year · Semester',
+    absencesKpiLabel: 'Unjustified Absences',
+    exclusionsKpiSuffix: 'exclusion(s)',
+    confirmedSyncSuffix: 'confirmed in PROGRES',
     colModule: 'Module',
     colCoeff: 'Coef',
     colCredits: 'Credits',
     colCc: 'CC',
     colExam: 'Exam',
     colAvg: 'Average',
-    colAcquired: 'Earned',
+    colAbsences: 'Absences',
+    colAcquired: 'Earned / Status',
     colSession: 'Session',
     footerNote: 'Source: PROGRES_READ_ONLY · Strictly Read-Only',
     passedLabel: 'Passed',
     retakeLabel: 'Retake',
+    excludedLabel: 'EXCLUDED',
+    absencesSectionTitle: 'Absences & Exclusions Automatically Synced to PROGRES',
+    absencesSectionDesc:
+      'Recorded absences, rejected-justification confirmations, and Dean-confirmed exclusions appear here automatically.',
+    absencesEmpty: 'No unjustified absences or confirmed exclusions recorded this semester.',
+    syncConfirmedLabel: 'Confirmed in PROGRES',
+    syncPendingLabel: 'Sync pending',
+    justifPendingLabel: 'Justification pending',
+    unjustifiedLabel: 'Unjustified',
+    exclusionBannerTitle: 'Confirmed Pedagogical Exclusion',
+    verifyCodeLabel: 'Verification code',
+    absenceRateLabel: 'Absence rate',
   },
 };
 
@@ -233,6 +333,7 @@ export function ProgresReadOnlyPanel({
   userId,
   userRole,
   progresOffline = false,
+  refreshSignal = 0,
 }: ProgresReadOnlyPanelProps) {
   const { lang } = useLanguage();
   const c = COPY[lang];
@@ -319,9 +420,31 @@ export function ProgresReadOnlyPanel({
     return () => {
       active = false;
     };
-  }, [fetchGrades, targetStudentId, isStudent, progresOffline]);
+  }, [fetchGrades, targetStudentId, isStudent, progresOffline, refreshSignal]);
+
+  useEffect(() => {
+    if (!targetStudentId) return;
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        void fetchGrades(targetStudentId);
+      }
+    };
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    return () => {
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+    };
+  }, [fetchGrades, targetStudentId]);
 
   const showDegraded = degradedMode || progresOffline;
+  const totalAbsences = report?.absences_non_justifiees_total ?? 0;
+  const confirmedAbsencesCount = report?.confirmed_absences_count ?? 0;
+  const exclusionsCount = report?.exclusions_count ?? 0;
+  const absenceRecords = report?.absence_records ?? [];
+  const excludedModules = (report?.grades ?? []).filter(
+    (g) => g.statut_module === 'EXCLU' && g.exclusion
+  );
 
   return (
     <section className="rounded-3xl border border-[#E5E5EA] bg-white p-4 sm:p-6">
@@ -442,7 +565,7 @@ export function ProgresReadOnlyPanel({
       ) : !showDegraded && report ? (
         <>
           {/* KPI Summary Strip */}
-          <div className="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div className="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-5">
             <div className="rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7] p-3.5 sm:p-4">
               <div className="text-[11px] font-medium text-[#6E6E73]">{c.studentLabel}</div>
               <div className="mt-1 truncate text-sm font-bold text-[#1D1D1F]">
@@ -470,6 +593,27 @@ export function ProgresReadOnlyPanel({
             </div>
 
             <div className="rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7] p-3.5 sm:p-4">
+              <div className="text-[11px] font-medium text-[#6E6E73]">{c.absencesKpiLabel}</div>
+              <div
+                className={`mt-1 flex items-center gap-1.5 font-mono text-xl font-bold ${
+                  exclusionsCount > 0 || totalAbsences > 0
+                    ? 'text-[#DC220B]'
+                    : 'text-[#00752E]'
+                }`}
+              >
+                <CalendarX2 className="h-4 w-4 shrink-0" />
+                <span>{totalAbsences}</span>
+              </div>
+              <div className="mt-0.5 text-[10px] font-medium text-[#6E6E73]">
+                {exclusionsCount > 0
+                  ? `${exclusionsCount} ${c.exclusionsKpiSuffix}`
+                  : confirmedAbsencesCount > 0
+                    ? `${confirmedAbsencesCount} ${c.confirmedSyncSuffix}`
+                    : `${report.annee_universitaire} · ${report.semestre}`}
+              </div>
+            </div>
+
+            <div className="col-span-2 rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7] p-3.5 sm:p-4 lg:col-span-1">
               <div className="text-[11px] font-medium text-[#6E6E73]">
                 {c.academicYearLabel}
               </div>
@@ -490,15 +634,21 @@ export function ProgresReadOnlyPanel({
                   <th className="px-3 py-3 text-center font-semibold">{c.colCc}</th>
                   <th className="px-3 py-3 text-center font-semibold">{c.colExam}</th>
                   <th className="px-3 py-3 text-center font-semibold">{c.colAvg}</th>
+                  <th className="px-3 py-3 text-center font-semibold">{c.colAbsences}</th>
                   <th className="px-3 py-3 text-center font-semibold">{c.colAcquired}</th>
                   <th className="px-4 py-3 text-end font-semibold">{c.colSession}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E5E5EA] bg-white">
                 {report.grades.map((g) => {
-                  const passed = g.moyenne_module >= 10;
+                  const isExcluded = g.statut_module === 'EXCLU';
+                  const passed = !isExcluded && g.moyenne_module >= 10;
+                  const modAbsences = g.absences_non_justifiees ?? 0;
                   return (
-                    <tr key={g.module_code} className="hover:bg-[#FBFBFD]">
+                    <tr
+                      key={g.module_code}
+                      className={isExcluded ? 'bg-[#FDECEB]/40' : 'hover:bg-[#FBFBFD]'}
+                    >
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-2">
                           <span className="rounded-md bg-[#F5F5F7] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#1D1D1F]">
@@ -519,21 +669,39 @@ export function ProgresReadOnlyPanel({
                         {g.note_cc.toFixed(2)}
                       </td>
                       <td className="px-3 py-3 text-center font-mono text-[#1D1D1F]">
-                        {g.note_examen.toFixed(2)}
+                        {isExcluded ? '—' : g.note_examen.toFixed(2)}
                       </td>
                       <td className="px-3 py-3 text-center">
                         <span
                           className={`font-mono font-bold ${
-                            passed ? 'text-[#00752E]' : 'text-[#DC220B]'
+                            isExcluded
+                              ? 'text-[#DC220B]'
+                              : passed
+                                ? 'text-[#00752E]'
+                                : 'text-[#DC220B]'
                           }`}
                         >
                           {g.moyenne_module.toFixed(2)}
                         </span>
                       </td>
                       <td className="px-3 py-3 text-center">
-                        <StatusBadge variant={passed ? 'green' : 'orange'} mono>
-                          {g.credits_acquis}/{g.credits}
+                        <StatusBadge
+                          variant={modAbsences > 0 ? 'red' : 'green'}
+                          mono
+                        >
+                          {modAbsences}
                         </StatusBadge>
+                      </td>
+                      <td className="px-3 py-3 text-center">
+                        {isExcluded ? (
+                          <StatusBadge variant="red" mono>
+                            {c.excludedLabel}
+                          </StatusBadge>
+                        ) : (
+                          <StatusBadge variant={passed ? 'green' : 'orange'} mono>
+                            {g.credits_acquis}/{g.credits}
+                          </StatusBadge>
+                        )}
                       </td>
                       <td className="px-4 py-3 text-end font-mono text-[11px] text-[#6E6E73]">
                         {g.session}
@@ -548,11 +716,17 @@ export function ProgresReadOnlyPanel({
           {/* Mobile Read-Only Cards (>= 360px) */}
           <div className="mt-4 space-y-2.5 md:hidden">
             {report.grades.map((g) => {
-              const passed = g.moyenne_module >= 10;
+              const isExcluded = g.statut_module === 'EXCLU';
+              const passed = !isExcluded && g.moyenne_module >= 10;
+              const modAbsences = g.absences_non_justifiees ?? 0;
               return (
                 <div
                   key={g.module_code}
-                  className="rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7] p-3.5"
+                  className={`rounded-2xl border p-3.5 ${
+                    isExcluded
+                      ? 'border-[#DC220B]/30 bg-[#FDECEB]/40'
+                      : 'border-[#E5E5EA] bg-[#F5F5F7]'
+                  }`}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
@@ -561,13 +735,21 @@ export function ProgresReadOnlyPanel({
                         <span className="font-mono text-xs font-bold text-[#1D1D1F]">
                           {g.module_code}
                         </span>
+                        {modAbsences > 0 && (
+                          <StatusBadge variant="red" mono>
+                            {modAbsences}
+                          </StatusBadge>
+                        )}
                       </div>
                       <div className="mt-0.5 text-xs font-semibold text-[#1D1D1F]">
                         {g.module_intitule}
                       </div>
                     </div>
-                    <StatusBadge variant={passed ? 'green' : 'orange'} mono>
-                      {g.moyenne_module.toFixed(2)}
+                    <StatusBadge
+                      variant={isExcluded ? 'red' : passed ? 'green' : 'orange'}
+                      mono
+                    >
+                      {isExcluded ? c.excludedLabel : g.moyenne_module.toFixed(2)}
                     </StatusBadge>
                   </div>
 
@@ -581,19 +763,147 @@ export function ProgresReadOnlyPanel({
                     <div>
                       <div className="text-[#6E6E73]">{c.colExam}</div>
                       <div className="font-mono font-semibold text-[#1D1D1F]">
-                        {g.note_examen.toFixed(2)}
+                        {isExcluded ? '—' : g.note_examen.toFixed(2)}
                       </div>
                     </div>
                     <div>
                       <div className="text-[#6E6E73]">{c.colAcquired}</div>
-                      <div className="font-mono font-semibold text-[#00752E]">
-                        {g.credits_acquis}/{g.credits}
+                      <div
+                        className={`font-mono font-semibold ${
+                          isExcluded ? 'text-[#DC220B]' : 'text-[#00752E]'
+                        }`}
+                      >
+                        {isExcluded ? c.excludedLabel : `${g.credits_acquis}/${g.credits}`}
                       </div>
                     </div>
                   </div>
                 </div>
               );
             })}
+          </div>
+
+          {/* Synchronized Absences & Confirmed Exclusions from Ittar */}
+          <div className="mt-5 rounded-2xl border border-[#E5E5EA] bg-[#FBFBFD] p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 text-xs font-bold text-[#1D1D1F] sm:text-sm">
+                  <CalendarX2 className="h-4 w-4 shrink-0 text-[#00752E]" />
+                  <span>{c.absencesSectionTitle}</span>
+                </div>
+                <p className="mt-0.5 text-[11px] text-[#6E6E73]">{c.absencesSectionDesc}</p>
+              </div>
+              <StatusBadge
+                variant={
+                  excludedModules.length > 0 || absenceRecords.length > 0
+                    ? 'orange'
+                    : 'green'
+                }
+                mono
+              >
+                {absenceRecords.length} · {excludedModules.length} {c.exclusionsKpiSuffix}
+              </StatusBadge>
+            </div>
+
+            {excludedModules.length > 0 && (
+              <div className="mt-3 space-y-2">
+                {excludedModules.map((g) => (
+                  <div
+                    key={`excl-${g.module_code}`}
+                    className="flex flex-col gap-2 rounded-xl border border-[#DC220B]/30 bg-[#FDECEB] p-3 text-xs sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[#DC220B]" />
+                      <div className="min-w-0">
+                        <div className="font-bold text-[#AC1300]">
+                          {c.exclusionBannerTitle} · {g.module_code} ({g.module_intitule})
+                        </div>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-[#7F1D1D]">
+                          <span className="font-mono">
+                            {c.absenceRateLabel}: {g.exclusion?.taux_absence_pct}%
+                          </span>
+                          {g.exclusion?.date_decision && (
+                            <span className="font-mono">
+                              · {g.exclusion.date_decision.slice(0, 10)}
+                            </span>
+                          )}
+                          {g.exclusion?.pdf_verification_code && (
+                            <span className="font-mono">
+                              · {c.verifyCodeLabel}: {g.exclusion.pdf_verification_code}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {g.exclusion?.pdf_verification_code && (
+                      <Link
+                        href={`/verify/${encodeURIComponent(g.exclusion.pdf_verification_code)}`}
+                        className="inline-flex shrink-0 items-center gap-1 self-start rounded-full border border-[#DC220B]/35 bg-white px-3 py-1 font-mono text-[11px] font-semibold text-[#AC1300] hover:bg-[#FEF2F2] sm:self-center"
+                      >
+                        <ExternalLink className="h-3 w-3" />
+                        <span>{g.exclusion.pdf_verification_code}</span>
+                      </Link>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {absenceRecords.length === 0 && excludedModules.length === 0 ? (
+              <div className="mt-3 rounded-xl border border-[#E5E5EA] bg-white px-3.5 py-3 text-xs text-[#6E6E73]">
+                {c.absencesEmpty}
+              </div>
+            ) : absenceRecords.length > 0 ? (
+              <div className="mt-3 space-y-2">
+                {absenceRecords.map((rec) => {
+                  const badgeVariant =
+                    rec.sync_status === 'CONFIRMEE_PROGRES'
+                      ? 'red'
+                      : rec.sync_status === 'EN_ATTENTE_SYNC' ||
+                          rec.sync_status === 'JUSTIFICATIF_EN_ATTENTE'
+                        ? 'orange'
+                        : 'red';
+                  const badgeLabel =
+                    rec.sync_status === 'CONFIRMEE_PROGRES'
+                      ? c.syncConfirmedLabel
+                      : rec.sync_status === 'EN_ATTENTE_SYNC'
+                        ? c.syncPendingLabel
+                        : rec.sync_status === 'JUSTIFICATIF_EN_ATTENTE'
+                          ? c.justifPendingLabel
+                          : c.unjustifiedLabel;
+
+                  return (
+                    <div
+                      key={rec.presence_id}
+                      className="flex flex-col gap-2 rounded-xl border border-[#E5E5EA] bg-white p-3 text-xs sm:flex-row sm:items-center sm:justify-between"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="rounded-md bg-[#F5F5F7] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#1D1D1F]">
+                            {rec.module_code}
+                          </span>
+                          <span className="font-semibold text-[#1D1D1F]">
+                            {rec.module_nom}
+                          </span>
+                        </div>
+                        <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-[11px] text-[#6E6E73]">
+                          {rec.date_seance && <span>{rec.date_seance}</span>}
+                          {rec.creneau_horaire && <span>· {rec.creneau_horaire}</span>}
+                          {rec.motif_decision && (
+                            <span className="font-sans text-[#6E6E73]">
+                              · {rec.motif_decision}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <StatusBadge variant={badgeVariant} mono>
+                        {badgeLabel}
+                      </StatusBadge>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : null}
           </div>
 
           {/* Read-Only Footer */}

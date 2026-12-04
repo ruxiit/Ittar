@@ -64,7 +64,7 @@ async function findModuleById(moduleId: string): Promise<Module | null> {
   return modulesList.find((m) => m.id === moduleId) ?? null;
 }
 
-async function loadDecisions(): Promise<DecisionExclusion[]> {
+export async function loadDecisions(): Promise<DecisionExclusion[]> {
   if (isSupabaseActive() && supabaseAdmin) {
     try {
       const { data, error } = await supabaseAdmin

@@ -9,7 +9,6 @@ export interface EdtItem {
   annee_universitaire?: string;
   departement_id: string | null;
   section_id?: string | null;
-  replaces_edt_id?: string | null;
   statut: string;
   est_verrouille: boolean;
   departement_nom: string | null;
@@ -130,9 +129,6 @@ export interface SeanceItem {
   enseignant_nom: string | null;
   salle_nom: string | null;
   salle_batiment?: string | null;
-  salle_statut?: string | null;
-  room_maintenance_disabled?: boolean;
-  motif_annulation?: string | null;
   occurrences?: SeanceOccurrenceItem[];
 }
 
@@ -220,4 +216,20 @@ export interface DemandeRattrapageItem {
   origine_creneau: string | null;
   origine_salle: string | null;
   timeline: TimelineStep[];
+}
+
+export interface RattrapageAvailabilityResponse {
+  available: boolean;
+  error: string | null;
+  message?: string | null;
+  resource: string | null;
+  conflicts: Array<{ resource: string; message: string }>;
+  r13Status: string;
+  requiredCapacity: number;
+  roomCapacity: number | null;
+  suggestedRooms: Array<{ code: string; capacite: number; type: string }>;
+  date?: string;
+  jour_semaine?: string;
+  creneau_horaire?: string;
+  salle_code?: string;
 }

@@ -31,6 +31,11 @@ import { M2AttendancePanel } from '@/components/portal/M2AttendancePanel';
 import { M3ResourcesPanel } from '@/components/portal/M3ResourcesPanel';
 import { ProgresReadOnlyPanel } from '@/components/portal/ProgresReadOnlyPanel';
 import { W3ExclusionsAuditPanel } from '@/components/portal/W3ExclusionsAuditPanel';
+import {
+  M4WishesPanel,
+  M5SupervisionPanel,
+  M6CvOrcidPanel,
+} from '@/components/portal/BonusModulesPanel';
 
 const VALID_PRESETS: DemoPreset[] = ['N1', 'A2', 'A1_G1', 'A1_G2', 'N2'];
 
@@ -62,7 +67,6 @@ function PortalWorkspace() {
   const [authUser, setAuthUser] = useState<AuthSessionUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [selectedTab, setSelectedTab] = useState<PortalTabId>('timetable');
-  const [pendingAttendanceSeanceId, setPendingAttendanceSeanceId] = useState<string | null>(null);
   const [pendingQrScan, setPendingQrScan] = useState<{ seanceId: string; token: string } | null>(
     null
   );
@@ -139,11 +143,6 @@ function PortalWorkspace() {
 
   const handleDataChanged = useCallback(() => {
     setNotifRefreshTick((n) => n + 1);
-  }, []);
-
-  const handleOpenAttendance = useCallback((seanceId: string) => {
-    setPendingAttendanceSeanceId(seanceId);
-    setSelectedTab('attendance');
   }, []);
 
   const handleQrScanConsumed = useCallback(() => {
@@ -308,7 +307,6 @@ function PortalWorkspace() {
                 userGroupIds={authUser.group_ids}
                 r13Offline={chaos.r13Offline}
                 onDataChanged={handleDataChanged}
-                onOpenAttendance={handleOpenAttendance}
               />
             )}
 
@@ -316,7 +314,6 @@ function PortalWorkspace() {
               <M2AttendancePanel
                 userRole={authUser.role}
                 userId={authUser.id}
-                initialSeanceId={pendingAttendanceSeanceId}
                 initialQrScan={pendingQrScan}
                 onQrScanConsumed={handleQrScanConsumed}
                 onDataChanged={handleDataChanged}
@@ -335,6 +332,7 @@ function PortalWorkspace() {
                 userId={authUser.id}
                 userRole={authUser.role}
                 progresOffline={chaos.progresOffline}
+                refreshSignal={notifRefreshTick}
               />
             )}
 
@@ -342,8 +340,15 @@ function PortalWorkspace() {
               <W3ExclusionsAuditPanel
                 userId={authUser.id}
                 userRole={authUser.role}
+                onDataChanged={handleDataChanged}
               />
             )}
+
+            {activeTab === 'wishes' && <M4WishesPanel userRole={authUser.role} />}
+
+            {activeTab === 'supervision' && <M5SupervisionPanel userRole={authUser.role} />}
+
+            {activeTab === 'cv' && <M6CvOrcidPanel userRole={authUser.role} />}
           </div>
         </main>
 

@@ -4,10 +4,14 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import { motion } from 'framer-motion';
 import {
+  BookOpen,
   CalendarCheck2,
   ChevronLeft,
   ChevronRight,
+  ClipboardList,
+  ExternalLink,
   FileKey2,
+  GraduationCap,
   Lock,
   LogOut,
   QrCode,
@@ -17,15 +21,20 @@ import {
 import { IttarMark } from '@/components/brand/IttarLogo';
 import { useLanguage } from '@/i18n/LanguageProvider';
 import type { Lang, PortalTabId } from '@/i18n/dictionaries';
+import { tabsForRole } from '@/lib/rbac';
 import type { AuthSessionUser, CanonicalRole } from '@/lib/auth';
 
+/**
+ * Navigation is derived from the RBAC matrix in `lib/rbac.ts`, so the sidebar
+ * can never expose a module the role is not allowed to open.
+ */
 export const ROLE_ALLOWED_TABS: Record<CanonicalRole, PortalTabId[]> = {
-  N1_CHEF_DEPT: ['timetable', 'attendance', 'resources', 'progres', 'audit'],
-  A2_ENSEIGNANT: ['timetable', 'attendance', 'resources'],
-  A1_ETUDIANT: ['timetable', 'attendance', 'resources', 'progres'],
-  A3_ATS: ['timetable'],
-  N2_DOYEN: ['audit', 'attendance', 'progres', 'timetable'],
-  N3_RECTORAT: ['audit', 'attendance', 'progres', 'timetable'],
+  N1_CHEF_DEPT: tabsForRole('N1_CHEF_DEPT'),
+  A2_ENSEIGNANT: tabsForRole('A2_ENSEIGNANT'),
+  A1_ETUDIANT: tabsForRole('A1_ETUDIANT'),
+  A3_ATS: tabsForRole('A3_ATS'),
+  N2_DOYEN: tabsForRole('N2_DOYEN'),
+  N3_RECTORAT: tabsForRole('N3_RECTORAT'),
 };
 
 interface LocalizedText {
@@ -201,6 +210,10 @@ export const ROLE_SIDEBAR_CONFIG: Record<CanonicalRole, RoleTheme> = {
         label: { ar: 'جداول التوقيت', fr: 'Emplois du temps', en: 'Timetables' },
         desc: { ar: 'متابعة التوقيت والقاعات', fr: 'Consultation & PDF', en: 'View & PDF export' },
       },
+      resources: {
+        label: { ar: 'الموارد البيداغوجية', fr: 'Ressources pédagogiques', en: 'Course Resources' },
+        desc: { ar: 'اطلاع على الملفات المحمية', fr: 'Consultation sécurisée', en: 'Secure read-only access' },
+      },
       attendance: {
         label: { ar: 'الغيابات والتبريرات', fr: 'Absences & Justifs', en: 'Attendance Logs' },
         desc: { ar: 'متابعة التبريرات المسجلة', fr: 'Suivi administratif', en: 'Track justifications' },
@@ -241,10 +254,6 @@ export const ROLE_SIDEBAR_CONFIG: Record<CanonicalRole, RoleTheme> = {
         label: { ar: 'اعتماد الإقصاءات', fr: 'Validation Exclusions', en: 'Exclusion Approvals' },
         desc: { ar: 'التصديق وتوقيع PDF برمز QR', fr: 'Approbation & QR PDF', en: 'Sign-off & QR PDF' },
       },
-      attendance: {
-        label: { ar: 'مراقبة المواظبة', fr: 'Suivi Assiduité', en: 'Attendance Oversight' },
-        desc: { ar: 'قراءة نسب الغياب وتقارير المداولات', fr: 'Consultation & exports jury', en: 'Read-only rates & reports' },
-      },
       progres: {
         label: { ar: 'مؤشرات PROGRES', fr: 'Données PROGRES', en: 'PROGRES Records' },
         desc: { ar: 'متابعة معدلات الطلبة', fr: 'Consultation certifiée', en: 'Read-only student records' },
@@ -252,6 +261,10 @@ export const ROLE_SIDEBAR_CONFIG: Record<CanonicalRole, RoleTheme> = {
       timetable: {
         label: { ar: 'جداول الكلية', fr: 'Plannings Faculté', en: 'Faculty Timetables' },
         desc: { ar: 'معاينة وفتح قفل الجداول', fr: 'Contrôle & déverrouillage', en: 'Inspect & unlock EDT' },
+      },
+      resources: {
+        label: { ar: 'موارد الكلية', fr: 'Ressources Faculté', en: 'Faculty Resources' },
+        desc: { ar: 'اطلاع للقراءة فقط', fr: 'Lecture seule', en: 'Read-only access' },
       },
     },
   },
@@ -281,10 +294,6 @@ export const ROLE_SIDEBAR_CONFIG: Record<CanonicalRole, RoleTheme> = {
         label: { ar: 'الرقابة والتدقيق', fr: 'Audit & Gouvernance', en: 'Audit & Compliance' },
         desc: { ar: 'سجل الأثر الكامل والإقصاءات', fr: 'Journal immuable & W3', en: 'Full immutable audit log' },
       },
-      attendance: {
-        label: { ar: 'مؤشرات المواظبة', fr: 'Indicateurs Assiduité', en: 'Attendance Metrics' },
-        desc: { ar: 'معاينة نسب الغياب وتقارير الأفواج', fr: 'Consultation & exports', en: 'Read-only attendance stats' },
-      },
       progres: {
         label: { ar: 'مؤشرات PROGRES', fr: 'Registre PROGRES', en: 'PROGRES Lookup' },
         desc: { ar: 'النتائج الرسمية للقراءة فقط', fr: 'Lecture seule', en: 'Read-only inspection' },
@@ -292,6 +301,10 @@ export const ROLE_SIDEBAR_CONFIG: Record<CanonicalRole, RoleTheme> = {
       timetable: {
         label: { ar: 'نظرة الجداول', fr: 'Emplois du temps', en: 'Timetable Overview' },
         desc: { ar: 'متابعة التزام الكليات', fr: 'Consultation globale', en: 'Institutional schedule view' },
+      },
+      resources: {
+        label: { ar: 'الموارد البيداغوجية', fr: 'Ressources pédagogiques', en: 'Course Resources' },
+        desc: { ar: 'اطلاع مركزي للقراءة فقط', fr: 'Consultation centrale', en: 'Institutional read-only view' },
       },
     },
   },
@@ -369,6 +382,9 @@ const TAB_ICON_MAP: Record<PortalTabId, React.ComponentType<{ className?: string
   resources: FileKey2,
   progres: Lock,
   audit: ShieldCheck,
+  wishes: ClipboardList,
+  supervision: GraduationCap,
+  cv: BookOpen,
 };
 
 const TAB_FILLED_ICON_MAP: Record<PortalTabId, React.ComponentType<{ className?: string }>> = {
@@ -377,6 +393,9 @@ const TAB_FILLED_ICON_MAP: Record<PortalTabId, React.ComponentType<{ className?:
   resources: FilledResourcesIcon,
   progres: FilledLockIcon,
   audit: FilledAuditIcon,
+  wishes: ClipboardList,
+  supervision: GraduationCap,
+  cv: BookOpen,
 };
 
 const UI_TEXT: Record<
@@ -441,7 +460,7 @@ function SidebarContent({
   isMobileDrawer,
   collapsed,
 }: RoleSidebarProps & { isMobileDrawer: boolean; collapsed: boolean }) {
-  const { lang, setLang } = useLanguage();
+  const { t, lang, setLang } = useLanguage();
   const ui = UI_TEXT[lang];
   const isCollapsed = collapsed && !isMobileDrawer;
   const roleConfig = ROLE_SIDEBAR_CONFIG[user.role];
@@ -498,8 +517,14 @@ function SidebarContent({
             const active = activeTab === tab;
             const OutlineIcon = TAB_ICON_MAP[tab];
             const FilledIcon = TAB_FILLED_ICON_MAP[tab];
-            const itemMeta = roleConfig.items[tab];
-            if (!itemMeta) return null;
+            const itemMeta = roleConfig.items[tab] ?? {
+              label: {
+                ar: t.portal.tabs[tab],
+                fr: t.portal.tabs[tab],
+                en: t.portal.tabs[tab],
+              },
+              desc: { ar: '', fr: '', en: '' },
+            };
 
             return (
               <button
@@ -542,6 +567,27 @@ function SidebarContent({
           })}
         </nav>
       </div>
+
+      {/* CEIL Linguistic Resources Link (Bonus) */}
+      {!collapsed && (
+        <div className="px-3 pb-2">
+          <a
+            href="https://ceil.univ-annaba.dz"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex items-center justify-between rounded-xl border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-2 text-[11px] font-medium text-[#1D1D1F] transition-colors hover:border-[#00752E]/40 hover:bg-[#EAF6EE]"
+          >
+            <span>
+              {lang === 'ar'
+                ? 'CEIL · الموارد اللغوية'
+                : lang === 'fr'
+                  ? 'CEIL · Ressources linguistiques'
+                  : 'CEIL · Language Center'}
+            </span>
+            <ExternalLink className="h-3.5 w-3.5 text-[#00752E]" />
+          </a>
+        </div>
+      )}
 
       {/* Bottom User Profile + Language + Logout */}
       <div className={`space-y-3 border-t border-[#F0F0F5] ${isCollapsed ? 'px-2.5 py-4' : 'p-4'}`}>

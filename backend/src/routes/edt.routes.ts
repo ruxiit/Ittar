@@ -7,8 +7,6 @@ import {
   WORKING_DAYS,
   generateSemesterOccurrenceDates,
   isWorkingDay,
-  normalizeDay,
-  normalizeSlotString,
   parseSlotToMinutes,
 } from '../config/timetable.constants.js';
 import {
@@ -16,10 +14,13 @@ import {
   SEMESTER_END_DATE,
   SEMESTER_START_DATE,
 } from '../data/demo-dataset.js';
-import store, { ROLES, isSupabaseActive } from '../data/store.js';
+import store, {
+  ROLES,
+  isSupabaseActive,
+  loadInscriptionsEtudiantes,
+} from '../data/store.js';
 import { authenticateJWT, requireRole } from '../middleware/auth.middleware.js';
 import { logAudit } from '../services/audit.service.js';
-import { detectConflicts } from '../services/conflict-engine.service.js';
 import { checkRoomAvailability } from '../services/r13.service.js';
 import { updateRoomStatusAndHandleMaintenance } from '../services/room-status.service.js';
 import { loadTimetableContext } from '../services/timetable-data.service.js';
@@ -75,9 +76,9 @@ function formatUtcIcsTimestamp(date: Date): string {
   );
 }
 
-function resolveFirstSeanceDateStr(seance: Seance, edt?: EmploiDuTemps): string {
-  const startBase = edt?.date_debut || SEMESTER_START_DATE;
-  const endBase = edt?.date_fin || SEMESTER_END_DATE;
+function resolveFirstSeanceDateStr(seance: Seance, edt: EmploiDuTemps): string {
+  const startBase = edt.date_debut || SEMESTER_START_DATE;
+  const endBase = edt.date_fin || SEMESTER_END_DATE;
   const dayKey = (seance.jour_semaine ?? 'DIMANCHE').trim().toUpperCase();
 
   const generated = generateSemesterOccurrenceDates(startBase, endBase, dayKey);
@@ -114,106 +115,6 @@ function resolveSeanceTimes(seance: Seance): { start: string; end: string } {
   };
 }
 
-function seanceCanonicalSignature(s: Seance): string {
-  return [
-    s.module_id,
-    (s.type ?? 'CM').toUpperCase(),
-    s.groupe_id ?? '',
-    s.enseignant_id,
-    (s.salle_code ?? '').trim().toUpperCase(),
-    normalizeDay(s.jour_semaine ?? ''),
-    normalizeSlotString(s.creneau_horaire ?? ''),
-  ].join('|');
-}
-
-function computeEdtRevisionDiff(oldSeances: Seance[], newSeances: Seance[]) {
-  const oldById = new Map(oldSeances.map((s) => [s.id, s]));
-  const matchedOldIds = new Set<string>();
-  const matchedNewIds = new Set<string>();
-
-  const affectedTeacherIds = new Set<string>();
-  const affectedSeancesForStudents: Seance[] = [];
-  let added = 0;
-  let removed = 0;
-  let modified = 0;
-  let unchanged = 0;
-
-  for (const n of newSeances) {
-    if (n.seance_origine_id && oldById.has(n.seance_origine_id)) {
-      const o = oldById.get(n.seance_origine_id)!;
-      matchedOldIds.add(o.id);
-      matchedNewIds.add(n.id);
-      if (seanceCanonicalSignature(o) === seanceCanonicalSignature(n)) {
-        unchanged += 1;
-      } else {
-        modified += 1;
-        if (o.enseignant_id) affectedTeacherIds.add(o.enseignant_id);
-        if (n.enseignant_id) affectedTeacherIds.add(n.enseignant_id);
-        affectedSeancesForStudents.push(o, n);
-      }
-    }
-  }
-
-  const remainingOld = oldSeances.filter((o) => !matchedOldIds.has(o.id));
-  const remainingNew = newSeances.filter((n) => !matchedNewIds.has(n.id));
-
-  const oldBySig = new Map<string, Seance[]>();
-  for (const o of remainingOld) {
-    const sig = seanceCanonicalSignature(o);
-    const list = oldBySig.get(sig) ?? [];
-    list.push(o);
-    oldBySig.set(sig, list);
-  }
-
-  const consumedOldIds = new Set<string>();
-  const trulyAdded: Seance[] = [];
-
-  for (const n of remainingNew) {
-    const sig = seanceCanonicalSignature(n);
-    const queue = oldBySig.get(sig);
-    if (queue && queue.length > 0) {
-      const matched = queue.shift()!;
-      consumedOldIds.add(matched.id);
-      unchanged += 1;
-    } else {
-      trulyAdded.push(n);
-    }
-  }
-
-  const trulyRemoved = remainingOld.filter((o) => !consumedOldIds.has(o.id));
-
-  for (const o of trulyRemoved) {
-    removed += 1;
-    if (o.enseignant_id) affectedTeacherIds.add(o.enseignant_id);
-    affectedSeancesForStudents.push(o);
-  }
-  for (const n of trulyAdded) {
-    added += 1;
-    if (n.enseignant_id) affectedTeacherIds.add(n.enseignant_id);
-    affectedSeancesForStudents.push(n);
-  }
-
-  return {
-    affectedTeacherIds,
-    affectedSeancesForStudents,
-    summary: { added, removed, modified, unchanged },
-  };
-}
-
-function buildRevisionCode(baseCode: string, existingCodes: Set<string>): string {
-  const stem = baseCode.replace(/-(?:REV-?\d+|V\d+)$/i, '').trim() || 'EDT';
-  for (let ver = 2; ver <= 99; ver += 1) {
-    const suffix = `-V${ver}`;
-    const trimmedStem = stem.slice(0, 50 - suffix.length);
-    const candidate = `${trimmedStem}${suffix}`;
-    if (!existingCodes.has(candidate.toLowerCase())) {
-      return candidate;
-    }
-  }
-  const fallbackSuffix = `-${Date.now().toString(36).slice(-5).toUpperCase()}`;
-  return `${stem.slice(0, 50 - fallbackSuffix.length)}${fallbackSuffix}`;
-}
-
 /**
  * GET /api/edt
  * Lists emplois_du_temps strictly scoped to the user's RBAC permissions.
@@ -236,13 +137,7 @@ router.get('/', authenticateJWT, async (req: Request, res: Response, next: NextF
         (!sectionId || e.section_id === sectionId)
     );
 
-    const visibleSeances = filterVisibleSeances(
-      ctx.seances,
-      ctx.edts,
-      req.user!,
-      ctx.groupes,
-      ctx.departements
-    );
+    const visibleSeances = filterVisibleSeances(ctx.seances, ctx.edts, req.user!, ctx.groupes);
     const deptMap = new Map(ctx.departements.map((d) => [d.id, d]));
     const countMap = new Map<string, number>();
 
@@ -254,7 +149,7 @@ router.get('/', authenticateJWT, async (req: Request, res: Response, next: NextF
       }
     }
 
-    const mapped = visibleEdts.map((edt) => {
+    const enriched = visibleEdts.map((edt) => {
       const dept = edt.departement_id ? deptMap.get(edt.departement_id) : undefined;
       const sec = edt.section_id ? ctx.maps.sections.get(edt.section_id) : undefined;
       return {
@@ -269,11 +164,6 @@ router.get('/', authenticateJWT, async (req: Request, res: Response, next: NextF
         seances_count: countMap.get(edt.id) ?? 0,
       };
     });
-
-    const enriched =
-      req.user!.role === ROLES.A2_ENSEIGNANT
-        ? mapped.filter((item) => item.seances_count > 0)
-        : mapped;
 
     return res.json({
       emplois_du_temps: enriched,
@@ -341,7 +231,20 @@ router.get('/meta', authenticateJWT, async (req: Request, res: Response, next: N
       statut_r13: s.statut_r13 ?? s.statut ?? 'DISPONIBLE',
     }));
 
-    // Only staff/teachers receive student reference entries (never A1_ETUDIANT) and never emails
+    // Only staff/teachers receive student reference entries (never A1_ETUDIANT) and never emails.
+    // Each entry carries its group links so the UI can scope the student picker to a séance.
+    const studentGroupLinks =
+      user.role === ROLES.A1_ETUDIANT ? [] : await loadInscriptionsEtudiantes();
+    const groupeIdsByEtudiant = new Map<string, string[]>();
+    for (const link of studentGroupLinks) {
+      const current = groupeIdsByEtudiant.get(link.etudiant_id);
+      if (current) {
+        if (!current.includes(link.groupe_id)) current.push(link.groupe_id);
+      } else {
+        groupeIdsByEtudiant.set(link.etudiant_id, [link.groupe_id]);
+      }
+    }
+
     const etudiants =
       user.role === ROLES.A1_ETUDIANT
         ? []
@@ -351,12 +254,12 @@ router.get('/meta', authenticateJWT, async (req: Request, res: Response, next: N
                 u.role === ROLES.A1_ETUDIANT &&
                 (!deptFilter || u.departement_id === deptFilter)
             )
-            .slice(0, 200)
             .map((u) => ({
               id: u.id,
               nom_complet: u.nom_complet,
               matricule: u.matricule ?? null,
               departement_id: u.departement_id,
+              groupe_ids: groupeIdsByEtudiant.get(u.id) ?? [],
             }));
 
     return res.json({
@@ -408,19 +311,7 @@ router.get(
         return acc + (parsed ? parsed.end - parsed.start : 90);
       }, 0);
 
-      let demandesList: Array<{ emploi_du_temps_id: string; statut: string }> =
-        store.demandes_rattrapage;
-      if (isSupabaseActive() && supabaseAdmin) {
-        const { data, error } = await supabaseAdmin
-          .from('demandes_rattrapage')
-          .select('emploi_du_temps_id, statut')
-          .eq('statut', 'EN_ATTENTE');
-        if (!error && Array.isArray(data)) {
-          demandesList = data as Array<{ emploi_du_temps_id: string; statut: string }>;
-        }
-      }
-
-      const pendingRattrapages = demandesList.filter((d) => {
+      const pendingRattrapages = store.demandes_rattrapage.filter((d) => {
         if (d.statut !== 'EN_ATTENTE') return false;
         return visibleEdtIds.has(d.emploi_du_temps_id);
       }).length;
@@ -547,13 +438,12 @@ router.get(
         ? ctx.maps.utilisateurs.get(publisherId)?.nom_complet ?? null
         : null;
 
-      const fallbackPubDate = edt.date_publication ?? publishLog?.created_at ?? null;
       const steps = [
         {
           step: 'SAISIE_N1',
           label: 'Saisie des séances (N1)',
           status: edtSeances.length > 0 ? 'completed' : 'current',
-          date: edt.created_at ?? edtSeances[0]?.created_at ?? fallbackPubDate,
+          date: edt.created_at ?? null,
           actor: creatorName,
         },
         {
@@ -565,12 +455,7 @@ router.get(
               : hasUnverifiedR13
                 ? 'warning'
                 : 'completed',
-          date:
-            edtSeances[edtSeances.length - 1]?.updated_at ??
-            edt.updated_at ??
-            fallbackPubDate ??
-            edt.created_at ??
-            null,
+          date: edtSeances[edtSeances.length - 1]?.updated_at ?? edt.updated_at ?? null,
           actor: creatorName,
         },
         {
@@ -654,26 +539,6 @@ router.post(
         });
       }
 
-      const existingForSectionSemester = ctx.edts.find(
-        (e) =>
-          e.statut !== 'ARCHIVE' &&
-          e.section_id === section_id &&
-          (e.semestre ?? '').trim().toLowerCase() === semestre.toLowerCase() &&
-          (e.annee_universitaire ?? ANNEE_UNIVERSITAIRE).trim() === annee_universitaire
-      );
-
-      if (existingForSectionSemester) {
-        return res.status(409).json({
-          error:
-            existingForSectionSemester.statut === 'PUBLIE'
-              ? `Cette section possède déjà un emploi du temps publié pour ${semestre} (${existingForSectionSemester.code}). Utilisez « Modifier en brouillon » pour préparer une mise à jour.`
-              : `Cette section possède déjà un brouillon pour ${semestre} (${existingForSectionSemester.code}). Modifiez-le ou supprimez-le.`,
-          reasonCode: 'EDT_ALREADY_EXISTS',
-          existingEdtId: existingForSectionSemester.id,
-          existingStatut: existingForSectionSemester.statut,
-        });
-      }
-
       const departement_id = req.user?.departement_id ?? section.departement_id;
       const now = new Date().toISOString();
       const newId = crypto.randomUUID();
@@ -691,7 +556,6 @@ router.post(
             departement_id,
             section_id,
             cree_par: req.user?.id ?? null,
-            replaces_edt_id: null,
             statut: 'BROUILLON',
             date_debut,
             date_fin,
@@ -702,13 +566,6 @@ router.post(
 
         if (error) {
           if (error.code === '23505') {
-            const text = `${error.message ?? ''} ${error.details ?? ''}`;
-            if (text.includes('uq_edt_section_semestre')) {
-              return res.status(409).json({
-                error: `Cette section possède déjà un emploi du temps pour ${semestre}.`,
-                reasonCode: 'EDT_ALREADY_EXISTS',
-              });
-            }
             return res.status(409).json({
               error: `Un emploi du temps avec le code '${code}' existe déjà`,
             });
@@ -736,7 +593,6 @@ router.post(
           section_id,
           cree_par: req.user?.id ?? null,
           publie_par: null,
-          replaces_edt_id: null,
           statut: 'BROUILLON',
           est_verrouille: false,
           date_debut,
@@ -757,339 +613,6 @@ router.post(
       });
 
       return res.status(201).json({ edt: created });
-    } catch (err) {
-      return next(err);
-    }
-  }
-);
-
-/**
- * DELETE /api/edt/:id
- * Deletes a BROUILLON EmploiDuTemps and its draft seances (N1_CHEF_DEPT of that department only).
- */
-router.delete(
-  '/:id',
-  authenticateJWT,
-  requireRole(ROLES.N1_CHEF_DEPT),
-  async (req: Request<{ id: string }>, res: Response, next: NextFunction) => {
-    try {
-      const { id } = req.params;
-      const ctx = await loadTimetableContext();
-      const edt = ctx.maps.edts.get(id);
-
-      if (!edt) {
-        return res.status(404).json({ error: `Emploi du temps '${id}' introuvable` });
-      }
-
-      const ownership = assertN1OwnsEdt(edt, req.user!);
-      if (!ownership.ok) {
-        return res.status(ownership.status).json({ error: ownership.error });
-      }
-
-      if (edt.statut !== 'BROUILLON' || isEdtLocked(edt)) {
-        return res.status(409).json({
-          error:
-            'Impossible de supprimer un emploi du temps publié ou archivé : seuls les brouillons peuvent être supprimés.',
-          reasonCode: 'EDT_NOT_DRAFT',
-        });
-      }
-
-      if (isSupabaseActive() && supabaseAdmin) {
-        const { error } = await supabaseAdmin.from('emplois_du_temps').delete().eq('id', id);
-        if (error) {
-          return res.status(500).json({ error: error.message });
-        }
-      } else {
-        const seanceIds = new Set(
-          store.seances.filter((s) => getSeanceEdtId(s) === id).map((s) => s.id)
-        );
-        store.seance_occurrences = store.seance_occurrences.filter(
-          (o) => !seanceIds.has(o.seance_id)
-        );
-        store.demandes_rattrapage = store.demandes_rattrapage.filter(
-          (d) => d.emploi_du_temps_id !== id && !seanceIds.has(d.seance_origine_id)
-        );
-        store.seances = store.seances.filter((s) => getSeanceEdtId(s) !== id);
-        store.emplois_du_temps = store.emplois_du_temps.filter((e) => e.id !== id);
-      }
-
-      await logAudit({
-        entiteType: 'EMPLOI_DU_TEMPS',
-        entiteId: id,
-        action: 'DELETE_EDT',
-        acteurId: req.user?.id ?? null,
-        details: {
-          code: edt.code ?? null,
-          semestre: edt.semestre ?? null,
-          section_id: edt.section_id ?? null,
-          replaces_edt_id: edt.replaces_edt_id ?? null,
-        },
-      });
-
-      return res.json({
-        deleted: true,
-        id,
-        restoredEdtId: edt.replaces_edt_id ?? null,
-      });
-    } catch (err) {
-      return next(err);
-    }
-  }
-);
-
-/**
- * POST /api/edt/:id/revise
- * Clones a PUBLIE EmploiDuTemps into a BROUILLON revision draft (or returns the existing draft).
- * The original published schedule remains live for students & teachers until the revision is published.
- */
-router.post(
-  '/:id/revise',
-  authenticateJWT,
-  requireRole(ROLES.N1_CHEF_DEPT),
-  async (req: Request<{ id: string }>, res: Response, next: NextFunction) => {
-    try {
-      const { id } = req.params;
-      const ctx = await loadTimetableContext();
-      const edt = ctx.maps.edts.get(id);
-
-      if (!edt) {
-        return res.status(404).json({ error: `Emploi du temps '${id}' introuvable` });
-      }
-
-      const ownership = assertN1OwnsEdt(edt, req.user!);
-      if (!ownership.ok) {
-        return res.status(ownership.status).json({ error: ownership.error });
-      }
-
-      if (edt.statut !== 'PUBLIE') {
-        return res.status(409).json({
-          error: 'Seul un emploi du temps publié peut être ouvert en brouillon de mise à jour.',
-          reasonCode: 'EDT_NOT_PUBLISHED',
-        });
-      }
-
-      const sourceSeances = ctx.seances.filter(
-        (s) => getSeanceEdtId(s) === id && s.statut !== 'ANNULEE' && !s.archivee
-      );
-
-      const existingDraft = ctx.edts.find(
-        (e) =>
-          e.statut === 'BROUILLON' &&
-          (e.replaces_edt_id === id ||
-            (Boolean(edt.section_id) &&
-              e.section_id === edt.section_id &&
-              (e.semestre ?? '').trim().toLowerCase() === (edt.semestre ?? '').trim().toLowerCase() &&
-              (e.annee_universitaire ?? ANNEE_UNIVERSITAIRE) ===
-                (edt.annee_universitaire ?? ANNEE_UNIVERSITAIRE)))
-      );
-
-      if (existingDraft) {
-        let draftSeancesCount = ctx.seances.filter(
-          (s) => getSeanceEdtId(s) === existingDraft.id && s.statut !== 'ANNULEE'
-        ).length;
-
-        // If an empty draft existed for this section/semester, populate it with copies of the published seances
-        if (draftSeancesCount === 0 && sourceSeances.length > 0) {
-          const nowPop = new Date().toISOString();
-          const populated: Seance[] = sourceSeances.map((orig) => ({
-            id: crypto.randomUUID(),
-            emploi_id: existingDraft.id,
-            emploi_du_temps_id: existingDraft.id,
-            section_id: orig.section_id || edt.section_id || '',
-            module_id: orig.module_id,
-            groupe_id: orig.groupe_id,
-            enseignant_id: orig.enseignant_id,
-            salle_code: orig.salle_code,
-            type: orig.type ?? 'CM',
-            jour_semaine: orig.jour_semaine,
-            creneau_horaire: orig.creneau_horaire,
-            heure_debut: orig.heure_debut,
-            heure_fin: orig.heure_fin,
-            date_seance: orig.date_seance,
-            statut: 'BROUILLON',
-            r13_verifie: orig.r13_verifie ?? true,
-            qr_actif: false,
-            archivee: false,
-            motif_annulation: null,
-            seance_origine_id: orig.id,
-            created_at: nowPop,
-            updated_at: nowPop,
-          }));
-
-          if (isSupabaseActive() && supabaseAdmin) {
-            await supabaseAdmin
-              .from('emplois_du_temps')
-              .update({ replaces_edt_id: id })
-              .eq('id', existingDraft.id);
-            await supabaseAdmin.from('seances').insert(
-              populated.map((s) => ({
-                id: s.id,
-                emploi_du_temps_id: s.emploi_du_temps_id,
-                section_id: s.section_id,
-                module_id: s.module_id,
-                groupe_id: s.groupe_id,
-                enseignant_id: s.enseignant_id,
-                salle_code: s.salle_code,
-                type: s.type,
-                statut: 'BROUILLON',
-                jour_semaine: s.jour_semaine,
-                creneau_horaire: s.creneau_horaire,
-                heure_debut: s.heure_debut,
-                heure_fin: s.heure_fin,
-                date_seance: s.date_seance,
-                r13_verifie: s.r13_verifie,
-                qr_actif: false,
-                archivee: false,
-                seance_origine_id: s.seance_origine_id,
-              }))
-            );
-          } else {
-            const memDraft = store.emplois_du_temps.find((e) => e.id === existingDraft.id);
-            if (memDraft) memDraft.replaces_edt_id = id;
-            store.seances.push(...populated);
-          }
-          existingDraft.replaces_edt_id = id;
-          draftSeancesCount = populated.length;
-        }
-
-        return res.json({
-          edt: { ...existingDraft, est_verrouille: false, seances_count: draftSeancesCount },
-          alreadyExisted: true,
-          clonedSeancesCount: draftSeancesCount,
-        });
-      }
-
-      const existingCodes = new Set(ctx.edts.map((e) => (e.code ?? '').toLowerCase()));
-      const newCode = buildRevisionCode(edt.code ?? `EDT-${id.slice(0, 6)}`, existingCodes);
-      const now = new Date().toISOString();
-      const newEdtId = crypto.randomUUID();
-
-      let createdEdt: EmploiDuTemps | null = null;
-      const clonedSeances: Seance[] = sourceSeances.map((orig) => ({
-        id: crypto.randomUUID(),
-        emploi_id: newEdtId,
-        emploi_du_temps_id: newEdtId,
-        section_id: orig.section_id || edt.section_id || '',
-        module_id: orig.module_id,
-        groupe_id: orig.groupe_id,
-        enseignant_id: orig.enseignant_id,
-        salle_code: orig.salle_code,
-        type: orig.type ?? 'CM',
-        jour_semaine: orig.jour_semaine,
-        creneau_horaire: orig.creneau_horaire,
-        heure_debut: orig.heure_debut,
-        heure_fin: orig.heure_fin,
-        date_seance: orig.date_seance,
-        statut: 'BROUILLON',
-        r13_verifie: orig.r13_verifie ?? true,
-        qr_actif: false,
-        archivee: false,
-        motif_annulation: null,
-        seance_origine_id: orig.id,
-        created_at: now,
-        updated_at: now,
-      }));
-
-      if (isSupabaseActive() && supabaseAdmin) {
-        const { data: edtData, error: edtErr } = await supabaseAdmin
-          .from('emplois_du_temps')
-          .insert({
-            id: newEdtId,
-            code: newCode,
-            semestre: edt.semestre ?? 'S5',
-            periode: edt.periode ?? 'AUTOMNE',
-            annee_universitaire: edt.annee_universitaire ?? ANNEE_UNIVERSITAIRE,
-            departement_id: edt.departement_id,
-            section_id: edt.section_id,
-            cree_par: req.user?.id ?? null,
-            replaces_edt_id: id,
-            statut: 'BROUILLON',
-            date_debut: edt.date_debut ?? SEMESTER_START_DATE,
-            date_fin: edt.date_fin ?? SEMESTER_END_DATE,
-            date_publication: null,
-          })
-          .select('*')
-          .single();
-
-        if (edtErr || !edtData) {
-          return res.status(500).json({ error: edtErr?.message ?? 'Erreur création brouillon' });
-        }
-
-        if (clonedSeances.length > 0) {
-          const { error: seanceErr } = await supabaseAdmin.from('seances').insert(
-            clonedSeances.map((s) => ({
-              id: s.id,
-              emploi_du_temps_id: s.emploi_du_temps_id,
-              section_id: s.section_id,
-              module_id: s.module_id,
-              groupe_id: s.groupe_id,
-              enseignant_id: s.enseignant_id,
-              salle_code: s.salle_code,
-              type: s.type,
-              statut: 'BROUILLON',
-              jour_semaine: s.jour_semaine,
-              creneau_horaire: s.creneau_horaire,
-              heure_debut: s.heure_debut,
-              heure_fin: s.heure_fin,
-              date_seance: s.date_seance,
-              r13_verifie: s.r13_verifie,
-              qr_actif: false,
-              archivee: false,
-              seance_origine_id: s.seance_origine_id,
-            }))
-          );
-          if (seanceErr) {
-            await supabaseAdmin.from('emplois_du_temps').delete().eq('id', newEdtId);
-            return res.status(500).json({ error: seanceErr.message });
-          }
-        }
-
-        createdEdt = { ...(edtData as EmploiDuTemps), est_verrouille: false };
-      } else {
-        createdEdt = {
-          id: newEdtId,
-          code: newCode,
-          semestre: edt.semestre ?? 'S5',
-          periode: edt.periode ?? 'AUTOMNE',
-          annee_universitaire: edt.annee_universitaire ?? ANNEE_UNIVERSITAIRE,
-          departement_id: edt.departement_id,
-          section_id: edt.section_id,
-          cree_par: req.user?.id ?? null,
-          publie_par: null,
-          replaces_edt_id: id,
-          statut: 'BROUILLON',
-          est_verrouille: false,
-          date_debut: edt.date_debut ?? SEMESTER_START_DATE,
-          date_fin: edt.date_fin ?? SEMESTER_END_DATE,
-          date_publication: null,
-          created_at: now,
-          updated_at: now,
-        };
-        store.emplois_du_temps.push(createdEdt);
-        store.seances.push(...clonedSeances);
-      }
-
-      await logAudit({
-        entiteType: 'EMPLOI_DU_TEMPS',
-        entiteId: newEdtId,
-        action: 'REVISE_EDT',
-        acteurId: req.user?.id ?? null,
-        details: {
-          sourceEdtId: id,
-          code: newCode,
-          clonedSeancesCount: clonedSeances.length,
-        },
-      });
-
-      return res.status(201).json({
-        edt: {
-          ...createdEdt,
-          est_verrouille: false,
-          seances_count: clonedSeances.length,
-        },
-        alreadyExisted: false,
-        clonedSeancesCount: clonedSeances.length,
-      });
     } catch (err) {
       return next(err);
     }
@@ -1122,43 +645,13 @@ router.patch(
       }
 
       const activeSeances = ctx.seances.filter(
-        (s) => getSeanceEdtId(s) === id && s.statut !== 'ANNULEE' && !s.archivee
+        (s) => getSeanceEdtId(s) === id && s.statut !== 'ANNULEE'
       );
 
       if (activeSeances.length === 0) {
         return res.status(400).json({
           error: 'Impossible de publier un emploi du temps vide : ajoutez au moins une séance.',
         });
-      }
-
-      // Re-verify conflicts against other active EDTs (excluding the previous version being replaced)
-      for (const s of activeSeances) {
-        const conflicts = detectConflicts(
-          ctx.seances,
-          {
-            emploi_du_temps_id: id,
-            section_id: s.section_id || edt.section_id || '',
-            module_id: s.module_id,
-            type: (s.type ?? 'CM') as 'CM' | 'TD' | 'TP',
-            groupe_id: s.groupe_id,
-            enseignant_id: s.enseignant_id,
-            salle_code: s.salle_code,
-            jour_semaine: s.jour_semaine ?? 'DIMANCHE',
-            creneau_horaire: s.creneau_horaire ?? '08:00-09:30',
-          },
-          ctx.maps,
-          s.id
-        );
-        if (conflicts.length > 0) {
-          const primary = conflicts[0];
-          return res.status(409).json({
-            error: primary.message,
-            resource: primary.resource,
-            reasonCode: primary.reasonCode,
-            message: primary.message,
-            conflicts,
-          });
-        }
       }
 
       // Re-verify any seances created during Mode Dégradé (r13_verifie === false)
@@ -1177,65 +670,10 @@ router.patch(
       }
 
       const now = new Date().toISOString();
-      const todayIso = now.slice(0, 10);
-
-      // Detect if this publish replaces an existing PUBLIE EDT for the same section/semester
-      const candidatePrevious = edt.replaces_edt_id
-        ? ctx.maps.edts.get(edt.replaces_edt_id)
-        : ctx.edts.find(
-            (e) =>
-              e.id !== id &&
-              e.statut === 'PUBLIE' &&
-              Boolean(edt.section_id) &&
-              e.section_id === edt.section_id &&
-              (e.semestre ?? '').trim().toLowerCase() === (edt.semestre ?? '').trim().toLowerCase() &&
-              (e.annee_universitaire ?? ANNEE_UNIVERSITAIRE) ===
-                (edt.annee_universitaire ?? ANNEE_UNIVERSITAIRE)
-          );
-      const previousEdt =
-        candidatePrevious && candidatePrevious.statut === 'PUBLIE' ? candidatePrevious : undefined;
-
-      const oldActiveSeances = previousEdt
-        ? ctx.seances.filter(
-            (s) =>
-              getSeanceEdtId(s) === previousEdt.id &&
-              s.statut !== 'ANNULEE' &&
-              !s.archivee
-          )
-        : [];
-      const revisionDiff = previousEdt
-        ? computeEdtRevisionDiff(oldActiveSeances, activeSeances)
-        : null;
-
       let updatedEdt: EmploiDuTemps | null = null;
       let publishedSeancesCount = 0;
 
       if (isSupabaseActive() && supabaseAdmin) {
-        if (previousEdt) {
-          const prevSeanceIds = ctx.seances
-            .filter((s) => getSeanceEdtId(s) === previousEdt.id)
-            .map((s) => s.id);
-
-          if (prevSeanceIds.length > 0) {
-            await supabaseAdmin
-              .from('seance_occurrences')
-              .update({ statut: 'ANNULEE' })
-              .in('seance_id', prevSeanceIds)
-              .eq('statut', 'PLANIFIEE')
-              .gte('date_seance', todayIso);
-
-            await supabaseAdmin
-              .from('seances')
-              .update({ archivee: true, qr_actif: false })
-              .eq('emploi_du_temps_id', previousEdt.id);
-          }
-
-          await supabaseAdmin
-            .from('emplois_du_temps')
-            .update({ statut: 'ARCHIVE' })
-            .eq('id', previousEdt.id);
-        }
-
         if (verifiedNowIds.length > 0) {
           await supabaseAdmin
             .from('seances')
@@ -1271,33 +709,6 @@ router.patch(
           publishedSeancesCount = seanceData.length;
         }
       } else {
-        if (previousEdt) {
-          const memPrev = store.emplois_du_temps.find((e) => e.id === previousEdt.id);
-          if (memPrev) {
-            memPrev.statut = 'ARCHIVE';
-            memPrev.est_verrouille = false;
-            memPrev.updated_at = now;
-          }
-          const prevSeanceIds = new Set<string>();
-          for (const s of store.seances) {
-            if (getSeanceEdtId(s) === previousEdt.id) {
-              s.archivee = true;
-              s.qr_actif = false;
-              s.updated_at = now;
-              prevSeanceIds.add(s.id);
-            }
-          }
-          for (const occ of store.seance_occurrences) {
-            if (
-              prevSeanceIds.has(occ.seance_id) &&
-              occ.statut === 'PLANIFIEE' &&
-              occ.date_seance >= todayIso
-            ) {
-              occ.statut = 'ANNULEE';
-            }
-          }
-        }
-
         const memEdt = store.emplois_du_temps.find((e) => e.id === id);
         if (!memEdt) {
           return res.status(404).json({ error: `Emploi du temps '${id}' introuvable` });
@@ -1327,13 +738,11 @@ router.patch(
       // Generate semester occurrences for all active seances of this EDT
       const dateDebut = updatedEdt.date_debut || SEMESTER_START_DATE;
       const dateFin = updatedEdt.date_fin || SEMESTER_END_DATE;
-      const occStartDate =
-        previousEdt && todayIso > dateDebut && todayIso <= dateFin ? todayIso : dateDebut;
       const occurrencesToInsert: SeanceOccurrence[] = [];
 
       for (const seance of activeSeances) {
         const dates = generateSemesterOccurrenceDates(
-          occStartDate,
+          dateDebut,
           dateFin,
           seance.jour_semaine ?? 'DIMANCHE'
         );
@@ -1373,75 +782,43 @@ router.patch(
       await logAudit({
         entiteType: 'EMPLOI_DU_TEMPS',
         entiteId: id,
-        action: previousEdt ? 'PUBLISH_EDT_UPDATE' : 'PUBLISH_EDT',
+        action: 'PUBLISH_EDT',
         acteurId: req.user?.id ?? null,
         details: {
           code: updatedEdt.code ?? null,
           publishedSeancesCount,
           occurrencesGenerated: occurrencesToInsert.length,
           date_publication: now,
-          previousEdtId: previousEdt?.id ?? null,
-          diffSummary: revisionDiff?.summary ?? null,
         },
       });
 
-      // Notify concerned teachers & students:
-      // - For updates: ONLY teachers whose sessions were added/modified/removed + affected students
-      // - For initial publish: all teachers & students in activeSeances
-      const notifiedTeacherIds = new Set<string>();
-      const notifiedStudentIds = new Set<string>();
-
-      if (previousEdt && revisionDiff) {
-        for (const tid of revisionDiff.affectedTeacherIds) {
-          notifiedTeacherIds.add(tid);
-        }
-        for (const s of revisionDiff.affectedSeancesForStudents) {
-          const students = await getSeanceRecipientStudentIds(s, ctx.groupes);
-          for (const sid of students) notifiedStudentIds.add(sid);
-        }
-      } else {
-        for (const s of activeSeances) {
-          if (s.enseignant_id) notifiedTeacherIds.add(s.enseignant_id);
-          const students = await getSeanceRecipientStudentIds(s, ctx.groupes);
-          for (const sid of students) notifiedStudentIds.add(sid);
-        }
+      // Notify ONLY concerned teachers & students (those actually scheduled in this EDT)
+      const recipientIds = new Set<string>();
+      for (const s of activeSeances) {
+        if (s.enseignant_id) recipientIds.add(s.enseignant_id);
+        const students = await getSeanceRecipientStudentIds(s, ctx.groupes);
+        for (const sid of students) recipientIds.add(sid);
       }
 
-      const recipientIds = new Set<string>([...notifiedTeacherIds, ...notifiedStudentIds]);
-
       if (recipientIds.size > 0) {
-        const isUpdate = Boolean(previousEdt);
-        const notificationsToCreate: Notification[] = Array.from(recipientIds).map((destId) => {
-          const isTeacherRecipient = notifiedTeacherIds.has(destId);
-          return {
-            id: crypto.randomUUID(),
-            destinataire_id: destId,
-            titre: isUpdate
-              ? isTeacherRecipient
-                ? 'Mise à jour de vos séances'
-                : 'Emploi du temps mis à jour'
-              : 'Emploi du temps publié',
-            message: isUpdate
-              ? isTeacherRecipient
-                ? `L'emploi du temps ${updatedEdt?.code ?? id} (${updatedEdt?.semestre ?? ''}) a été mis à jour : certaines de vos séances ont été modifiées.`
-                : `L'emploi du temps ${updatedEdt?.code ?? id} (${updatedEdt?.semestre ?? ''}) a été mis à jour. Consultez votre nouveau planning.`
-              : `L'emploi du temps ${updatedEdt?.code ?? id} (${updatedEdt?.semestre ?? ''}) a été publié et verrouillé.`,
-            type: isUpdate ? 'EDT_MIS_A_JOUR' : 'EDT_PUBLIE',
-            severite: 'INFO',
-            lu: false,
-            lue: false,
-            lien_action: '/portal?tab=timetable',
-            metadata: {
-              edt_id: id,
-              previous_edt_id: previousEdt?.id ?? null,
-              code: updatedEdt?.code ?? null,
-              publishedSeancesCount,
-              isUpdate,
-            },
-            lue_a: null,
-            created_at: now,
-          };
-        });
+        const notificationsToCreate: Notification[] = Array.from(recipientIds).map((destId) => ({
+          id: crypto.randomUUID(),
+          destinataire_id: destId,
+          titre: 'Emploi du temps publié',
+          message: `L'emploi du temps ${updatedEdt?.code ?? id} (${updatedEdt?.semestre ?? ''}) a été publié et verrouillé.`,
+          type: 'EDT_PUBLIE',
+          severite: 'INFO',
+          lu: false,
+          lue: false,
+          lien_action: '/portal?tab=timetable',
+          metadata: {
+            edt_id: id,
+            code: updatedEdt?.code ?? null,
+            publishedSeancesCount,
+          },
+          lue_a: null,
+          created_at: now,
+        }));
 
         if (isSupabaseActive() && supabaseAdmin) {
           await supabaseAdmin.from('notifications').insert(
@@ -1468,11 +845,6 @@ router.patch(
         publishedSeancesCount,
         occurrencesGenerated: occurrencesToInsert.length,
         notifiedRecipients: recipientIds.size,
-        notifiedTeachersCount: notifiedTeacherIds.size,
-        notifiedStudentsCount: notifiedStudentIds.size,
-        isUpdate: Boolean(previousEdt),
-        archivedEdtId: previousEdt?.id ?? null,
-        diffSummary: revisionDiff?.summary ?? null,
       });
     } catch (err) {
       return next(err);
@@ -1619,56 +991,39 @@ router.get(
   async (req: Request<{ id: string }>, res: Response, next: NextFunction) => {
     try {
       const { id } = req.params;
-      const isAll = id.toLowerCase() === 'all';
       const ctx = await loadTimetableContext();
-      const edt = isAll ? undefined : ctx.maps.edts.get(id);
+      const edt = ctx.maps.edts.get(id);
 
-      if (!isAll) {
-        if (!edt) {
-          return res.status(404).json({ error: `Emploi du temps '${id}' introuvable` });
-        }
-
-        if (!canUserAccessEdt(edt, req.user!, ctx.departements, ctx.groupes)) {
-          return res.status(403).json({
-            error: 'Accès refusé : vous ne pouvez pas exporter cet emploi du temps',
-          });
-        }
+      if (!edt) {
+        return res.status(404).json({ error: `Emploi du temps '${id}' introuvable` });
       }
 
-      const seances = filterVisibleSeances(
-        ctx.seances,
-        ctx.edts,
-        req.user!,
-        ctx.groupes,
-        ctx.departements
-      ).filter((s) => (isAll || getSeanceEdtId(s) === id) && s.statut !== 'ANNULEE');
+      if (!canUserAccessEdt(edt, req.user!, ctx.departements, ctx.groupes)) {
+        return res.status(403).json({
+          error: 'Accès refusé : vous ne pouvez pas exporter cet emploi du temps',
+        });
+      }
+
+      const seances = filterVisibleSeances(ctx.seances, ctx.edts, req.user!, ctx.groupes).filter(
+        (s) => getSeanceEdtId(s) === id && s.statut !== 'ANNULEE'
+      );
 
       const dtStamp = formatUtcIcsTimestamp(new Date());
-      const calendarTitle = isAll ? 'Ittar - Emploi du temps' : `Ittar - ${edt?.code ?? id}`;
+      const untilStr = (edt.date_fin || SEMESTER_END_DATE).slice(0, 10).replace(/-/g, '') + 'T235959Z';
       const lines: string[] = [
         'BEGIN:VCALENDAR',
         'VERSION:2.0',
         'PRODID:-//UBMA//Ittar PUI R2//FR',
         'CALSCALE:GREGORIAN',
         'METHOD:PUBLISH',
-        foldIcsLine(`X-WR-CALNAME:${escapeIcsText(calendarTitle)}`),
+        foldIcsLine(`X-WR-CALNAME:${escapeIcsText(`Ittar - ${edt.code ?? id}`)}`),
         'X-WR-TIMEZONE:Africa/Algiers',
-        'BEGIN:VTIMEZONE',
-        'TZID:Africa/Algiers',
-        'BEGIN:STANDARD',
-        'DTSTART:19700101T000000',
-        'TZOFFSETFROM:+0100',
-        'TZOFFSETTO:+0100',
-        'TZNAME:CET',
-        'END:STANDARD',
-        'END:VTIMEZONE',
       ];
 
       for (const seance of seances) {
-        const seanceEdt = isAll ? ctx.maps.edts.get(getSeanceEdtId(seance) ?? '') : edt;
         const mod = ctx.maps.modules.get(seance.module_id);
         const grp = seance.groupe_id ? ctx.maps.groupes.get(seance.groupe_id) : undefined;
-        const sec = ctx.maps.sections.get(seance.section_id || seanceEdt?.section_id || '');
+        const sec = ctx.maps.sections.get(seance.section_id || edt.section_id || '');
         const ens = ctx.maps.utilisateurs.get(seance.enseignant_id);
         const salle = ctx.maps.salles.get(seance.salle_code.toUpperCase());
 
@@ -1681,14 +1036,7 @@ router.get(
           ? `${seance.salle_code} (${salle.batiment})`
           : seance.salle_code;
 
-        const isOneOffRattrapage =
-          seance.statut === 'RATTRAPAGE' &&
-          Boolean(seance.date_seance && /^\d{4}-\d{2}-\d{2}/.test(seance.date_seance));
-        const dateStr = isOneOffRattrapage
-          ? seance.date_seance!.slice(0, 10).replace(/-/g, '')
-          : resolveFirstSeanceDateStr(seance, seanceEdt);
-        const untilStr =
-          (seanceEdt?.date_fin || SEMESTER_END_DATE).slice(0, 10).replace(/-/g, '') + 'T235959Z';
+        const dateStr = resolveFirstSeanceDateStr(seance, edt);
         const { start, end } = resolveSeanceTimes(seance);
         const seanceType = seance.type ?? 'CM';
 
@@ -1707,7 +1055,7 @@ router.get(
           `DTSTAMP:${dtStamp}`,
           `DTSTART;TZID=Africa/Algiers:${dateStr}T${start}`,
           `DTEND;TZID=Africa/Algiers:${dateStr}T${end}`,
-          ...(isOneOffRattrapage ? [] : [`RRULE:FREQ=WEEKLY;UNTIL=${untilStr}`]),
+          `RRULE:FREQ=WEEKLY;UNTIL=${untilStr}`,
           foldIcsLine(`SUMMARY:${escapeIcsText(summary)}`),
           foldIcsLine(`LOCATION:${escapeIcsText(location)}`),
           foldIcsLine(`DESCRIPTION:${escapeIcsText(description)}`),
@@ -1717,9 +1065,7 @@ router.get(
 
       lines.push('END:VCALENDAR', '');
 
-      const safeCode = isAll
-        ? 'tous-mes-cours'
-        : (edt?.code || id).replace(/[^A-Za-z0-9._-]/g, '_');
+      const safeCode = (edt.code || id).replace(/[^A-Za-z0-9._-]/g, '_');
       const filename = `ittar-edt-${safeCode}.ics`;
       res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
       res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);

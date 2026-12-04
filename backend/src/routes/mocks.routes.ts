@@ -4,13 +4,15 @@ import store, {
   findRoomByCode,
   findUserById,
   getChaosState,
-  hasIdempotencyKey,
   listRooms,
-  recordIdempotencyKey,
   setChaosState,
 } from '../data/store.js';
 import { authenticateJWT, requireRole } from '../middleware/auth.middleware.js';
+import { flushPendingProgresSyncs, receiveAbsenceCase } from '../services/progres.service.js';
 import { updateRoomStatusAndHandleMaintenance } from '../services/room-status.service.js';
+import { loadDecisions } from './exclusions.routes.js';
+import { loadJustificatifs } from './justificatifs.routes.js';
+import { loadModules, loadPresences, loadSeances } from './presences.routes.js';
 import type { SalleStatut, Utilisateur } from '../types/domain.js';
 
 const router = Router();
@@ -28,6 +30,37 @@ interface MockProgresGrade {
   moyenne_module: number;
   credits_acquis: number;
   session: 'NORMALE';
+  /** PROGRES status: validated, in progress, or excluded for absenteeism. */
+  statut_module: 'VALIDE' | 'EN_COURS' | 'EXCLU';
+  /** Unjustified absences recorded by the pedagogy module (M2). */
+  absences_non_justifiees: number;
+  /** Present when a confirmed exclusion decision exists for this module. */
+  exclusion: {
+    decision_id: string;
+    taux_absence_pct: number;
+    date_decision: string | null;
+    pdf_verification_code: string | null;
+  } | null;
+}
+
+export type ProgresAbsenceSyncStatus =
+  | 'CONFIRMEE_PROGRES'
+  | 'EN_ATTENTE_SYNC'
+  | 'JUSTIFICATIF_EN_ATTENTE'
+  | 'NON_JUSTIFIEE';
+
+export interface MockProgresAbsenceRecord {
+  presence_id: string;
+  module_id: string;
+  module_code: string;
+  module_nom: string;
+  date_seance: string | null;
+  creneau_horaire: string | null;
+  horodatage: string;
+  statut: string;
+  sync_status: ProgresAbsenceSyncStatus;
+  progres_received_at: string | null;
+  motif_decision: string | null;
 }
 
 interface MockProgresReport {
@@ -38,7 +71,11 @@ interface MockProgresReport {
   semestre: string;
   moyenne_semestre: number;
   credits_acquis: number;
+  absences_non_justifiees_total: number;
+  confirmed_absences_count: number;
+  exclusions_count: number;
   grades: MockProgresGrade[];
+  absence_records: MockProgresAbsenceRecord[];
 }
 
 function delay(ms: number): Promise<void> {
@@ -46,16 +83,48 @@ function delay(ms: number): Promise<void> {
 }
 
 /**
- * Builds deterministic realistic PROGRES semester grades for a given student.
+ * Builds deterministic realistic PROGRES semester grades enriched with live
+ * unjustified absences, P-08 synced absence confirmations, and confirmed exclusions.
  * Strictly read-only — no grade write endpoints exist anywhere in this router.
  */
-function buildMockProgresGrades(
+async function buildMockProgresGrades(
   etudiantId: string,
   student: Utilisateur | null
-): MockProgresReport {
+): Promise<MockProgresReport> {
+  const [modulesList, seancesList, presencesList, decisionsList, justificatifsList] =
+    await Promise.all([
+      loadModules(),
+      loadSeances(),
+      loadPresences(),
+      loadDecisions(),
+      loadJustificatifs(),
+    ]);
+
   const deptModules = student?.departement_id
-    ? store.modules.filter((m) => m.departement_id === student.departement_id)
-    : store.modules.slice(0, 4);
+    ? modulesList.filter((m) => m.departement_id === student.departement_id)
+    : modulesList.slice(0, 4);
+
+  const moduleMap = new Map(modulesList.map((m) => [m.id, m]));
+  const seanceMap = new Map(seancesList.map((s) => [s.id, s]));
+
+  const studentAbsences = presencesList.filter(
+    (p) => p.etudiant_id === etudiantId && p.statut === 'ABSENT'
+  );
+
+  const confirmedExclusions = decisionsList.filter(
+    (d) => d.etudiant_id === etudiantId && d.statut === 'CONFIRMEE'
+  );
+
+  const justifByPresenceId = new Map<string, (typeof justificatifsList)[number]>();
+  for (const j of justificatifsList) {
+    if (j.etudiant_id === etudiantId && j.presence_id) {
+      justifByPresenceId.set(j.presence_id, j);
+    }
+  }
+
+  const progresMessagesByKey = new Map(
+    store.progresAbsenceMessages.map((m) => [m.idempotency_key, m])
+  );
 
   // Deterministic seed offset from student id so different students get distinct grades
   const seed = etudiantId
@@ -64,25 +133,138 @@ function buildMockProgresGrades(
 
   const grades: MockProgresGrade[] = deptModules.map((mod, idx) => {
     const raw = 10.5 + ((seed + idx * 7) % 75) / 10;
-    const note = Number(Math.min(18.75, raw).toFixed(2));
+    const baseNote = Number(Math.min(18.75, raw).toFixed(2));
+
+    const modAbsences = studentAbsences.filter(
+      (p) => seanceMap.get(p.seance_id)?.module_id === mod.id
+    );
+    const confirmedExclusion = confirmedExclusions.find((d) => d.module_id === mod.id);
+
+    const exclusion = confirmedExclusion
+      ? {
+          decision_id: confirmedExclusion.id,
+          taux_absence_pct: confirmedExclusion.taux_absence_pct ?? 0,
+          date_decision: confirmedExclusion.date_decision ?? null,
+          pdf_verification_code: confirmedExclusion.pdf_verification_code ?? null,
+        }
+      : null;
+
+    const isExcluded = Boolean(exclusion);
+    const absencesNonJustifiees = confirmedExclusion
+      ? Math.max(modAbsences.length, confirmedExclusion.nb_absences_non_justifiees)
+      : modAbsences.length;
+
+    const noteCc = Number(Math.min(20, baseNote + 0.5).toFixed(2));
+    const noteExamen = isExcluded
+      ? 0
+      : Number(Math.max(0, baseNote - 0.25).toFixed(2));
+    const moyenneModule = isExcluded ? 0 : baseNote;
+    const creditsAcquis = !isExcluded && moyenneModule >= 10 ? mod.credits : 0;
+    const statutModule: MockProgresGrade['statut_module'] = isExcluded
+      ? 'EXCLU'
+      : moyenneModule >= 10
+        ? 'VALIDE'
+        : 'EN_COURS';
+
     return {
       module_code: mod.code,
       module_intitule: mod.intitule ?? mod.nom ?? mod.code,
       semestre: mod.semestre,
       coefficient: mod.coefficient,
       credits: mod.credits,
-      note_cc: Number(Math.min(20, note + 0.5).toFixed(2)),
-      note_examen: Number(Math.max(0, note - 0.25).toFixed(2)),
-      moyenne_module: note,
-      credits_acquis: note >= 10 ? mod.credits : 0,
+      note_cc: noteCc,
+      note_examen: noteExamen,
+      moyenne_module: moyenneModule,
+      credits_acquis: creditsAcquis,
       session: 'NORMALE',
+      statut_module: statutModule,
+      absences_non_justifiees: absencesNonJustifiees,
+      exclusion,
     };
   });
+
+  const seenPresenceIds = new Set<string>();
+  const absenceRecords: MockProgresAbsenceRecord[] = [];
+
+  for (const presence of studentAbsences) {
+    seenPresenceIds.add(presence.id);
+    const seance = seanceMap.get(presence.seance_id);
+    const mod = seance ? moduleMap.get(seance.module_id) : undefined;
+    const justif = justifByPresenceId.get(presence.id);
+    const key = `absence-${presence.id}`;
+    const syncedMsg = progresMessagesByKey.get(key);
+    const pendingSync = store.progresPendingSyncs.get(key);
+
+    let syncStatus: ProgresAbsenceSyncStatus = 'NON_JUSTIFIEE';
+    if (syncedMsg) {
+      syncStatus = 'CONFIRMEE_PROGRES';
+    } else if (pendingSync) {
+      syncStatus = 'EN_ATTENTE_SYNC';
+    } else if (justif && justif.statut === 'EN_ATTENTE') {
+      syncStatus = 'JUSTIFICATIF_EN_ATTENTE';
+    } else if (justif && justif.statut === 'REFUSE') {
+      syncStatus = 'CONFIRMEE_PROGRES';
+    }
+
+    absenceRecords.push({
+      presence_id: presence.id,
+      module_id: mod?.id ?? seance?.module_id ?? '',
+      module_code: mod?.code ?? 'MODULE',
+      module_nom: mod?.intitule ?? mod?.nom ?? mod?.code ?? 'Module',
+      date_seance: seance?.date_seance ?? presence.horodatage.slice(0, 10),
+      creneau_horaire: seance?.creneau_horaire ?? null,
+      horodatage: presence.horodatage,
+      statut: presence.statut,
+      sync_status: syncStatus,
+      progres_received_at: syncedMsg?.received_at ?? null,
+      motif_decision:
+        justif?.commentaire_decision ?? justif?.commentaire_validation ?? null,
+    });
+  }
+
+  for (const msg of store.progresAbsenceMessages) {
+    const payload = msg.payload ?? {};
+    if (
+      payload.type === 'ABSENCE_NON_JUSTIFIEE' &&
+      payload.etudiant_id === etudiantId &&
+      typeof payload.presence_id === 'string' &&
+      !seenPresenceIds.has(payload.presence_id)
+    ) {
+      const modId = typeof payload.module_id === 'string' ? payload.module_id : '';
+      const mod = modId ? moduleMap.get(modId) : undefined;
+      absenceRecords.push({
+        presence_id: payload.presence_id,
+        module_id: modId,
+        module_code:
+          (typeof payload.module_code === 'string' && payload.module_code) ||
+          mod?.code ||
+          'MODULE',
+        module_nom: mod?.intitule ?? mod?.nom ?? mod?.code ?? 'Module',
+        date_seance: typeof payload.date_seance === 'string' ? payload.date_seance : null,
+        creneau_horaire:
+          typeof payload.creneau_horaire === 'string' ? payload.creneau_horaire : null,
+        horodatage:
+          typeof payload.emis_le === 'string' ? payload.emis_le : msg.received_at,
+        statut: typeof payload.statut === 'string' ? payload.statut : 'ABSENT',
+        sync_status: 'CONFIRMEE_PROGRES',
+        progres_received_at: msg.received_at,
+        motif_decision:
+          typeof payload.motif_decision === 'string' ? payload.motif_decision : null,
+      });
+    }
+  }
+
+  absenceRecords.sort((a, b) => b.horodatage.localeCompare(a.horodatage));
 
   const totalCoef = grades.reduce((sum, g) => sum + g.coefficient, 0) || 1;
   const weightedSum = grades.reduce((sum, g) => sum + g.moyenne_module * g.coefficient, 0);
   const moyenneSemestre = Number((weightedSum / totalCoef).toFixed(2));
   const totalCreditsAcquis = grades.reduce((sum, g) => sum + g.credits_acquis, 0);
+  const absencesTotal = grades.reduce((sum, g) => sum + g.absences_non_justifiees, 0);
+  const exclusionsCount = grades.filter((g) => g.statut_module === 'EXCLU').length;
+  const confirmedAbsencesCount = absenceRecords.filter(
+    (r) => r.sync_status === 'CONFIRMEE_PROGRES'
+  ).length;
 
   return {
     etudiant_id: etudiantId,
@@ -92,7 +274,11 @@ function buildMockProgresGrades(
     semestre: 'S5',
     moyenne_semestre: moyenneSemestre,
     credits_acquis: totalCreditsAcquis,
+    absences_non_justifiees_total: absencesTotal,
+    confirmed_absences_count: confirmedAbsencesCount,
+    exclusions_count: exclusionsCount,
     grades,
+    absence_records: absenceRecords,
   };
 }
 
@@ -108,7 +294,7 @@ router.get('/chaos', (_req: Request, res: Response) => {
  * POST /api/mocks/chaos
  * Updates r13Offline and/or progresOffline simulation flags.
  */
-router.post('/chaos', (req: Request, res: Response) => {
+router.post('/chaos', async (req: Request, res: Response) => {
   const { r13Offline, progresOffline } = (req.body ?? {}) as {
     r13Offline?: unknown;
     progresOffline?: unknown;
@@ -123,6 +309,13 @@ router.post('/chaos', (req: Request, res: Response) => {
   }
 
   const updated = setChaosState({ r13Offline, progresOffline });
+
+  // PROGRES back online: retry the queued absence cases (same Idempotency-Key,
+  // so already-delivered cases are acknowledged as duplicates — never duplicated).
+  if (!updated.progresOffline) {
+    await flushPendingProgresSyncs();
+  }
+
   return res.json(updated);
 });
 
@@ -275,7 +468,7 @@ router.get(
       }
 
       const student = await findUserById(etudiantId);
-      const report = buildMockProgresGrades(etudiantId, student);
+      const report = await buildMockProgresGrades(etudiantId, student);
 
       return res.json({
         source: 'PROGRES_READ_ONLY',
@@ -290,7 +483,8 @@ router.get(
 
 /**
  * POST /api/mocks/progres/absences
- * Idempotent absence synchronization endpoint to PROGRES.
+ * Idempotent absence synchronization endpoint to PROGRES: one message per
+ * Idempotency-Key, retries are acknowledged as duplicates.
  */
 router.post('/progres/absences', (req: Request, res: Response) => {
   const idempotencyKey = req.get('Idempotency-Key');
@@ -300,28 +494,41 @@ router.post('/progres/absences', (req: Request, res: Response) => {
     });
   }
 
-  if (store.chaosState.progresOffline) {
-    return res.status(503).json({
-      error: 'PROGRES hors ligne',
-      modeDegrade: true,
-    });
-  }
+  const payload = (req.body ?? {}) as Record<string, unknown>;
+  const receipt = receiveAbsenceCase(idempotencyKey.trim(), payload);
+  return res.status(receipt.status).json(receipt.body);
+});
 
-  const normalizedKey = idempotencyKey.trim();
-  if (hasIdempotencyKey(normalizedKey)) {
-    return res.status(200).json({
-      synced: true,
-      duplicateIgnored: true,
-      idempotencyKey: normalizedKey,
-    });
-  }
-
-  recordIdempotencyKey(normalizedKey);
-  return res.status(200).json({
-    synced: true,
-    duplicateIgnored: false,
-    idempotencyKey: normalizedKey,
+/**
+ * GET /api/mocks/progres/absences
+ * Inspects what the simulated PROGRES test environment received (P-08 proof:
+ * exactly one message per absence case).
+ */
+router.get('/progres/absences', authenticateJWT, (_req: Request, res: Response) => {
+  return res.json({
+    count: store.progresAbsenceMessages.length,
+    messages: store.progresAbsenceMessages,
   });
 });
+
+/**
+ * DELETE /api/mocks/progres/absences
+ * Clears the simulated PROGRES inbox (governance only) between demo runs.
+ */
+router.delete(
+  '/progres/absences',
+  authenticateJWT,
+  requireRole(ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN, ROLES.N3_RECTORAT),
+  async (_req: Request, res: Response, next: NextFunction) => {
+    try {
+      store.progresAbsenceMessages.splice(0, store.progresAbsenceMessages.length);
+      store.progresIdempotencyKeys.clear();
+      const flushed = await flushPendingProgresSyncs();
+      return res.json({ cleared: true, flushed });
+    } catch (err) {
+      return next(err);
+    }
+  }
+);
 
 export default router;

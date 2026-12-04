@@ -346,6 +346,16 @@ export interface RessourceVersion {
   created_at?: string;
 }
 
+export interface RessourceCommentaire {
+  id: string;
+  ressource_id: string;
+  parent_id: string | null;
+  auteur_id: string;
+  contenu: string;
+  created_at: string;
+  updated_at?: string;
+}
+
 export interface AuditLog {
   id: string;
   entite_type: string;

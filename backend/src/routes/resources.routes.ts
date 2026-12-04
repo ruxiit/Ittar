@@ -10,9 +10,11 @@ import store, {
 } from '../data/store.js';
 import { authenticateJWT, requireRole } from '../middleware/auth.middleware.js';
 import { logAudit } from '../services/audit.service.js';
+import { createNotification } from './presences.routes.js';
 import type {
   Module,
   Ressource,
+  RessourceCommentaire,
   RessourceVersion,
   Utilisateur,
 } from '../types/domain.js';
@@ -143,6 +145,25 @@ function sanitizeVersion(v: RessourceVersion): SanitizedRessourceVersion {
   };
 }
 
+function getEnrolledStudentsCount(moduleId: string): number {
+  const groupIds = new Set<string>();
+  for (const mg of store.module_groupes) {
+    if (mg.module_id === moduleId) groupIds.add(mg.groupe_id);
+  }
+  if (groupIds.size === 0) {
+    for (const s of store.seances) {
+      if (s.module_id === moduleId && s.groupe_id) groupIds.add(s.groupe_id);
+    }
+  }
+  if (groupIds.size === 0) return 0;
+
+  const studentIds = new Set<string>();
+  for (const eg of store.etudiant_groupes) {
+    if (groupIds.has(eg.groupe_id)) studentIds.add(eg.etudiant_id);
+  }
+  return studentIds.size;
+}
+
 function sanitizeResource(
   r: Ressource,
   context: {
@@ -157,6 +178,20 @@ function sanitizeResource(
     .map(sanitizeVersion);
 
   const latestVersion = sortedVersions[0];
+  const uniqueViewersCount = store.resourceViews.get(r.id)?.size ?? 0;
+  const totalEnrolled = getEnrolledStudentsCount(r.module_id);
+  const viewRatePct =
+    totalEnrolled > 0
+      ? Math.min(100, Math.round((uniqueViewersCount / totalEnrolled) * 100))
+      : 0;
+  const commentsCount = store.ressource_commentaires.filter(
+    (c) => c.ressource_id === r.id
+  ).length;
+
+  const downloadsCount = Math.max(
+    r.nombre_telechargements ?? 0,
+    store.resourceDownloads.get(r.id) ?? 0
+  );
 
   // Security: NEVER expose storage_path, fichier_path, or any public bucket URL.
   return {
@@ -172,7 +207,11 @@ function sanitizeResource(
     version_courante: r.version_courante ?? latestVersion?.numero_version ?? 1,
     visibilite: r.visibilite ?? 'PUBLIEE',
     taille_octets: r.taille_octets ?? latestVersion?.taille_octets ?? null,
-    nombre_telechargements: r.nombre_telechargements ?? 0,
+    nombre_telechargements: downloadsCount,
+    nombre_vues_uniques: uniqueViewersCount,
+    total_etudiants_inscrits: totalEnrolled,
+    taux_visualisation_pct: viewRatePct,
+    nombre_commentaires: commentsCount,
     publie_le: r.publie_le ?? r.created_at ?? null,
     created_at: r.created_at ?? null,
     updated_at: r.updated_at ?? null,
@@ -392,11 +431,12 @@ router.get('/', authenticateJWT, async (req: Request, res: Response, next: NextF
  * POST /api/resources
  * Creates a new versioned course resource (v1) with SHA-256 checksum and
  * private storage (no public URL). Accepts multipart/form-data ('file') or JSON.
+ * Authorship is restricted to teachers: N1/N2/N3 have read-only access (CDC v6).
  */
 router.post(
   '/',
   authenticateJWT,
-  requireRole(ROLES.A2_ENSEIGNANT, ROLES.N1_CHEF_DEPT),
+  requireRole(ROLES.A2_ENSEIGNANT),
   parseOptionalFileUpload,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -571,11 +611,12 @@ router.post(
 /**
  * POST /api/resources/:id/versions
  * Appends a new incremented version (v2, v3, ...) to an existing resource.
+ * Teachers only (CDC v6).
  */
 router.post(
   '/:id/versions',
   authenticateJWT,
-  requireRole(ROLES.A2_ENSEIGNANT, ROLES.N1_CHEF_DEPT),
+  requireRole(ROLES.A2_ENSEIGNANT),
   parseOptionalFileUpload,
   async (req: Request<{ id: string }>, res: Response, next: NextFunction) => {
     try {
@@ -796,10 +837,47 @@ router.get(
         });
       }
 
-      // Increment download counter on in-memory resource
-      const inMemResource = store.ressources.find((r) => r.id === resource.id);
-      if (inMemResource) {
-        inMemResource.nombre_telechargements = (inMemResource.nombre_telechargements ?? 0) + 1;
+      // Increment download counter once per user & record unique student viewer (R-05)
+      const downloaderId = req.user?.id ?? null;
+      let downloaders = store.resourceDownloaders.get(resource.id);
+      if (!downloaders) {
+        downloaders = new Set<string>();
+        store.resourceDownloaders.set(resource.id, downloaders);
+      }
+
+      const isFirstDownloadByUser = !downloaderId || !downloaders.has(downloaderId);
+      if (isFirstDownloadByUser) {
+        if (downloaderId) downloaders.add(downloaderId);
+        const currentDownloads = Math.max(
+          resource.nombre_telechargements ?? 0,
+          store.resourceDownloads.get(resource.id) ?? 0
+        );
+        const nextDownloads = currentDownloads + 1;
+        resource.nombre_telechargements = nextDownloads;
+        store.resourceDownloads.set(resource.id, nextDownloads);
+        const inMemResource = store.ressources.find((r) => r.id === resource.id);
+        if (inMemResource) {
+          inMemResource.nombre_telechargements = nextDownloads;
+        }
+        if (isSupabaseActive() && supabaseAdmin) {
+          try {
+            await supabaseAdmin
+              .from('ressources')
+              .update({ nombre_telechargements: nextDownloads })
+              .eq('id', resource.id);
+          } catch (err) {
+            console.warn('[Resources] Supabase download count update fallback:', getErrorMessage(err));
+          }
+        }
+      }
+
+      if (req.user?.role === ROLES.A1_ETUDIANT) {
+        let viewers = store.resourceViews.get(resource.id);
+        if (!viewers) {
+          viewers = new Set<string>();
+          store.resourceViews.set(resource.id, viewers);
+        }
+        viewers.add(req.user.id);
       }
 
       const ttlSeconds = config.storage.signedUrlTtlSeconds;
@@ -963,6 +1041,147 @@ router.get(
       res.setHeader('Content-Disposition', `attachment; filename="${downloadFileName}"`);
       res.setHeader('Cache-Control', 'no-store');
       return res.send(buffer);
+    } catch (err) {
+      return next(err);
+    }
+  }
+);
+
+function enrichComment(c: RessourceCommentaire) {
+  const author = store.utilisateurs.find((u) => u.id === c.auteur_id);
+  return {
+    ...c,
+    auteur_nom: author?.nom_complet ?? 'Utilisateur',
+    auteur_role: author?.role ?? null,
+    is_teacher: author?.role === ROLES.A2_ENSEIGNANT,
+  };
+}
+
+/**
+ * GET /api/resources/:id/comments
+ * Lists threaded e-learning comments & replies for a resource (R-06).
+ * Unenrolled students receive 403 Forbidden.
+ */
+router.get(
+  '/:id/comments',
+  authenticateJWT,
+  async (req: Request<{ id: string }>, res: Response, next: NextFunction) => {
+    try {
+      const { id } = req.params;
+      const resource = await findResourceById(id);
+      if (!resource) {
+        return res.status(404).json({ error: `Ressource '${id}' introuvable` });
+      }
+
+      if (req.user?.role === ROLES.A1_ETUDIANT) {
+        const enrolled = await isStudentEnrolledInModule(req.user.id, resource.module_id);
+        if (!enrolled) {
+          return res.status(403).json({ error: 'Accès réservé aux inscrits du module' });
+        }
+      }
+
+      const comments = store.ressource_commentaires
+        .filter((c) => c.ressource_id === id)
+        .sort((a, b) => a.created_at.localeCompare(b.created_at))
+        .map(enrichComment);
+
+      return res.json({ count: comments.length, comments });
+    } catch (err) {
+      return next(err);
+    }
+  }
+);
+
+/**
+ * POST /api/resources/:id/comments
+ * Posts a new comment/question or reply under a published resource (R-06).
+ * Only enrolled students (A1) and teachers (A2) can post.
+ */
+router.post(
+  '/:id/comments',
+  authenticateJWT,
+  requireRole(ROLES.A1_ETUDIANT, ROLES.A2_ENSEIGNANT),
+  async (req: Request<{ id: string }>, res: Response, next: NextFunction) => {
+    try {
+      const { id } = req.params;
+      const resource = await findResourceById(id);
+      if (!resource) {
+        return res.status(404).json({ error: `Ressource '${id}' introuvable` });
+      }
+
+      if (req.user!.role === ROLES.A1_ETUDIANT) {
+        const enrolled = await isStudentEnrolledInModule(req.user!.id, resource.module_id);
+        if (!enrolled) {
+          return res.status(403).json({ error: 'Accès réservé aux inscrits du module' });
+        }
+      }
+
+      const body = (req.body ?? {}) as { contenu?: unknown; parent_id?: unknown };
+      const contenu = typeof body.contenu === 'string' ? body.contenu.trim() : '';
+      if (!contenu) {
+        return res.status(400).json({ error: 'Le contenu du commentaire est requis' });
+      }
+      if (contenu.length > 2000) {
+        return res.status(400).json({ error: 'Commentaire trop long (max 2000 caractères)' });
+      }
+
+      let resolvedParentId: string | null = null;
+      let parentAuthorId: string | null = null;
+      if (typeof body.parent_id === 'string' && body.parent_id.trim()) {
+        const parent = store.ressource_commentaires.find(
+          (c) => c.id === body.parent_id && c.ressource_id === id
+        );
+        if (!parent) {
+          return res.status(404).json({ error: 'Commentaire parent introuvable pour cette ressource' });
+        }
+        // Keep threads cleanly 2-level (comment → replies)
+        resolvedParentId = parent.parent_id ?? parent.id;
+        parentAuthorId = parent.auteur_id;
+      }
+
+      const nowIso = new Date().toISOString();
+      const entry: RessourceCommentaire = {
+        id: crypto.randomUUID(),
+        ressource_id: id,
+        parent_id: resolvedParentId,
+        auteur_id: req.user!.id,
+        contenu,
+        created_at: nowIso,
+        updated_at: nowIso,
+      };
+      store.ressource_commentaires.push(entry);
+
+      if (req.user!.role === ROLES.A1_ETUDIANT && resource.enseignant_id !== req.user!.id) {
+        await createNotification({
+          destinataire_id: resource.enseignant_id,
+          titre: `Nouveau commentaire sur "${resource.titre}"`,
+          message: `${req.user!.nom_complet} : ${contenu.slice(0, 120)}`,
+          severite: 'INFO',
+          type: 'RESSOURCE_COMMENTAIRE',
+          lien_action: '/resources',
+          metadata: { ressource_id: id, comment_id: entry.id },
+        });
+      } else if (parentAuthorId && parentAuthorId !== req.user!.id) {
+        await createNotification({
+          destinataire_id: parentAuthorId,
+          titre: `Réponse à votre question sur "${resource.titre}"`,
+          message: `${req.user!.nom_complet} : ${contenu.slice(0, 120)}`,
+          severite: 'INFO',
+          type: 'RESSOURCE_COMMENTAIRE',
+          lien_action: '/resources',
+          metadata: { ressource_id: id, comment_id: entry.id, parent_id: resolvedParentId },
+        });
+      }
+
+      await logAudit({
+        entiteType: 'RESSOURCE_COMMENTAIRE',
+        entiteId: entry.id,
+        action: resolvedParentId ? 'REPLY_RESOURCE_COMMENT' : 'CREATE_RESOURCE_COMMENT',
+        acteurId: req.user!.id,
+        details: { ressource_id: id, parent_id: resolvedParentId },
+      });
+
+      return res.status(201).json({ comment: enrichComment(entry) });
     } catch (err) {
       return next(err);
     }

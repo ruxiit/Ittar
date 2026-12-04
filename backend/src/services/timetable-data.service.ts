@@ -115,7 +115,6 @@ export async function loadTimetableContext(): Promise<FullTimetableContext> {
           ...e,
           section_id: e.section_id ?? fb?.section_id,
           periode: e.periode ?? fb?.periode ?? 'AUTOMNE',
-          replaces_edt_id: e.replaces_edt_id ?? fb?.replaces_edt_id ?? null,
           date_debut: e.date_debut ?? fb?.date_debut ?? null,
           date_fin: e.date_fin ?? fb?.date_fin ?? null,
         };
@@ -128,8 +127,7 @@ export async function loadTimetableContext(): Promise<FullTimetableContext> {
         return {
           ...s,
           section_id: s.section_id ?? fb?.section_id ?? '',
-          groupe_id: s.groupe_id !== undefined ? s.groupe_id : (fb?.groupe_id ?? null),
-          archivee: s.archivee ?? fb?.archivee ?? false,
+          groupe_id: fb ? fb.groupe_id : s.groupe_id,
         };
       });
     }
@@ -168,9 +166,6 @@ export function enrichSeanceRecord(seance: Seance, maps: EngineMaps): Record<str
   const grp = seance.groupe_id ? maps.groupes.get(seance.groupe_id) : undefined;
   const ens = maps.utilisateurs.get(seance.enseignant_id);
   const salle = maps.salles.get(seance.salle_code.toUpperCase());
-  const salleStatut = (salle?.statut_r13 ?? salle?.statut ?? 'DISPONIBLE').toUpperCase();
-  const roomMaintenanceDisabled =
-    salleStatut === 'MAINTENANCE' || salleStatut === 'INDISPONIBLE';
 
   return {
     ...seance,
@@ -185,8 +180,6 @@ export function enrichSeanceRecord(seance: Seance, maps: EngineMaps): Record<str
     enseignant_nom: ens?.nom_complet ?? null,
     salle_nom: salle?.nom ?? null,
     salle_batiment: salle?.batiment ?? null,
-    salle_statut: salleStatut,
-    room_maintenance_disabled: roomMaintenanceDisabled,
     r13_verifie: seance.r13_verifie ?? true,
   };
 }

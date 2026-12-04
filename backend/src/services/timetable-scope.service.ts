@@ -22,7 +22,7 @@ export function isEdtLocked(edt: EmploiDuTemps): boolean {
 }
 
 export function isSeancePublished(seance: Seance): boolean {
-  return (seance.statut === 'PUBLIEE' || seance.statut === 'RATTRAPAGE') && !seance.archivee;
+  return seance.statut === 'PUBLIEE' || seance.statut === 'RATTRAPAGE';
 }
 
 export function getUserSectionIdsSync(
@@ -64,19 +64,16 @@ export function filterVisibleEdts(
       return edts.filter((edt) => isEdtPublished(edt));
     case ROLES.N1_CHEF_DEPT:
       return edts.filter(
-        (edt) =>
-          edt.statut !== 'ARCHIVE' &&
-          (!user.departement_id || edt.departement_id === user.departement_id)
+        (edt) => !user.departement_id || edt.departement_id === user.departement_id
       );
     case ROLES.N2_DOYEN:
       return edts.filter((edt) => {
-        if (edt.statut === 'ARCHIVE') return false;
         if (!user.faculte_id) return true;
         const dept = edt.departement_id ? deptMap.get(edt.departement_id) : undefined;
         return dept ? dept.faculte_id === user.faculte_id : false;
       });
     case ROLES.N3_RECTORAT:
-      return edts.filter((edt) => edt.statut !== 'ARCHIVE');
+      return edts;
     default:
       return [];
   }
@@ -86,19 +83,17 @@ export function filterVisibleSeances(
   seances: Seance[],
   edts: EmploiDuTemps[],
   user: AuthUser,
-  groupes: Groupe[],
-  departements: Departement[] = store.departements
+  groupes: Groupe[]
 ): Seance[] {
   const edtMap = new Map(edts.map((e) => [e.id, e]));
   const visibleEdtIds = new Set(
-    filterVisibleEdts(edts, user, departements, groupes).map((e) => e.id)
+    filterVisibleEdts(edts, user, store.departements, groupes).map((e) => e.id)
   );
 
   const userGroupSet = new Set(user.group_ids ?? []);
   const userSectionSet = getUserSectionIdsSync(user, groupes);
 
   return seances.filter((s) => {
-    if (s.archivee) return false;
     const edtId = getSeanceEdtId(s);
     if (edtId && !visibleEdtIds.has(edtId)) {
       // Teacher A2 might teach across published EDTs even outside own department

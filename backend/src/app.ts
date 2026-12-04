@@ -21,6 +21,10 @@ import justificatifsRoutes from './routes/justificatifs.routes.js';
 import { exclusionsRouter, verifyRouter } from './routes/exclusions.routes.js';
 import resourcesRoutes from './routes/resources.routes.js';
 import rattrapagesRoutes from './routes/rattrapages.routes.js';
+import progresRoutes from './routes/progres.routes.js';
+import wishesRoutes from './routes/wishes.routes.js';
+import supervisionRoutes from './routes/supervision.routes.js';
+import cvRoutes from './routes/cv.routes.js';
 
 interface HttpError extends Error {
   status?: number;
@@ -42,6 +46,8 @@ function isAllowedCorsOrigin(origin: string | undefined): boolean {
         if (parsed.port === '3000') return true;
         const host = parsed.hostname;
         if (
+          host === 'localhost' ||
+          host === '127.0.0.1' ||
           /^192\.168\.\d{1,3}\.\d{1,3}$/.test(host) ||
           /^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host) ||
           /^172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}$/.test(host)
@@ -55,7 +61,6 @@ function isAllowedCorsOrigin(origin: string | undefined): boolean {
   }
   return false;
 }
-
 const app: Express = express();
 
 app.use(
@@ -100,6 +105,10 @@ app.use('/api/exclusions', exclusionsRouter);
 app.use('/api/verify', verifyRouter);
 app.use('/api/resources', resourcesRoutes);
 app.use('/api/rattrapages', rattrapagesRoutes);
+app.use('/api/progres', progresRoutes);
+app.use('/api/wishes', wishesRoutes);
+app.use('/api/supervision', supervisionRoutes);
+app.use('/api/cv', cvRoutes);
 
 app.use((err: HttpError, _req: Request, res: Response, _next: NextFunction) => {
   console.error(err);
