@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Check, ChevronRight, Loader2, Pencil, Trash2, Wrench, X } from 'lucide-react';
+import { Check, ChevronRight, Loader2, Pencil, QrCode, Trash2, Wrench, X } from 'lucide-react';
 import { apiRequest } from '@/lib/api';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { useLanguage } from '@/i18n/LanguageProvider';
@@ -29,6 +29,7 @@ interface SeanceDetailModalProps {
   onClose: () => void;
   onCancelSeance: (id: string) => void;
   onRequestRattrapage?: (seance: SeanceItem) => void;
+  onOpenAttendance?: (seance: SeanceItem) => void;
   onUpdated: (updated: SeanceItem, warning?: string | null) => void;
   onError: (err: unknown) => void;
 }
@@ -52,6 +53,7 @@ export function SeanceDetailModal({
   onClose,
   onCancelSeance,
   onRequestRattrapage,
+  onOpenAttendance,
   onUpdated,
   onError,
 }: SeanceDetailModalProps) {
@@ -419,8 +421,8 @@ export function SeanceDetailModal({
             (isTeacher &&
               !isMaintenanceDisabled &&
               (draft.statut === 'PUBLIEE' || draft.statut === 'RATTRAPAGE') &&
-              onRequestRattrapage)) && (
-            <div className="mt-4 flex justify-end gap-2 border-t border-[#F0F0F5] pt-3">
+              (onRequestRattrapage || onOpenAttendance))) && (
+            <div className="mt-4 flex flex-wrap justify-end gap-2 border-t border-[#F0F0F5] pt-3">
               {canCancel && (
                 <button
                   type="button"
@@ -436,6 +438,22 @@ export function SeanceDetailModal({
                   <span>{labels.cancel}</span>
                 </button>
               )}
+              {isTeacher &&
+                !isMaintenanceDisabled &&
+                (draft.statut === 'PUBLIEE' || draft.statut === 'RATTRAPAGE') &&
+                onOpenAttendance && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenAttendance(draft);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-[#00752E] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#005C24] cursor-pointer"
+                  >
+                    <QrCode className="h-3.5 w-3.5" />
+                    <span>{lang === 'ar' ? 'الحضور / QR' : lang === 'fr' ? 'Appel QR' : 'QR Attendance'}</span>
+                  </button>
+                )}
               {isTeacher &&
                 !isMaintenanceDisabled &&
                 (draft.statut === 'PUBLIEE' || draft.statut === 'RATTRAPAGE') &&

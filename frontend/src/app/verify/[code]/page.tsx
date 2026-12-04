@@ -8,10 +8,10 @@ import {
   CalendarCheck,
   FileCheck2,
   GraduationCap,
-  Percent,
   QrCode,
   ShieldCheck,
   ShieldX,
+  UserX,
 } from 'lucide-react';
 import { IttarLogo } from '@/components/brand/IttarLogo';
 import { LanguageSwitcher } from '@/components/ui/LanguageSwitcher';
@@ -28,7 +28,11 @@ interface VerifyDecisionPayload {
   etudiant_matricule: string | null;
   module_code: string;
   module_nom: string;
-  taux_absence_pct: number;
+  nb_absences_non_justifiees: number;
+  nb_absences_justifiees?: number;
+  nb_absences_totales?: number;
+  max_absences_non_justifiees?: number;
+  max_absences_totales?: number;
   date_decision: string | null;
 }
 
@@ -77,6 +81,8 @@ const COPY: Record<
     statutConfirmed: string;
     statutProposed: string;
     statutRefused: string;
+    statutExonere: string;
+    statutPendingChef: string;
     footerLegal: string;
   }
 > = {
@@ -98,12 +104,14 @@ const COPY: Record<
     studentLabel: 'الطالب(ة)',
     matriculeLabel: 'رقم التسجيل',
     moduleLabel: 'المقياس',
-    absenceRateLabel: 'نسبة الغياب المسجّلة',
+    absenceRateLabel: 'سجل الغيابات المحتسب',
     decisionStatusLabel: 'حالة القرار',
     decisionDateLabel: 'تاريخ البتّ',
-    statutConfirmed: 'إقصاء مؤكّد (N2)',
-    statutProposed: 'قيد المراجعة (N1)',
-    statutRefused: 'مرفوض / مصحّح (N2)',
+    statutConfirmed: 'إقصاء مصادق عليه (N2)',
+    statutProposed: 'محال للعميد (N2)',
+    statutRefused: 'رفض المصادقة (N2)',
+    statutExonere: 'تبرير مقبول (N1)',
+    statutPendingChef: 'قيد نظر رئيس القسم (N1)',
     footerLegal: 'منصة إطار · جامعة باجي مختار - عنابة · التحقق التشفيري من الوثائق',
   },
   fr: {
@@ -126,12 +134,14 @@ const COPY: Record<
     studentLabel: 'Étudiant(e)',
     matriculeLabel: 'Matricule',
     moduleLabel: 'Module',
-    absenceRateLabel: 'Taux d’absence constaté',
+    absenceRateLabel: 'Compteurs d’absences',
     decisionStatusLabel: 'Statut de la décision',
     decisionDateLabel: 'Date de décision',
     statutConfirmed: 'EXCLUSION CONFIRMÉE (N2)',
-    statutProposed: 'EN COURS D’INSTRUCTION (N1)',
+    statutProposed: 'TRANSMIS AU DOYEN (N2)',
     statutRefused: 'PROPOSITION REFUSÉE (N2)',
+    statutExonere: 'RÉGULARISÉ (N1)',
+    statutPendingChef: 'EXAMEN CHEF DÉPT (N1)',
     footerLegal: 'Ittar · Université Badji Mokhtar – Annaba · Registre de vérification public',
   },
   en: {
@@ -154,12 +164,14 @@ const COPY: Record<
     studentLabel: 'Student',
     matriculeLabel: 'Matricule',
     moduleLabel: 'Module',
-    absenceRateLabel: 'Recorded Absence Rate',
+    absenceRateLabel: 'Absence Counters',
     decisionStatusLabel: 'Decision Status',
     decisionDateLabel: 'Decision Date',
     statutConfirmed: 'CONFIRMED EXCLUSION (N2)',
-    statutProposed: 'PENDING REVIEW (N1)',
+    statutProposed: 'WITH DEAN (N2)',
     statutRefused: 'PROPOSAL REFUSED (N2)',
+    statutExonere: 'CLEARED (N1)',
+    statutPendingChef: 'DEPT HEAD REVIEW (N1)',
     footerLegal: 'Ittar · Badji Mokhtar University – Annaba · Public Verification Registry',
   },
 };
@@ -213,6 +225,8 @@ function VerifyCodeContent() {
   function getDecisionStatusLabel(statut: string): string {
     if (statut === 'CONFIRMEE') return c.statutConfirmed;
     if (statut === 'REFUSEE') return c.statutRefused;
+    if (statut === 'EXONERE') return c.statutExonere;
+    if (statut === 'EN_ATTENTE_CHEF') return c.statutPendingChef;
     return c.statutProposed;
   }
 
@@ -329,11 +343,15 @@ function VerifyCodeContent() {
 
                 <div className="rounded-2xl border border-[#E5E5EA] bg-[#FBFBFD] p-4">
                   <div className="flex items-center gap-1.5 text-xs font-medium text-[#6E6E73]">
-                    <Percent className="h-3.5 w-3.5 text-[#DC220B]" />
+                    <UserX className="h-3.5 w-3.5 text-[#DC220B]" />
                     <span>{c.absenceRateLabel}</span>
                   </div>
-                  <div className="mt-1.5 font-mono text-xl font-bold text-[#DC220B]">
-                    {decision.taux_absence_pct}%
+                  <div className="mt-1.5 font-mono text-base font-bold text-[#DC220B]">
+                    {decision.nb_absences_non_justifiees ?? 0}/{decision.max_absences_non_justifiees ?? 3} NJ
+                  </div>
+                  <div className="mt-0.5 font-mono text-xs text-[#6E6E73]">
+                    {decision.nb_absences_totales ?? decision.nb_absences_non_justifiees ?? 0}/
+                    {decision.max_absences_totales ?? 5} ({decision.nb_absences_justifiees ?? 0} just.)
                   </div>
                 </div>
 

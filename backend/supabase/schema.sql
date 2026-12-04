@@ -103,9 +103,11 @@ BEGIN
     WHERE t.typname = 'exclusion_statut_enum' AND n.nspname = 'public'
   ) THEN
     CREATE TYPE exclusion_statut_enum AS ENUM (
+      'EN_ATTENTE_CHEF',
       'PROPOSEE',
       'CONFIRMEE',
-      'REFUSEE'
+      'REFUSEE',
+      'EXONERE'
     );
   END IF;
 END
@@ -219,6 +221,8 @@ CREATE TABLE IF NOT EXISTS modules (
   niveau VARCHAR(30) DEFAULT 'L3',
   semestre VARCHAR(20) NOT NULL DEFAULT 'S5',
   seuil_absence_pct INTEGER NOT NULL DEFAULT 20 CHECK (seuil_absence_pct >= 0 AND seuil_absence_pct <= 100),
+  max_absences_non_justifiees INTEGER NOT NULL DEFAULT 3 CHECK (max_absences_non_justifiees >= 1),
+  max_absences_totales INTEGER NOT NULL DEFAULT 5 CHECK (max_absences_totales >= 1),
   has_cm BOOLEAN NOT NULL DEFAULT TRUE,
   has_td BOOLEAN NOT NULL DEFAULT TRUE,
   has_tp BOOLEAN NOT NULL DEFAULT FALSE,
@@ -237,6 +241,8 @@ ALTER TABLE modules ADD COLUMN IF NOT EXISTS has_tp BOOLEAN NOT NULL DEFAULT FAL
 ALTER TABLE modules ADD COLUMN IF NOT EXISTS volume_cm INTEGER NOT NULL DEFAULT 21;
 ALTER TABLE modules ADD COLUMN IF NOT EXISTS volume_td INTEGER NOT NULL DEFAULT 21;
 ALTER TABLE modules ADD COLUMN IF NOT EXISTS volume_tp INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE modules ADD COLUMN IF NOT EXISTS max_absences_non_justifiees INTEGER NOT NULL DEFAULT 3;
+ALTER TABLE modules ADD COLUMN IF NOT EXISTS max_absences_totales INTEGER NOT NULL DEFAULT 5;
 
 -- (6b) module_enseignants (qualified instructors per module)
 CREATE TABLE IF NOT EXISTS module_enseignants (
@@ -423,10 +429,13 @@ CREATE TABLE IF NOT EXISTS decisions_exclusion (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   etudiant_id UUID NOT NULL REFERENCES utilisateurs(id) ON DELETE CASCADE,
   module_id UUID NOT NULL REFERENCES modules(id) ON DELETE CASCADE,
-  taux_absence_pct NUMERIC(5, 2) NOT NULL CHECK (taux_absence_pct >= 0 AND taux_absence_pct <= 100),
+  taux_absence_pct NUMERIC(5, 2) DEFAULT 0 CHECK (taux_absence_pct >= 0 AND taux_absence_pct <= 100),
   nb_absences_non_justifiees INTEGER NOT NULL DEFAULT 0,
+  nb_absences_justifiees INTEGER NOT NULL DEFAULT 0,
+  nb_absences_totales INTEGER NOT NULL DEFAULT 0,
   nb_total_seances INTEGER NOT NULL DEFAULT 0,
-  statut exclusion_statut_enum NOT NULL DEFAULT 'PROPOSEE',
+  motif_depassement VARCHAR(40),
+  statut exclusion_statut_enum NOT NULL DEFAULT 'EN_ATTENTE_CHEF',
   proposee_par UUID REFERENCES utilisateurs(id) ON DELETE SET NULL,
   validee_par UUID REFERENCES utilisateurs(id) ON DELETE SET NULL,
   motif TEXT,

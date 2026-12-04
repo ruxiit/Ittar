@@ -24,8 +24,8 @@ export const ROLE_ALLOWED_TABS: Record<CanonicalRole, PortalTabId[]> = {
   A2_ENSEIGNANT: ['timetable', 'attendance', 'resources'],
   A1_ETUDIANT: ['timetable', 'attendance', 'resources', 'progres'],
   A3_ATS: ['timetable'],
-  N2_DOYEN: ['audit', 'progres', 'timetable'],
-  N3_RECTORAT: ['audit', 'progres', 'timetable'],
+  N2_DOYEN: ['audit', 'attendance', 'progres', 'timetable'],
+  N3_RECTORAT: ['audit', 'attendance', 'progres', 'timetable'],
 };
 
 interface LocalizedText {
@@ -241,6 +241,10 @@ export const ROLE_SIDEBAR_CONFIG: Record<CanonicalRole, RoleTheme> = {
         label: { ar: 'اعتماد الإقصاءات', fr: 'Validation Exclusions', en: 'Exclusion Approvals' },
         desc: { ar: 'التصديق وتوقيع PDF برمز QR', fr: 'Approbation & QR PDF', en: 'Sign-off & QR PDF' },
       },
+      attendance: {
+        label: { ar: 'مراقبة المواظبة', fr: 'Suivi Assiduité', en: 'Attendance Oversight' },
+        desc: { ar: 'قراءة نسب الغياب وتقارير المداولات', fr: 'Consultation & exports jury', en: 'Read-only rates & reports' },
+      },
       progres: {
         label: { ar: 'مؤشرات PROGRES', fr: 'Données PROGRES', en: 'PROGRES Records' },
         desc: { ar: 'متابعة معدلات الطلبة', fr: 'Consultation certifiée', en: 'Read-only student records' },
@@ -276,6 +280,10 @@ export const ROLE_SIDEBAR_CONFIG: Record<CanonicalRole, RoleTheme> = {
       audit: {
         label: { ar: 'الرقابة والتدقيق', fr: 'Audit & Gouvernance', en: 'Audit & Compliance' },
         desc: { ar: 'سجل الأثر الكامل والإقصاءات', fr: 'Journal immuable & W3', en: 'Full immutable audit log' },
+      },
+      attendance: {
+        label: { ar: 'مؤشرات المواظبة', fr: 'Indicateurs Assiduité', en: 'Attendance Metrics' },
+        desc: { ar: 'معاينة نسب الغياب وتقارير الأفواج', fr: 'Consultation & exports', en: 'Read-only attendance stats' },
       },
       progres: {
         label: { ar: 'مؤشرات PROGRES', fr: 'Registre PROGRES', en: 'PROGRES Lookup' },

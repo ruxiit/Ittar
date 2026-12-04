@@ -48,6 +48,9 @@ async function seed(): Promise<void> {
   const hasSpecialiteCols =
     (await hasColumn('utilisateurs', 'specialite')) &&
     (await hasColumn('modules', 'specialite'));
+  const hasAbsenceLimitCols =
+    (await hasColumn('modules', 'max_absences_non_justifiees')) &&
+    (await hasColumn('modules', 'max_absences_totales'));
 
   if (!v2Enabled) {
     console.warn(
@@ -164,7 +167,13 @@ async function seed(): Promise<void> {
         credits: m.credits,
         coefficient: m.coefficient,
         semestre: m.semestre,
-        seuil_absence_pct: m.seuil_absence_pct,
+        seuil_absence_pct: m.seuil_absence_pct ?? 20,
+        ...(hasAbsenceLimitCols
+          ? {
+              max_absences_non_justifiees: m.max_absences_non_justifiees ?? 3,
+              max_absences_totales: m.max_absences_totales ?? 5,
+            }
+          : {}),
         departement_id: m.departement_id,
         responsable_id: m.responsable_id ?? m.enseignant_id ?? null,
         ...(v2Enabled
@@ -340,6 +349,7 @@ async function seed(): Promise<void> {
       data.sessions_qr.map((q) => ({
         id: q.id,
         seance_id: q.seance_id,
+        ...(v2Enabled ? { occurrence_id: q.occurrence_id ?? null } : {}),
         enseignant_id: q.enseignant_id,
         nonce_secret: q.nonce_secret,
         active: q.active,
@@ -357,6 +367,7 @@ async function seed(): Promise<void> {
       data.presences.map((p) => ({
         id: p.id,
         seance_id: p.seance_id,
+        ...(v2Enabled ? { occurrence_id: p.occurrence_id ?? null } : {}),
         etudiant_id: p.etudiant_id,
         statut: p.statut,
         mode: p.mode ?? 'WEB',

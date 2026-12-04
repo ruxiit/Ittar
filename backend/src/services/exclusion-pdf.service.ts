@@ -10,9 +10,11 @@ export interface ExclusionPdfData {
   etudiant_matricule: string | null;
   module_code: string;
   module_nom: string;
-  taux_absence_pct: number;
-  seuil_absence_pct: number;
   nb_absences_non_justifiees: number;
+  nb_absences_justifiees: number;
+  nb_absences_totales: number;
+  max_absences_non_justifiees: number;
+  max_absences_totales: number;
   nb_total_seances: number;
   motif: string | null;
   commentaire_decision: string | null;
@@ -39,11 +41,15 @@ function formatDateFr(iso: string | null | undefined): string {
 function formatStatutLabel(statut: DecisionExclusion['statut']): string {
   switch (statut) {
     case 'CONFIRMEE':
-      return 'CONFIRMEE (EXECUTOIRE)';
+      return 'CONFIRMEE (EXCLUSION EXECUTORIE)';
     case 'REFUSEE':
-      return 'REFUSEE (CLASSEMENT SANS SUITE)';
+      return 'REFUSEE PAR LE DOYEN';
+    case 'EXONERE':
+      return 'JUSTIFICATIFS ACCEPTES (CHEF DEPT)';
+    case 'EN_ATTENTE_CHEF':
+      return 'EN ATTENTE EXAMEN CHEF DE DEPARTEMENT';
     default:
-      return 'PROPOSEE (EN ATTENTE DE VALIDATION DOYEN)';
+      return 'TRANSMISE AU DOYEN (N2)';
   }
 }
 
@@ -168,25 +174,25 @@ export async function generateExclusionPdfBuffer(data: ExclusionPdfData): Promis
     doc.text(formatDateFr(data.date_proposition), col1X + 110, y + 94, { width: 135 });
 
     doc.fillColor(mutedSlate).font('Helvetica').fontSize(9.5);
-    doc.text("Taux d'absence :", col2X, y + 34);
-    doc.text('Absences non justifiées :', col2X, y + 54);
+    doc.text('Abs. non justifiées :', col2X, y + 34);
+    doc.text('Total absences :', col2X, y + 54);
     doc.text('Date de décision :', col2X, y + 94);
 
     doc.fillColor(accentColor).font('Helvetica-Bold').fontSize(9.5);
     doc.text(
-      `${data.taux_absence_pct}% (Seuil réglementaire : ${data.seuil_absence_pct}%)`,
-      col2X + 95,
+      `${data.nb_absences_non_justifiees} / ${data.max_absences_non_justifiees} max`,
+      col2X + 100,
       y + 34,
-      { width: 145 }
+      { width: 140 }
     );
     doc.fillColor(darkSlate);
     doc.text(
-      `${data.nb_absences_non_justifiees} / ${data.nb_total_seances} séances`,
-      col2X + 115,
+      `${data.nb_absences_totales} / ${data.max_absences_totales} (${data.nb_absences_justifiees} justifiées)`,
+      col2X + 100,
       y + 54,
-      { width: 125 }
+      { width: 140 }
     );
-    doc.text(formatDateFr(data.date_decision), col2X + 95, y + 94, { width: 145 });
+    doc.text(formatDateFr(data.date_decision), col2X + 100, y + 94, { width: 140 });
 
     // Section 2: N1 Avis Motivé & N2 Décision
     y = 334;

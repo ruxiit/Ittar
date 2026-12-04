@@ -5,83 +5,48 @@ import { supabaseAdmin } from '../../config/supabase.js';
 import store, { ROLES, findRoomByCode, isSupabaseActive } from '../data/store.js';
 import { authenticateJWT, requireRole } from '../middleware/auth.middleware.js';
 import { logAudit } from '../services/audit.service.js';
-import { generateNonceSecret, generateRotatingToken } from '../services/qr.service.js';
+import {
+  clearGraceSecrets,
+  generateNonceSecret,
+  generateRotatingToken,
+} from '../services/qr.service.js';
 import { isSeancePublished } from '../services/timetable-scope.service.js';
 import type { Seance, SessionQR } from '../types/domain.js';
+import {
+  finalizeSeanceAbsences,
+  findActiveSessionQR,
+  findSeance,
+  getSeanceLiveCheckedIn,
+  resolveTargetOccurrenceId,
+  setSeanceQrActif,
+} from './presences.routes.js';
 
 const router = Router();
 
-async function findSeanceById(seanceId: string): Promise<Seance | null> {
-  if (isSupabaseActive() && supabaseAdmin) {
-    try {
-      const { data, error } = await supabaseAdmin
-        .from('seances')
-        .select('*')
-        .eq('id', seanceId)
-        .maybeSingle();
-
-      if (!error && data) {
-        return data as Seance;
-      }
-    } catch (err) {
-      console.warn('[QR] Supabase findSeanceById fallback to memory:', err);
-    }
-  }
-
-  return store.seances.find((s) => s.id === seanceId) ?? null;
-}
-
-async function findActiveSessionQR(seanceId: string): Promise<SessionQR | null> {
-  const nowMs = Date.now();
-
-  if (isSupabaseActive() && supabaseAdmin) {
-    try {
-      const { data, error } = await supabaseAdmin
-        .from('sessions_qr')
-        .select('*')
-        .eq('seance_id', seanceId)
-        .eq('active', true)
-        .order('demarre_a', { ascending: false })
-        .limit(1)
-        .maybeSingle();
-
-      if (!error && data) {
-        const session = data as SessionQR;
-        if (new Date(session.expire_a).getTime() > nowMs) {
-          return session;
-        }
-      }
-    } catch (err) {
-      console.warn('[QR] Supabase findActiveSessionQR fallback to memory:', err);
-    }
-  }
-
-  const activeSessions = store.sessions_qr
-    .filter((s) => s.seance_id === seanceId && s.active && new Date(s.expire_a).getTime() > nowMs)
-    .sort((a, b) => new Date(b.demarre_a).getTime() - new Date(a.demarre_a).getTime());
-
-  return activeSessions[0] ?? null;
-}
-
-async function buildQrResponse(seanceId: string, session: SessionQR) {
-  const rotatingToken = generateRotatingToken(seanceId, session.nonce_secret);
+async function buildQrResponse(seance: Seance, session: SessionQR) {
+  const rotatingToken = generateRotatingToken(seance.id, session.nonce_secret);
   const qrPayload = JSON.stringify({
-    seanceId,
+    seanceId: seance.id,
     token: rotatingToken.token,
   });
   const qrDataUrl = await QRCode.toDataURL(qrPayload, {
-    width: 280,
+    width: 300,
     margin: 2,
     errorCorrectionLevel: 'M',
   });
+
+  const live = await getSeanceLiveCheckedIn(seance, session.occurrence_id ?? null);
 
   return {
     session,
     qr: {
       ...rotatingToken,
-      seanceId,
+      seanceId: seance.id,
       qrDataUrl,
     },
+    occurrence_id: session.occurrence_id ?? null,
+    checkedInStudents: live.checkedInStudents,
+    totalEnrolled: live.totalEnrolled,
   };
 }
 
@@ -96,7 +61,7 @@ router.post(
   async (req: Request<{ id: string }>, res: Response, next: NextFunction) => {
     try {
       const seanceId = req.params.id;
-      const seance = await findSeanceById(seanceId);
+      const seance = await findSeance(seanceId);
       if (!seance) {
         return res.status(404).json({
           error: `Séance '${seanceId}' introuvable`,
@@ -111,9 +76,8 @@ router.post(
 
       if (!isSeancePublished(seance)) {
         return res.status(403).json({
-          error: seance.archivee
-            ? 'Impossible de démarrer un QR Code : cette séance appartient à une version archivée'
-            : seance.statut === 'ANNULEE'
+          error:
+            seance.statut === 'ANNULEE'
               ? 'Impossible de démarrer un QR Code sur une séance annulée'
               : "Impossible de démarrer un QR Code : la séance est en brouillon (EDT non publié)",
         });
@@ -127,6 +91,12 @@ router.post(
         });
       }
 
+      const requestedOccId =
+        typeof (req.body as { occurrence_id?: unknown })?.occurrence_id === 'string'
+          ? String((req.body as { occurrence_id?: string }).occurrence_id).trim()
+          : null;
+      const occurrenceId = await resolveTargetOccurrenceId(seanceId, requestedOccId);
+
       const nowIso = new Date().toISOString();
       const expireIso = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
 
@@ -135,12 +105,14 @@ router.post(
         if (existing.seance_id === seanceId && existing.active) {
           existing.active = false;
           existing.cloture_a = nowIso;
+          clearGraceSecrets(existing.id);
         }
       }
 
       const newSession: SessionQR = {
         id: crypto.randomUUID(),
         seance_id: seanceId,
+        occurrence_id: occurrenceId,
         enseignant_id: req.user!.id,
         nonce_secret: generateNonceSecret(),
         active: true,
@@ -163,6 +135,7 @@ router.post(
             .insert({
               id: newSession.id,
               seance_id: newSession.seance_id,
+              occurrence_id: newSession.occurrence_id,
               enseignant_id: newSession.enseignant_id,
               nonce_secret: newSession.nonce_secret,
               active: newSession.active,
@@ -182,12 +155,7 @@ router.post(
       }
 
       store.sessions_qr.push(newSession);
-
-      // Update in-memory seance flag
-      const memSeance = store.seances.find((s) => s.id === seanceId);
-      if (memSeance) {
-        memSeance.qr_actif = true;
-      }
+      await setSeanceQrActif(seanceId, true);
       seance.qr_actif = true;
 
       await logAudit({
@@ -197,12 +165,13 @@ router.post(
         acteurId: req.user!.id,
         details: {
           seance_id: seanceId,
+          occurrence_id: occurrenceId,
           module_id: seance.module_id,
           groupe_id: seance.groupe_id,
         },
       });
 
-      const payload = await buildQrResponse(seanceId, newSession);
+      const payload = await buildQrResponse(seance, newSession);
       return res.status(200).json(payload);
     } catch (err) {
       return next(err);
@@ -212,7 +181,7 @@ router.post(
 
 /**
  * GET /api/seances/:id/qr/current
- * Returns the current 20-second rotating HMAC QR token for an active session (Teacher A2 only).
+ * Returns the current rotating HMAC QR token and live checked-in student list (Teacher A2 only).
  */
 router.get(
   '/:id/qr/current',
@@ -221,7 +190,7 @@ router.get(
   async (req: Request<{ id: string }>, res: Response, next: NextFunction) => {
     try {
       const seanceId = req.params.id;
-      const seance = await findSeanceById(seanceId);
+      const seance = await findSeance(seanceId);
       if (!seance) {
         return res.status(404).json({
           error: `Séance '${seanceId}' introuvable`,
@@ -241,7 +210,7 @@ router.get(
         });
       }
 
-      const payload = await buildQrResponse(seanceId, activeSession);
+      const payload = await buildQrResponse(seance, activeSession);
       return res.status(200).json(payload);
     } catch (err) {
       return next(err);
@@ -252,6 +221,7 @@ router.get(
 /**
  * POST /api/seances/:id/qr/stop
  * Stops the active QR session for a seance (Teacher A2 only).
+ * Optionally finalizes unmarked students as ABSENT when `finalizeAbsences: true`.
  */
 router.post(
   '/:id/qr/stop',
@@ -260,7 +230,7 @@ router.post(
   async (req: Request<{ id: string }>, res: Response, next: NextFunction) => {
     try {
       const seanceId = req.params.id;
-      const seance = await findSeanceById(seanceId);
+      const seance = await findSeance(seanceId);
       if (!seance) {
         return res.status(404).json({
           error: `Séance '${seanceId}' introuvable`,
@@ -273,14 +243,28 @@ router.post(
         });
       }
 
+      const body = (req.body ?? {}) as {
+        finalizeAbsences?: unknown;
+        occurrence_id?: unknown;
+      };
+      const finalizeAbsences = body.finalizeAbsences === true;
+      const requestedOccId =
+        typeof body.occurrence_id === 'string' ? body.occurrence_id.trim() : null;
+
+      const activeSession = await findActiveSessionQR(seanceId);
+      const occurrenceId =
+        activeSession?.occurrence_id ??
+        (await resolveTargetOccurrenceId(seanceId, requestedOccId));
+
       const nowIso = new Date().toISOString();
-      let stoppedSessionId: string | null = null;
+      let stoppedSessionId: string | null = activeSession?.id ?? null;
 
       for (const session of store.sessions_qr) {
         if (session.seance_id === seanceId && session.active) {
           session.active = false;
           session.cloture_a = nowIso;
           stoppedSessionId = session.id;
+          clearGraceSecrets(session.id);
         }
       }
 
@@ -293,19 +277,28 @@ router.post(
             .eq('active', true)
             .select('id');
 
-          if (Array.isArray(data) && data.length > 0 && !stoppedSessionId) {
-            stoppedSessionId = (data[0] as { id: string }).id;
+          if (Array.isArray(data) && data.length > 0) {
+            for (const row of data as Array<{ id: string }>) {
+              clearGraceSecrets(row.id);
+              if (!stoppedSessionId) stoppedSessionId = row.id;
+            }
           }
         } catch (err) {
           console.warn('[QR] Supabase stop session fallback to memory:', err);
         }
       }
 
-      const memSeance = store.seances.find((s) => s.id === seanceId);
-      if (memSeance) {
-        memSeance.qr_actif = false;
-      }
+      await setSeanceQrActif(seanceId, false);
       seance.qr_actif = false;
+
+      let finalizationSummary = null;
+      if (finalizeAbsences) {
+        finalizationSummary = await finalizeSeanceAbsences({
+          seance,
+          occurrenceId,
+          actorId: req.user!.id,
+        });
+      }
 
       await logAudit({
         entiteType: 'SESSION_QR',
@@ -314,11 +307,16 @@ router.post(
         acteurId: req.user!.id,
         details: {
           seance_id: seanceId,
+          occurrence_id: occurrenceId,
           cloture_a: nowIso,
+          finalized_absences: finalizeAbsences,
         },
       });
 
-      return res.status(200).json({ stopped: true });
+      return res.status(200).json({
+        stopped: true,
+        finalized: finalizationSummary,
+      });
     } catch (err) {
       return next(err);
     }

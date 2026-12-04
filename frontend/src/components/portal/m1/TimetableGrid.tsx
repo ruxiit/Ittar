@@ -26,6 +26,7 @@ interface TimetableGridProps {
   onCellAdd: (day: string, slot: string) => void;
   onCancelSeance: (seanceId: string) => void;
   onRequestRattrapage?: (seance: SeanceItem) => void;
+  onOpenAttendance?: (seance: SeanceItem) => void;
   onMoveSeance?: (seanceId: string, day: string, slot: string) => void;
   onSwapSeances?: (sourceId: string, targetId: string) => void;
   onSeanceUpdated?: (updated: SeanceItem, warning?: string | null) => void;
@@ -96,6 +97,7 @@ export function TimetableGrid({
   onCellAdd,
   onCancelSeance,
   onRequestRattrapage,
+  onOpenAttendance,
   onMoveSeance,
   onSwapSeances,
   onSeanceUpdated,
@@ -238,10 +240,10 @@ export function TimetableGrid({
             setExpanded({ kind: 'seance', item: s });
           }
         }}
-        className={`group relative flex flex-col justify-between rounded-xl border px-2.5 py-2 transition-all ${
+        className={`group relative flex min-w-0 max-w-full flex-col justify-between rounded-xl border px-2.5 py-2 transition-all print:overflow-hidden ${
           isCm
             ? 'flex-1 print:rounded-md print:px-1.5 print:py-1 print:shadow-none'
-            : 'print:flex-row print:items-center print:gap-1 print:rounded-md print:px-1 print:py-[2px] print:shadow-none'
+            : 'print:flex-row print:items-start print:gap-1 print:rounded-md print:px-1.5 print:py-[3px] print:shadow-none'
         } ${
           editable && !isMaintenanceDisabled ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
         } ${
@@ -308,8 +310,8 @@ export function TimetableGrid({
         </div>
 
         {!isCm ? (
-          <div className="hidden w-full min-w-0 items-center gap-1 text-[8px] leading-tight print:flex">
-            <span className={`shrink-0 rounded px-1 py-[1px] text-[7px] font-bold leading-none ${style.pill}`}>
+          <div className="hidden w-full min-w-0 flex-wrap items-center gap-x-1 gap-y-[2px] text-[7.5px] leading-[1.25] print:flex">
+            <span className={`shrink-0 rounded px-1 py-[1px] text-[6.5px] font-bold leading-none ${style.pill}`}>
               {typeKey}
             </span>
             {groupLabel && (
@@ -317,16 +319,18 @@ export function TimetableGrid({
                 {groupLabel}
               </span>
             )}
-            <span className="min-w-0 flex-1 truncate font-semibold text-[#1D1D1F]">
-              {s.module_code ?? s.module_nom}
-            </span>
+            {(s.module_code || s.module_nom) && (
+              <span className="shrink-0 font-mono text-[7px] font-semibold text-[#3F3F46]">
+                {s.module_code ?? s.module_nom}
+              </span>
+            )}
             {shortTeacher && (
-              <span className="max-w-[46px] shrink-0 truncate text-[7px] text-[#52525B]">
+              <span className="min-w-0 max-w-full break-words font-medium text-[#52525B]">
                 {shortTeacher}
               </span>
             )}
             <span
-              className={`shrink-0 font-mono text-[7.5px] font-bold ${
+              className={`shrink-0 whitespace-nowrap font-mono text-[7px] font-bold ${
                 isMaintenanceDisabled ? 'line-through text-[#B45309]' : 'text-[#1D1D1F]'
               }`}
             >
@@ -334,9 +338,9 @@ export function TimetableGrid({
             </span>
           </div>
         ) : (
-          <div className="hidden w-full min-w-0 flex-col gap-0.5 text-[8.5px] leading-tight print:flex">
-            <div className="flex items-center justify-between gap-1">
-              <span className={`shrink-0 rounded px-1 py-[1px] text-[7px] font-bold leading-none ${style.pill}`}>
+          <div className="hidden w-full min-w-0 flex-col gap-0.5 text-[8px] leading-tight print:flex">
+            <div className="flex flex-wrap items-center justify-between gap-1">
+              <span className={`shrink-0 rounded px-1 py-[1px] text-[6.5px] font-bold leading-none ${style.pill}`}>
                 {typeLabel}
               </span>
               {s.module_code && s.module_nom && (
@@ -348,10 +352,10 @@ export function TimetableGrid({
             <div className="whitespace-normal break-words font-bold leading-[1.2] text-[#1D1D1F]">
               {s.module_nom ?? s.module_code}
             </div>
-            <div className="flex items-center justify-between gap-1 text-[7.5px] text-[#52525B]">
-              <span className="truncate">{s.enseignant_nom}</span>
+            <div className="flex flex-wrap items-center justify-between gap-x-1 gap-y-[1px] text-[7.5px] text-[#52525B]">
+              <span className="min-w-0 break-words">{s.enseignant_nom}</span>
               <span
-                className={`shrink-0 font-mono font-bold ${
+                className={`shrink-0 whitespace-nowrap font-mono font-bold ${
                   isMaintenanceDisabled ? 'line-through text-[#B45309]' : 'text-[#1D1D1F]'
                 }`}
               >
@@ -513,16 +517,16 @@ export function TimetableGrid({
 
       {/* Desktop & Print Matrix (Rows: Saturday -> Thursday, Columns: Time Slots) */}
       <div className="hidden overflow-x-auto rounded-3xl border border-[#E5E5EA] bg-white sm:block print:block print:overflow-visible print:rounded-lg print:border-[#D1D5DB]">
-        <table className="w-full border-collapse text-start print:table-fixed print:text-[9px]">
+        <table className="w-full border-collapse text-start print:table-auto print:text-[9px]">
           <thead>
             <tr className="border-b border-[#E5E5EA] bg-[#FBFBFD]">
-              <th className="w-28 px-3 py-3 text-start text-xs font-bold text-[#6E6E73] print:w-[68px] print:px-1.5 print:py-1 print:text-[9.5px]">
+              <th className="w-28 px-3 py-3 text-start text-xs font-bold text-[#6E6E73] print:w-auto print:whitespace-nowrap print:px-1.5 print:py-1 print:text-[9px]">
                 {labels.colDay}
               </th>
               {slots.map((slot) => (
                 <th
                   key={slot}
-                  className="min-w-[140px] border-s border-[#F0F0F5] px-2.5 py-3 text-center font-mono text-[11px] font-bold text-[#1D1D1F] print:min-w-0 print:border-[#D1D5DB] print:px-1 print:py-1 print:text-[9px]"
+                  className="min-w-[140px] border-s border-[#F0F0F5] px-2.5 py-3 text-center font-mono text-[11px] font-bold text-[#1D1D1F] print:min-w-0 print:border-[#D1D5DB] print:px-1 print:py-1 print:text-[8.5px]"
                 >
                   {slot}
                 </th>
@@ -532,7 +536,7 @@ export function TimetableGrid({
           <tbody className="divide-y divide-[#F0F0F5] print:divide-[#D1D5DB]">
             {WORKING_DAYS.map((day, dayIdx) => (
               <tr key={day} className="align-top print:break-inside-avoid">
-                <th className="bg-[#FBFBFD] px-3 py-3 text-start text-xs font-bold text-[#1D1D1F] print:px-1.5 print:py-1 print:text-[9.5px]">
+                <th className="bg-[#FBFBFD] px-3 py-3 text-start text-xs font-bold text-[#1D1D1F] print:whitespace-nowrap print:px-1.5 print:py-1 print:text-[9px]">
                   {labels.days[day] ?? day}
                 </th>
                 {slots.map((slot, slotIdx) => {
@@ -588,14 +592,14 @@ export function TimetableGrid({
                         onKeyDown={(e) =>
                           handleCellKeyDown(e, dayIdx, slotIdx, day, slot, canAdd)
                         }
-                        className={`group/cell flex h-full min-h-[84px] flex-col justify-between gap-1.5 rounded-2xl p-1 outline-none transition-colors focus:ring-2 focus:ring-[#00752E]/40 print:min-h-[48px] print:gap-0.5 print:rounded-none print:p-0.5 ${
+                        className={`group/cell flex h-full min-h-[84px] min-w-0 flex-col justify-between gap-1.5 rounded-2xl p-1 outline-none transition-colors focus:ring-2 focus:ring-[#00752E]/40 print:min-h-[44px] print:w-full print:min-w-0 print:gap-0.5 print:rounded-none print:p-0.5 ${
                           isCellDropActive
                             ? 'bg-[#EAF6EE]/70 ring-2 ring-dashed ring-[#00752E]/60'
                             : ''
                         }`}
                       >
                         {(items.length > 0 || pendingItems.length > 0) && (
-                          <div className={`flex flex-col gap-1.5 print:gap-0.5 ${hasCm ? 'flex-1' : ''}`}>
+                          <div className={`flex min-w-0 flex-col gap-1.5 print:w-full print:min-w-0 print:gap-0.5 ${hasCm ? 'flex-1' : ''}`}>
                             {items.map(renderSeanceChip)}
                             {pendingItems.map(renderPendingRattrapageCard)}
                           </div>
@@ -643,6 +647,7 @@ export function TimetableGrid({
             onClose={() => setExpanded(null)}
             onCancelSeance={onCancelSeance}
             onRequestRattrapage={onRequestRattrapage}
+            onOpenAttendance={onOpenAttendance}
             onUpdated={(updated, warning) => {
               setExpanded({ kind: 'seance', item: updated });
               onSeanceUpdated?.(updated, warning);

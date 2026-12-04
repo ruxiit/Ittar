@@ -42,3 +42,6 @@ DROP INDEX IF EXISTS uq_seance_section_cm_slot;
 CREATE UNIQUE INDEX IF NOT EXISTS uq_seance_section_cm_slot
   ON seances (jour_semaine, creneau_horaire, section_id)
   WHERE statut IN ('PUBLIEE', 'RATTRAPAGE') AND archivee = FALSE AND type = 'CM' AND section_id IS NOT NULL;
+
+-- 5. Reload PostgREST schema cache so Supabase API recognizes the new columns immediately
+NOTIFY pgrst, 'reload schema';

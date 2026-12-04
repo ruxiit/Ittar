@@ -33,7 +33,13 @@ const LABELS: Record<Lang, { title: string; empty: string; markRead: string }> =
 function resolveTabFromLink(link?: string | null): PortalTabId | null {
   if (!link) return null;
   if (link.includes('timetable') || link.includes('/edt')) return 'timetable';
-  if (link.includes('attendance') || link.includes('/presences')) return 'attendance';
+  if (
+    link.includes('attendance') ||
+    link.includes('/presences') ||
+    link.includes('/justificatifs')
+  ) {
+    return 'attendance';
+  }
   if (link.includes('audit') || link.includes('/exclusions')) return 'audit';
   if (link.includes('resources')) return 'resources';
   if (link.includes('progres')) return 'progres';

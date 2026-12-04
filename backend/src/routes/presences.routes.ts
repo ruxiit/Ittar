@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { Router, type NextFunction, type Request, type Response } from 'express';
+import config from '../../config/index.js';
 import { supabaseAdmin } from '../../config/supabase.js';
 import store, {
   ROLES,
@@ -10,23 +11,38 @@ import store, {
   isSupabaseActive,
 } from '../data/store.js';
 import { authenticateJWT, requireRole } from '../middleware/auth.middleware.js';
+import { generateGroupAttendanceReportPdf } from '../services/attendance-pdf.service.js';
 import { logAudit } from '../services/audit.service.js';
-import { verifyRotatingToken } from '../services/qr.service.js';
 import {
+  clearGraceSecrets,
+  generateNonceSecret,
+  registerGraceSecret,
+  verifySessionTokenWithGrace,
+} from '../services/qr.service.js';
+import {
+  getSeanceRecipientStudentIds,
   isSeancePublished,
   isStudentInSeanceSync,
 } from '../services/timetable-scope.service.js';
 import type {
+  DecisionExclusion,
+  Departement,
   Groupe,
+  InscriptionEtudiant,
   Module,
   Notification,
   Presence,
   Seance,
   SeanceOccurrence,
+  Section,
   SessionQR,
+  Utilisateur,
 } from '../types/domain.js';
 
 const router = Router();
+
+export const MAX_UNJUSTIFIED_ABSENCES = 3;
+export const MAX_TOTAL_ABSENCES = 5;
 
 export interface AbsenceStats {
   module_id: string;
@@ -36,9 +52,22 @@ export interface AbsenceStats {
   absentCount: number;
   presentCount: number;
   justifiedCount: number;
-  ratePct: number;
-  thresholdPct: number;
+  totalAbsencesCount: number;
+  maxUnjustified: number;
+  maxTotalAbsences: number;
+  unjustifiedReached: boolean;
+  totalAbsencesReached: boolean;
+  limitReason: 'UNJUSTIFIED_LIMIT' | 'TOTAL_LIMIT' | 'BOTH' | null;
   thresholdExceeded: boolean;
+}
+
+export interface LiveCheckedInStudent {
+  etudiant_id: string;
+  nom_complet: string;
+  matricule: string | null;
+  groupe_code: string | null;
+  horodatage: string;
+  mode: string;
 }
 
 const VALID_PRESENCE_STATUTS = new Set<Presence['statut']>([
@@ -47,7 +76,7 @@ const VALID_PRESENCE_STATUTS = new Set<Presence['statut']>([
   'JUSTIFIE',
 ]);
 
-async function loadModules(): Promise<Module[]> {
+export async function loadModules(): Promise<Module[]> {
   if (isSupabaseActive() && supabaseAdmin) {
     try {
       const { data, error } = await supabaseAdmin.from('modules').select('*');
@@ -61,7 +90,7 @@ async function loadModules(): Promise<Module[]> {
   return store.modules;
 }
 
-async function loadSeances(): Promise<Seance[]> {
+export async function loadSeances(): Promise<Seance[]> {
   if (isSupabaseActive() && supabaseAdmin) {
     try {
       const { data, error } = await supabaseAdmin.from('seances').select('*');
@@ -75,7 +104,7 @@ async function loadSeances(): Promise<Seance[]> {
   return store.seances;
 }
 
-async function loadPresences(): Promise<Presence[]> {
+export async function loadPresences(): Promise<Presence[]> {
   if (isSupabaseActive() && supabaseAdmin) {
     try {
       const { data, error } = await supabaseAdmin.from('presences').select('*');
@@ -89,7 +118,7 @@ async function loadPresences(): Promise<Presence[]> {
   return store.presences;
 }
 
-async function loadGroupes(): Promise<Groupe[]> {
+export async function loadGroupes(): Promise<Groupe[]> {
   if (isSupabaseActive() && supabaseAdmin) {
     try {
       const { data, error } = await supabaseAdmin.from('groupes').select('*');
@@ -103,7 +132,65 @@ async function loadGroupes(): Promise<Groupe[]> {
   return store.groupes;
 }
 
-async function loadOccurrences(): Promise<SeanceOccurrence[]> {
+export async function loadSections(): Promise<Section[]> {
+  if (isSupabaseActive() && supabaseAdmin) {
+    try {
+      const { data, error } = await supabaseAdmin.from('sections').select('*');
+      if (!error && Array.isArray(data) && data.length > 0) {
+        return data as Section[];
+      }
+    } catch (err) {
+      console.warn('[Presences] Supabase loadSections fallback to memory:', err);
+    }
+  }
+  return store.sections;
+}
+
+export async function loadUsers(): Promise<Utilisateur[]> {
+  if (isSupabaseActive() && supabaseAdmin) {
+    try {
+      const { data, error } = await supabaseAdmin
+        .from('utilisateurs')
+        .select('id, email, nom_complet, role, matricule, departement_id, faculte_id, actif');
+      if (!error && Array.isArray(data) && data.length > 0) {
+        return data as Utilisateur[];
+      }
+    } catch (err) {
+      console.warn('[Presences] Supabase loadUsers fallback to memory:', err);
+    }
+  }
+  return store.utilisateurs;
+}
+
+export async function loadDepartements(): Promise<Departement[]> {
+  if (isSupabaseActive() && supabaseAdmin) {
+    try {
+      const { data, error } = await supabaseAdmin.from('departements').select('*');
+      if (!error && Array.isArray(data) && data.length > 0) {
+        return data as Departement[];
+      }
+    } catch (err) {
+      console.warn('[Presences] Supabase loadDepartements fallback to memory:', err);
+    }
+  }
+  return store.departements;
+}
+
+export async function loadInscriptions(): Promise<InscriptionEtudiant[]> {
+  if (isSupabaseActive() && supabaseAdmin) {
+    try {
+      const { data, error } = await supabaseAdmin.from('inscriptions_etudiants').select('*');
+      if (!error && Array.isArray(data) && data.length > 0) {
+        return data as InscriptionEtudiant[];
+      }
+    } catch (err) {
+      console.warn('[Presences] Supabase loadInscriptions fallback to memory:', err);
+    }
+  }
+  return store.etudiant_groupes;
+}
+
+export async function loadOccurrences(): Promise<SeanceOccurrence[]> {
   if (isSupabaseActive() && supabaseAdmin) {
     try {
       const { data, error } = await supabaseAdmin.from('seance_occurrences').select('*');
@@ -117,7 +204,7 @@ async function loadOccurrences(): Promise<SeanceOccurrence[]> {
   return store.seance_occurrences;
 }
 
-async function findSeance(seanceId: string): Promise<Seance | null> {
+export async function findSeance(seanceId: string): Promise<Seance | null> {
   if (isSupabaseActive() && supabaseAdmin) {
     try {
       const { data, error } = await supabaseAdmin
@@ -135,7 +222,7 @@ async function findSeance(seanceId: string): Promise<Seance | null> {
   return store.seances.find((s) => s.id === seanceId) ?? null;
 }
 
-async function findActiveSessionQR(seanceId: string): Promise<SessionQR | null> {
+export async function findActiveSessionQR(seanceId: string): Promise<SessionQR | null> {
   const nowMs = Date.now();
 
   if (isSupabaseActive() && supabaseAdmin) {
@@ -167,8 +254,80 @@ async function findActiveSessionQR(seanceId: string): Promise<SessionQR | null> 
   return candidates[0] ?? null;
 }
 
+export async function setSeanceQrActif(seanceId: string, qrActif: boolean): Promise<void> {
+  const memSeance = store.seances.find((s) => s.id === seanceId);
+  if (memSeance) {
+    memSeance.qr_actif = qrActif;
+  }
+
+  if (isSupabaseActive() && supabaseAdmin) {
+    try {
+      await supabaseAdmin
+        .from('seances')
+        .update({ qr_actif: qrActif })
+        .eq('id', seanceId);
+    } catch (err) {
+      console.warn('[Presences] Supabase setSeanceQrActif warning:', err);
+    }
+  }
+}
+
+/**
+ * Resolves the target occurrence_id for a seance:
+ * 1) Explicit valid occurrence_id if provided.
+ * 2) Active QR session's occurrence_id if set.
+ * 3) Today's or latest elapsed non-cancelled occurrence, or earliest upcoming.
+ */
+export async function resolveTargetOccurrenceId(
+  seanceId: string,
+  requestedOccurrenceId?: string | null
+): Promise<string | null> {
+  const occurrences = (await loadOccurrences())
+    .filter((o) => o.seance_id === seanceId && o.statut !== 'ANNULEE')
+    .sort((a, b) => a.date_seance.localeCompare(b.date_seance));
+
+  if (occurrences.length === 0) {
+    return null;
+  }
+
+  if (requestedOccurrenceId) {
+    const found = occurrences.find((o) => o.id === requestedOccurrenceId);
+    if (found) return found.id;
+  }
+
+  const activeQr = await findActiveSessionQR(seanceId);
+  if (activeQr?.occurrence_id) {
+    const found = occurrences.find((o) => o.id === activeQr.occurrence_id);
+    if (found) return found.id;
+  }
+
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const todayMatch = occurrences.find((o) => o.date_seance === todayIso);
+  if (todayMatch) return todayMatch.id;
+
+  const elapsed = occurrences.filter((o) => o.date_seance <= todayIso);
+  if (elapsed.length > 0) {
+    return elapsed[elapsed.length - 1].id;
+  }
+
+  return occurrences[0].id;
+}
+
+function presenceMatchesSlot(
+  presence: Presence,
+  seanceId: string,
+  occurrenceId?: string | null
+): boolean {
+  if (presence.seance_id !== seanceId) return false;
+  if (occurrenceId) {
+    return presence.occurrence_id === occurrenceId;
+  }
+  return !presence.occurrence_id;
+}
+
 export async function upsertPresenceRecord(params: {
   seance_id: string;
+  occurrence_id?: string | null;
   etudiant_id: string;
   statut: Presence['statut'];
   mode: 'WEB' | 'QR_CODE';
@@ -178,13 +337,16 @@ export async function upsertPresenceRecord(params: {
   remarque?: string | null;
 }): Promise<Presence> {
   const nowIso = new Date().toISOString();
+  const occId = params.occurrence_id ?? null;
+
   const existingMem = store.presences.find(
-    (p) => p.seance_id === params.seance_id && p.etudiant_id === params.etudiant_id
+    (p) => p.etudiant_id === params.etudiant_id && presenceMatchesSlot(p, params.seance_id, occId)
   );
 
   const record: Presence = {
     id: existingMem?.id ?? crypto.randomUUID(),
     seance_id: params.seance_id,
+    occurrence_id: occId,
     etudiant_id: params.etudiant_id,
     statut: params.statut,
     mode: params.mode,
@@ -199,12 +361,18 @@ export async function upsertPresenceRecord(params: {
 
   if (isSupabaseActive() && supabaseAdmin) {
     try {
-      const { data: existingSupa } = await supabaseAdmin
+      let existingQuery = supabaseAdmin
         .from('presences')
         .select('id')
-        .eq('seance_id', params.seance_id)
-        .eq('etudiant_id', params.etudiant_id)
-        .maybeSingle();
+        .eq('etudiant_id', params.etudiant_id);
+
+      if (occId) {
+        existingQuery = existingQuery.eq('occurrence_id', occId);
+      } else {
+        existingQuery = existingQuery.eq('seance_id', params.seance_id).is('occurrence_id', null);
+      }
+
+      const { data: existingSupa } = await existingQuery.maybeSingle();
 
       if (existingSupa && (existingSupa as { id: string }).id) {
         record.id = (existingSupa as { id: string }).id;
@@ -213,6 +381,7 @@ export async function upsertPresenceRecord(params: {
           .update({
             statut: record.statut,
             mode: record.mode,
+            occurrence_id: record.occurrence_id,
             session_qr_id: record.session_qr_id,
             horodatage: record.horodatage,
             marque_par: record.marque_par,
@@ -231,6 +400,7 @@ export async function upsertPresenceRecord(params: {
           .insert({
             id: record.id,
             seance_id: record.seance_id,
+            occurrence_id: record.occurrence_id,
             etudiant_id: record.etudiant_id,
             statut: record.statut,
             mode: record.mode,
@@ -258,6 +428,43 @@ export async function upsertPresenceRecord(params: {
 
   store.presences.push(record);
   return record;
+}
+
+export async function withdrawPresenceRecord(params: {
+  seance_id: string;
+  occurrence_id?: string | null;
+  etudiant_id: string;
+}): Promise<boolean> {
+  const occId = params.occurrence_id ?? null;
+  let removed = false;
+
+  const idx = store.presences.findIndex(
+    (p) => p.etudiant_id === params.etudiant_id && presenceMatchesSlot(p, params.seance_id, occId)
+  );
+  if (idx !== -1) {
+    store.presences.splice(idx, 1);
+    removed = true;
+  }
+
+  if (isSupabaseActive() && supabaseAdmin) {
+    try {
+      let delQuery = supabaseAdmin
+        .from('presences')
+        .delete()
+        .eq('etudiant_id', params.etudiant_id)
+        .eq('seance_id', params.seance_id);
+
+      delQuery = occId ? delQuery.eq('occurrence_id', occId) : delQuery.is('occurrence_id', null);
+      const { data, error } = await delQuery.select('id');
+      if (!error && Array.isArray(data) && data.length > 0) {
+        removed = true;
+      }
+    } catch (err) {
+      console.warn('[Presences] Supabase withdrawPresenceRecord warning:', err);
+    }
+  }
+
+  return removed;
 }
 
 export async function createNotification(params: {
@@ -294,6 +501,7 @@ export async function createNotification(params: {
           destinataire_id: entry.destinataire_id,
           titre: entry.titre,
           message: entry.message,
+          type: entry.type,
           severite: entry.severite,
           lue: false,
           lien_action: entry.lien_action,
@@ -315,29 +523,37 @@ export async function createNotification(params: {
 }
 
 /**
- * Computes absence statistics for a student in a specific module.
+ * Computes absence statistics for a student in a specific module under university regulations:
+ * - Referral triggered upon reaching 3 unjustified absences (ABSENT >= 3)
+ * - OR reaching 5 total absences (ABSENT + JUSTIFIE >= 5).
  */
 export async function computeModuleAbsenceStats(
   etudiantId: string,
-  moduleId: string
+  moduleId: string,
+  preloaded?: {
+    modulesList?: Module[];
+    seancesList?: Seance[];
+    presencesList?: Presence[];
+    groupIds?: string[];
+    groupesList?: Groupe[];
+  }
 ): Promise<AbsenceStats> {
-  const [modulesList, seancesList, presencesList, groupIds, groupesList, occurrencesList] =
-    await Promise.all([
-      loadModules(),
-      loadSeances(),
-      loadPresences(),
-      getUserGroupIds(etudiantId),
-      loadGroupes(),
-      loadOccurrences(),
-    ]);
+  const [modulesList, seancesList, presencesList, groupIds, groupesList] = await Promise.all([
+    preloaded?.modulesList ?? loadModules(),
+    preloaded?.seancesList ?? loadSeances(),
+    preloaded?.presencesList ?? loadPresences(),
+    preloaded?.groupIds ?? getUserGroupIds(etudiantId),
+    preloaded?.groupesList ?? loadGroupes(),
+  ]);
 
   const mod = modulesList.find((m) => m.id === moduleId);
   const moduleCode = mod?.code ?? 'MODULE';
   const moduleNom = mod?.nom ?? mod?.intitule ?? moduleCode;
-  const thresholdPct = mod?.seuil_absence_pct ?? 20;
+  const maxUnjustified = mod?.max_absences_non_justifiees ?? MAX_UNJUSTIFIED_ABSENCES;
+  const maxTotalAbsences = mod?.max_absences_totales ?? MAX_TOTAL_ABSENCES;
 
   const allModuleSeances = seancesList.filter(
-    (s) => s.module_id === moduleId && (s.statut === 'PUBLIEE' || s.statut === 'RATTRAPAGE')
+    (s) => s.module_id === moduleId && isSeancePublished(s)
   );
   const scopedSeances =
     groupIds.length > 0
@@ -345,7 +561,6 @@ export async function computeModuleAbsenceStats(
       : allModuleSeances;
 
   const moduleSeances = scopedSeances.length > 0 ? scopedSeances : allModuleSeances;
-  const activeModuleSeances = moduleSeances.filter((s) => !s.archivee);
   const scopedSeanceIds = new Set(moduleSeances.map((s) => s.id));
   const allModuleSeanceIds = new Set(allModuleSeances.map((s) => s.id));
 
@@ -353,26 +568,36 @@ export async function computeModuleAbsenceStats(
     (p) => p.etudiant_id === etudiantId && allModuleSeanceIds.has(p.seance_id)
   );
 
+  const calledSessionKeys = new Set<string>();
+  for (const p of presencesList) {
+    if (scopedSeanceIds.has(p.seance_id)) {
+      calledSessionKeys.add(p.occurrence_id ? `occ:${p.occurrence_id}` : `seance:${p.seance_id}`);
+    }
+  }
+
   const absentCount = studentModulePresences.filter((p) => p.statut === 'ABSENT').length;
   const presentCount = studentModulePresences.filter((p) => p.statut === 'PRESENT').length;
   const justifiedCount = studentModulePresences.filter((p) => p.statut === 'JUSTIFIE').length;
-
-  const todayIso = new Date().toISOString().slice(0, 10);
-  const elapsedOccurrences = occurrencesList.filter(
-    (o) =>
-      scopedSeanceIds.has(o.seance_id) &&
-      o.statut !== 'ANNULEE' &&
-      o.date_seance <= todayIso
-  );
+  const totalAbsencesCount = absentCount + justifiedCount;
 
   const totalSeances = Math.max(
-    elapsedOccurrences.length,
-    activeModuleSeances.length,
+    calledSessionKeys.size,
+    moduleSeances.length,
     studentModulePresences.length,
     1
   );
-  const ratePct = Number(((absentCount / totalSeances) * 100).toFixed(2));
-  const thresholdExceeded = ratePct > thresholdPct;
+
+  const unjustifiedReached = absentCount >= maxUnjustified;
+  const totalAbsencesReached = totalAbsencesCount >= maxTotalAbsences;
+  const thresholdExceeded = unjustifiedReached || totalAbsencesReached;
+  const limitReason: AbsenceStats['limitReason'] =
+    unjustifiedReached && totalAbsencesReached
+      ? 'BOTH'
+      : unjustifiedReached
+        ? 'UNJUSTIFIED_LIMIT'
+        : totalAbsencesReached
+          ? 'TOTAL_LIMIT'
+          : null;
 
   return {
     module_id: moduleId,
@@ -382,21 +607,292 @@ export async function computeModuleAbsenceStats(
     absentCount,
     presentCount,
     justifiedCount,
-    ratePct,
-    thresholdPct,
+    totalAbsencesCount,
+    maxUnjustified,
+    maxTotalAbsences,
+    unjustifiedReached,
+    totalAbsencesReached,
+    limitReason,
     thresholdExceeded,
   };
 }
 
+async function hasExistingUnreadThresholdAlert(
+  destinataireId: string,
+  etudiantId: string,
+  moduleId: string,
+  absentCount: number,
+  totalAbsencesCount: number
+): Promise<boolean> {
+  if (isSupabaseActive() && supabaseAdmin) {
+    try {
+      const { data, error } = await supabaseAdmin
+        .from('notifications')
+        .select('id, metadata, lue, severite')
+        .eq('destinataire_id', destinataireId)
+        .eq('severite', 'URGENT')
+        .eq('lue', false);
+
+      if (!error && Array.isArray(data)) {
+        const hit = data.some((row) => {
+          const meta = (row as { metadata?: Record<string, unknown> }).metadata;
+          return (
+            meta?.etudiant_id === etudiantId &&
+            meta?.module_id === moduleId &&
+            meta?.absent_count === absentCount &&
+            meta?.total_absences_count === totalAbsencesCount
+          );
+        });
+        if (hit) return true;
+      }
+    } catch {
+      // fall back to memory check
+    }
+  }
+
+  return store.notifications.some(
+    (n) =>
+      n.destinataire_id === destinataireId &&
+      n.severite === 'URGENT' &&
+      !n.lu &&
+      !n.lue &&
+      n.metadata?.etudiant_id === etudiantId &&
+      n.metadata?.module_id === moduleId &&
+      n.metadata?.absent_count === absentCount &&
+      n.metadata?.total_absences_count === totalAbsencesCount
+  );
+}
+
+async function loadAllModuleDecisionsForStudent(
+  etudiantId: string,
+  moduleId: string
+): Promise<DecisionExclusion[]> {
+  if (isSupabaseActive() && supabaseAdmin) {
+    try {
+      const { data, error } = await supabaseAdmin
+        .from('decisions_exclusion')
+        .select('*')
+        .eq('etudiant_id', etudiantId)
+        .eq('module_id', moduleId)
+        .order('date_proposition', { ascending: false });
+
+      if (!error && Array.isArray(data) && data.length > 0) {
+        return (data as DecisionExclusion[]).map((row) => {
+          const mem = store.decisions_exclusion.find((m) => m.id === row.id);
+          return mem ? { ...row, ...mem } : row;
+        });
+      }
+    } catch (err) {
+      console.warn('[Presences] Supabase load decisions fallback to memory:', err);
+    }
+  }
+  return store.decisions_exclusion
+    .filter((d) => d.etudiant_id === etudiantId && d.module_id === moduleId)
+    .sort((a, b) => Date.parse(b.date_proposition) - Date.parse(a.date_proposition));
+}
+
+function buildReferralMotif(stats: AbsenceStats): string {
+  if (stats.limitReason === 'BOTH') {
+    return `Atteinte des deux seuils : ${stats.absentCount}/${stats.maxUnjustified} absences non justifiées et ${stats.totalAbsencesCount}/${stats.maxTotalAbsences} absences totales (dont ${stats.justifiedCount} justifiées) — Transmis au Chef de Département.`;
+  }
+  if (stats.limitReason === 'UNJUSTIFIED_LIMIT') {
+    return `Atteinte du seuil d'absences non justifiées (${stats.absentCount}/${stats.maxUnjustified}) — Transmis au Chef de Département.`;
+  }
+  return `Atteinte du plafond d'absences totales (${stats.totalAbsencesCount}/${stats.maxTotalAbsences}, dont ${stats.justifiedCount} justifiées et ${stats.absentCount} non justifiées) — Transmis au Chef de Département.`;
+}
+
+async function syncAutomaticChefReferral(
+  etudiantId: string,
+  moduleId: string,
+  stats: AbsenceStats
+): Promise<void> {
+  const existing = await loadAllModuleDecisionsForStudent(etudiantId, moduleId);
+  const nowIso = new Date().toISOString();
+
+  const pendingChef = existing.find((d) => d.statut === 'EN_ATTENTE_CHEF');
+
+  if (!stats.thresholdExceeded) {
+    // Student returned under limits (e.g. justification accepted or attendance corrected) -> clear pending Chef referral
+    if (pendingChef) {
+      pendingChef.statut = 'EXONERE';
+      pendingChef.nb_absences_non_justifiees = stats.absentCount;
+      pendingChef.nb_absences_justifiees = stats.justifiedCount;
+      pendingChef.nb_absences_totales = stats.totalAbsencesCount;
+      pendingChef.nb_total_seances = stats.totalSeances;
+      pendingChef.commentaire_decision =
+        'Régularisation automatique : compteurs redescendus sous le seuil réglementaire.';
+      pendingChef.date_decision = nowIso;
+      pendingChef.updated_at = nowIso;
+
+      const memDecision = store.decisions_exclusion.find((d) => d.id === pendingChef.id);
+      if (memDecision && memDecision !== pendingChef) {
+        Object.assign(memDecision, pendingChef);
+      }
+
+      if (isSupabaseActive() && supabaseAdmin) {
+        try {
+          await supabaseAdmin
+            .from('decisions_exclusion')
+            .update({
+              statut: 'EXONERE',
+              nb_absences_non_justifiees: stats.absentCount,
+              nb_absences_justifiees: stats.justifiedCount,
+              nb_absences_totales: stats.totalAbsencesCount,
+              nb_total_seances: stats.totalSeances,
+              commentaire_decision: pendingChef.commentaire_decision,
+              date_decision: nowIso,
+            })
+            .eq('id', pendingChef.id);
+        } catch (err) {
+          console.warn('[Presences] Supabase auto-clear referral fallback:', err);
+        }
+      }
+
+      await logAudit({
+        entiteType: 'DECISION_EXCLUSION',
+        entiteId: pendingChef.id,
+        action: 'AUTO_CLEAR_CHEF_REFERRAL',
+        acteurId: null,
+        details: {
+          etudiant_id: etudiantId,
+          module_id: moduleId,
+          absent_count: stats.absentCount,
+          total_absences_count: stats.totalAbsencesCount,
+        },
+      });
+    }
+    return;
+  }
+
+  // Already active in Chef/Dean pipeline -> update counters on EN_ATTENTE_CHEF without duplicating
+  const activeDecision = existing.find(
+    (d) => d.statut === 'EN_ATTENTE_CHEF' || d.statut === 'PROPOSEE' || d.statut === 'CONFIRMEE'
+  );
+  if (activeDecision) {
+    if (activeDecision.statut === 'EN_ATTENTE_CHEF') {
+      activeDecision.nb_absences_non_justifiees = stats.absentCount;
+      activeDecision.nb_absences_justifiees = stats.justifiedCount;
+      activeDecision.nb_absences_totales = stats.totalAbsencesCount;
+      activeDecision.nb_total_seances = stats.totalSeances;
+      activeDecision.motif_depassement = stats.limitReason;
+      activeDecision.motif = buildReferralMotif(stats);
+      activeDecision.updated_at = nowIso;
+
+      if (isSupabaseActive() && supabaseAdmin) {
+        try {
+          await supabaseAdmin
+            .from('decisions_exclusion')
+            .update({
+              nb_absences_non_justifiees: stats.absentCount,
+              nb_absences_justifiees: stats.justifiedCount,
+              nb_absences_totales: stats.totalAbsencesCount,
+              nb_total_seances: stats.totalSeances,
+              motif_depassement: stats.limitReason,
+              motif: activeDecision.motif,
+            })
+            .eq('id', activeDecision.id);
+        } catch {
+          // ignore if v4 columns not migrated yet
+        }
+      }
+    }
+    return;
+  }
+
+  // If previously EXONERE / REFUSEE, only re-refer if a NEW absence occurred beyond what was already reviewed
+  const lastResolved = existing.find((d) => d.statut === 'EXONERE' || d.statut === 'REFUSEE');
+  if (lastResolved) {
+    const prevUnjust = lastResolved.nb_absences_non_justifiees ?? 0;
+    const prevTotal =
+      lastResolved.nb_absences_totales ??
+      prevUnjust + (lastResolved.nb_absences_justifiees ?? 0);
+    if (stats.absentCount <= prevUnjust && stats.totalAbsencesCount <= prevTotal) {
+      return;
+    }
+  }
+
+  // Auto-create referral dossier for Chef de Département (N1)
+  const referral: DecisionExclusion = {
+    id: crypto.randomUUID(),
+    etudiant_id: etudiantId,
+    module_id: moduleId,
+    taux_absence_pct: 0,
+    nb_absences_non_justifiees: stats.absentCount,
+    nb_absences_justifiees: stats.justifiedCount,
+    nb_absences_totales: stats.totalAbsencesCount,
+    nb_total_seances: stats.totalSeances,
+    motif_depassement: stats.limitReason,
+    statut: 'EN_ATTENTE_CHEF',
+    proposee_par: null,
+    validee_par: null,
+    motif: buildReferralMotif(stats),
+    commentaire_decision: null,
+    pdf_verification_code: null,
+    progres_synced: false,
+    date_proposition: nowIso,
+    date_decision: null,
+    created_at: nowIso,
+    updated_at: nowIso,
+  };
+
+  if (isSupabaseActive() && supabaseAdmin) {
+    try {
+      const { data, error } = await supabaseAdmin
+        .from('decisions_exclusion')
+        .insert({
+          id: referral.id,
+          etudiant_id: referral.etudiant_id,
+          module_id: referral.module_id,
+          taux_absence_pct: 0,
+          nb_absences_non_justifiees: referral.nb_absences_non_justifiees,
+          nb_absences_justifiees: referral.nb_absences_justifiees,
+          nb_absences_totales: referral.nb_absences_totales,
+          nb_total_seances: referral.nb_total_seances,
+          motif_depassement: referral.motif_depassement,
+          statut: referral.statut,
+          motif: referral.motif,
+          date_proposition: referral.date_proposition,
+        })
+        .select('*')
+        .single();
+
+      if (!error && data) {
+        Object.assign(referral, data);
+      }
+    } catch (err) {
+      console.warn('[Presences] Supabase auto-referral insert fallback to memory:', err);
+    }
+  }
+
+  store.decisions_exclusion.push(referral);
+
+  await logAudit({
+    entiteType: 'DECISION_EXCLUSION',
+    entiteId: referral.id,
+    action: 'AUTO_REFER_CHEF_DEPT',
+    acteurId: null,
+    details: {
+      etudiant_id: etudiantId,
+      module_id: moduleId,
+      absent_count: stats.absentCount,
+      justified_count: stats.justifiedCount,
+      total_absences_count: stats.totalAbsencesCount,
+      limit_reason: stats.limitReason,
+    },
+  });
+}
+
 /**
- * Recalculates module absence rate for a student and creates URGENT alerts for both
- * the student and department N1 Chef(s) when the module threshold is exceeded.
+ * Recalculates module absence counters for a student, auto-refers to Chef de Département (N1)
+ * when >= 3 unjustified OR >= 5 total absences are reached, and issues URGENT alerts.
  */
 export async function recalculateModuleAbsenceAndAlert(
   etudiantId: string,
   moduleId: string
 ): Promise<AbsenceStats> {
   const stats = await computeModuleAbsenceStats(etudiantId, moduleId);
+
+  await syncAutomaticChefReferral(etudiantId, moduleId, stats);
 
   if (!stats.thresholdExceeded) {
     return stats;
@@ -407,49 +903,57 @@ export async function recalculateModuleAbsenceAndAlert(
   const studentName = student?.nom_complet ?? 'Étudiant';
   const chefUsers = await getChefDeptUsers(mod?.departement_id ?? student?.departement_id ?? null);
 
-  const hasDuplicateUnreadAlert = (destinataireId: string): boolean =>
-    store.notifications.some(
-      (n) =>
-        n.destinataire_id === destinataireId &&
-        n.severite === 'URGENT' &&
-        !n.lu &&
-        !n.lue &&
-        n.metadata?.etudiant_id === etudiantId &&
-        n.metadata?.module_id === moduleId &&
-        n.metadata?.rate_pct === stats.ratePct
-    );
+  const summaryText = `${stats.absentCount}/${stats.maxUnjustified} non justifiées · ${stats.totalAbsencesCount}/${stats.maxTotalAbsences} totales`;
 
-  if (!hasDuplicateUnreadAlert(etudiantId)) {
+  if (
+    !(await hasExistingUnreadThresholdAlert(
+      etudiantId,
+      etudiantId,
+      moduleId,
+      stats.absentCount,
+      stats.totalAbsencesCount
+    ))
+  ) {
     await createNotification({
       destinataire_id: etudiantId,
-      titre: `Alerte rouge : seuil d'absence dépassé (${stats.module_code})`,
-      message: `Votre taux d'absence non justifiée en ${stats.module_code} (${stats.module_nom}) atteint ${stats.ratePct}% (${stats.absentCount}/${stats.totalSeances} séances), dépassant le seuil de ${stats.thresholdPct}%.`,
+      titre: `Seuil d'absences atteint — Dossier transmis au Chef de Département (${stats.module_code})`,
+      message: `Vous avez atteint la limite réglementaire en ${stats.module_code} (${stats.module_nom}) : ${summaryText}. Votre dossier est soumis au Chef de Département pour examen des justificatifs.`,
       severite: 'URGENT',
       type: 'SEUIL_ABSENCE',
-      lien_action: '/presences',
+      lien_action: '/exclusions',
       metadata: {
         etudiant_id: etudiantId,
         module_id: moduleId,
-        rate_pct: stats.ratePct,
-        threshold_pct: stats.thresholdPct,
+        absent_count: stats.absentCount,
+        total_absences_count: stats.totalAbsencesCount,
+        limit_reason: stats.limitReason,
       },
     });
   }
 
   for (const chef of chefUsers) {
-    if (!hasDuplicateUnreadAlert(chef.id)) {
+    if (
+      !(await hasExistingUnreadThresholdAlert(
+        chef.id,
+        etudiantId,
+        moduleId,
+        stats.absentCount,
+        stats.totalAbsencesCount
+      ))
+    ) {
       await createNotification({
         destinataire_id: chef.id,
-        titre: `Seuil d'exclusion atteint — ${studentName} (${stats.module_code})`,
-        message: `${studentName} (${student?.matricule ?? etudiantId}) a atteint ${stats.ratePct}% d'absences non justifiées en ${stats.module_code} (seuil : ${stats.thresholdPct}%).`,
+        titre: `Dossier d'assiduité à examiner — ${studentName} (${stats.module_code})`,
+        message: `${studentName} (${student?.matricule ?? etudiantId}) a atteint le seuil réglementaire en ${stats.module_code} (${summaryText}). Veuillez accepter les justificatifs ou transmettre au Doyen.`,
         severite: 'URGENT',
         type: 'SEUIL_ABSENCE',
         lien_action: '/exclusions',
         metadata: {
           etudiant_id: etudiantId,
           module_id: moduleId,
-          rate_pct: stats.ratePct,
-          threshold_pct: stats.thresholdPct,
+          absent_count: stats.absentCount,
+          total_absences_count: stats.totalAbsencesCount,
+          limit_reason: stats.limitReason,
         },
       });
     }
@@ -459,17 +963,219 @@ export async function recalculateModuleAbsenceAndAlert(
 }
 
 /**
+ * Returns live checked-in students (PRESENT) for a given seance & occurrence.
+ */
+export async function getSeanceLiveCheckedIn(
+  seance: Seance,
+  occurrenceId?: string | null
+): Promise<{ checkedInStudents: LiveCheckedInStudent[]; totalEnrolled: number }> {
+  const [presencesList, usersList, groupesList, inscriptionsList] = await Promise.all([
+    loadPresences(),
+    loadUsers(),
+    loadGroupes(),
+    loadInscriptions(),
+  ]);
+
+  const enrolledIds = await getSeanceRecipientStudentIds(seance, groupesList, inscriptionsList);
+  const userMap = new Map(usersList.map((u) => [u.id, u]));
+  const groupMap = new Map(groupesList.map((g) => [g.id, g]));
+
+  const studentGroupMap = new Map<string, string>();
+  for (const ins of inscriptionsList) {
+    if (!studentGroupMap.has(ins.etudiant_id)) {
+      const grp = groupMap.get(ins.groupe_id);
+      if (grp) studentGroupMap.set(ins.etudiant_id, grp.code);
+    }
+  }
+
+  const checkedInStudents = presencesList
+    .filter(
+      (p) =>
+        p.statut === 'PRESENT' &&
+        presenceMatchesSlot(p, seance.id, occurrenceId)
+    )
+    .sort((a, b) => Date.parse(b.horodatage) - Date.parse(a.horodatage))
+    .map((p) => {
+      const student = userMap.get(p.etudiant_id);
+      return {
+        etudiant_id: p.etudiant_id,
+        nom_complet: student?.nom_complet ?? 'Étudiant',
+        matricule: student?.matricule ?? null,
+        groupe_code: studentGroupMap.get(p.etudiant_id) ?? null,
+        horodatage: p.horodatage,
+        mode: p.mode_saisie ?? (p.mode === 'QR_CODE' ? 'QR_DYNAMIQUE' : 'APPEL_ENSEIGNANT'),
+      };
+    });
+
+  return {
+    checkedInStudents,
+    totalEnrolled: enrolledIds.length,
+  };
+}
+
+/**
+ * Stops any active QR session on the seance and automatically marks all unmarked
+ * enrolled students as ABSENT, recalculating module rates and firing P-05 alerts.
+ */
+export async function finalizeSeanceAbsences(params: {
+  seance: Seance;
+  occurrenceId: string | null;
+  actorId: string;
+}): Promise<{
+  markedAbsentCount: number;
+  presentCount: number;
+  justifiedCount: number;
+  totalEnrolled: number;
+  alertsTriggered: number;
+}> {
+  const { seance, occurrenceId, actorId } = params;
+  const nowIso = new Date().toISOString();
+
+  // Close any active QR sessions on this seance
+  for (const session of store.sessions_qr) {
+    if (session.seance_id === seance.id && session.active) {
+      session.active = false;
+      session.cloture_a = nowIso;
+      clearGraceSecrets(session.id);
+    }
+  }
+  if (isSupabaseActive() && supabaseAdmin) {
+    try {
+      await supabaseAdmin
+        .from('sessions_qr')
+        .update({ active: false, cloture_a: nowIso })
+        .eq('seance_id', seance.id)
+        .eq('active', true);
+    } catch (err) {
+      console.warn('[Presences] Supabase close QR on finalize warning:', err);
+    }
+  }
+  await setSeanceQrActif(seance.id, false);
+
+  const [groupesList, inscriptionsList, presencesList] = await Promise.all([
+    loadGroupes(),
+    loadInscriptions(),
+    loadPresences(),
+  ]);
+
+  const enrolledIds = await getSeanceRecipientStudentIds(seance, groupesList, inscriptionsList);
+  const existingByStudent = new Map<string, Presence>();
+  for (const p of presencesList) {
+    if (presenceMatchesSlot(p, seance.id, occurrenceId)) {
+      existingByStudent.set(p.etudiant_id, p);
+    }
+  }
+
+  let markedAbsentCount = 0;
+  let presentCount = 0;
+  let justifiedCount = 0;
+  let alertsTriggered = 0;
+
+  for (const studentId of enrolledIds) {
+    const existing = existingByStudent.get(studentId);
+    if (existing) {
+      if (existing.statut === 'PRESENT') presentCount += 1;
+      else if (existing.statut === 'JUSTIFIE') justifiedCount += 1;
+      continue;
+    }
+
+    await upsertPresenceRecord({
+      seance_id: seance.id,
+      occurrence_id: occurrenceId,
+      etudiant_id: studentId,
+      statut: 'ABSENT',
+      mode: 'WEB',
+      mode_saisie: 'AUTO_CLOTURE',
+      marque_par: actorId,
+      remarque: 'Absence enregistrée automatiquement à la clôture de la séance',
+    });
+    markedAbsentCount += 1;
+
+    const stats = await recalculateModuleAbsenceAndAlert(studentId, seance.module_id);
+    if (stats.thresholdExceeded) {
+      alertsTriggered += 1;
+    }
+  }
+
+  await logAudit({
+    entiteType: 'SEANCE',
+    entiteId: seance.id,
+    action: 'FINALIZE_SEANCE_ATTENDANCE',
+    acteurId: actorId,
+    details: {
+      seance_id: seance.id,
+      occurrence_id: occurrenceId,
+      marked_absent_count: markedAbsentCount,
+      present_count: presentCount,
+      total_enrolled: enrolledIds.length,
+      alerts_triggered: alertsTriggered,
+    },
+  });
+
+  return {
+    markedAbsentCount,
+    presentCount,
+    justifiedCount,
+    totalEnrolled: enrolledIds.length,
+    alertsTriggered,
+  };
+}
+
+function canStaffAccessSeance(
+  user: Express.Request['user'] extends infer U ? NonNullable<U> : never,
+  seance: Seance,
+  modulesMap: Map<string, Module>,
+  deptsMap: Map<string, Departement>
+): { ok: true } | { ok: false; error: string } {
+  if (user.role === ROLES.A2_ENSEIGNANT) {
+    if (seance.enseignant_id !== user.id) {
+      return {
+        ok: false,
+        error: "Accès refusé : vous n'êtes pas l'enseignant affecté à cette séance",
+      };
+    }
+    return { ok: true };
+  }
+  if (user.role === ROLES.N1_CHEF_DEPT) {
+    const mod = modulesMap.get(seance.module_id);
+    if (user.departement_id && mod?.departement_id && mod.departement_id !== user.departement_id) {
+      return { ok: false, error: 'Accès refusé : séance hors de votre département' };
+    }
+    return { ok: true };
+  }
+  if (user.role === ROLES.N2_DOYEN) {
+    const mod = modulesMap.get(seance.module_id);
+    const dept = mod?.departement_id ? deptsMap.get(mod.departement_id) : undefined;
+    if (user.faculte_id && dept?.faculte_id && dept.faculte_id !== user.faculte_id) {
+      return { ok: false, error: 'Accès refusé : séance hors de votre faculté' };
+    }
+    return { ok: true };
+  }
+  if (user.role === ROLES.N3_RECTORAT) {
+    return { ok: true };
+  }
+  return { ok: false, error: 'Accès refusé : rôle insuffisant' };
+}
+
+/**
  * GET /api/presences
- * Lists presences with seance/module/student enrichment and per-module stats.
- * Students (A1) can only view their own presences.
+ * Lists presences strictly scoped by RBAC (A3_ATS forbidden per CDC matrix).
  */
 router.get('/', authenticateJWT, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const user = req.user!;
+    if (user.role === ROLES.A3_ATS) {
+      return res.status(403).json({
+        error: "Accès refusé : le profil ATS n'a pas accès au suivi des présences",
+      });
+    }
+
     const querySeanceId = typeof req.query.seance_id === 'string' ? req.query.seance_id.trim() : '';
     const queryEtudiantId =
       typeof req.query.etudiant_id === 'string' ? req.query.etudiant_id.trim() : '';
     const queryModuleId = typeof req.query.module_id === 'string' ? req.query.module_id.trim() : '';
+    const queryOccurrenceId =
+      typeof req.query.occurrence_id === 'string' ? req.query.occurrence_id.trim() : '';
 
     if (
       user.role === ROLES.A1_ETUDIANT &&
@@ -484,51 +1190,89 @@ router.get('/', authenticateJWT, async (req: Request, res: Response, next: NextF
     const scopedEtudiantId =
       user.role === ROLES.A1_ETUDIANT ? user.id : queryEtudiantId || null;
 
-    const [presencesList, seancesList, modulesList] = await Promise.all([
+    const [
+      presencesList,
+      seancesList,
+      modulesList,
+      groupesList,
+      sectionsList,
+      usersList,
+      deptsList,
+      occurrencesList,
+    ] = await Promise.all([
       loadPresences(),
       loadSeances(),
       loadModules(),
+      loadGroupes(),
+      loadSections(),
+      loadUsers(),
+      loadDepartements(),
+      loadOccurrences(),
     ]);
 
     const seanceMap = new Map(seancesList.map((s) => [s.id, s]));
     const moduleMap = new Map(modulesList.map((m) => [m.id, m]));
-    const groupMap = new Map(store.groupes.map((g) => [g.id, g]));
-    const userMap = new Map(store.utilisateurs.map((u) => [u.id, u]));
+    const groupMap = new Map(groupesList.map((g) => [g.id, g]));
+    const sectionMap = new Map(sectionsList.map((s) => [s.id, s]));
+    const userMap = new Map(usersList.map((u) => [u.id, u]));
+    const deptMap = new Map(deptsList.map((d) => [d.id, d]));
+    const occMap = new Map(occurrencesList.map((o) => [o.id, o]));
 
     const filtered = presencesList.filter((p) => {
+      const seance = seanceMap.get(p.seance_id);
+      const mod = seance ? moduleMap.get(seance.module_id) : undefined;
+
+      // RBAC scoping
+      if (user.role === ROLES.A1_ETUDIANT && p.etudiant_id !== user.id) return false;
+      if (user.role === ROLES.A2_ENSEIGNANT && seance?.enseignant_id !== user.id) return false;
+      if (
+        user.role === ROLES.N1_CHEF_DEPT &&
+        user.departement_id &&
+        mod?.departement_id !== user.departement_id
+      ) {
+        return false;
+      }
+      if (user.role === ROLES.N2_DOYEN && user.faculte_id) {
+        const dept = mod?.departement_id ? deptMap.get(mod.departement_id) : undefined;
+        if (!dept || dept.faculte_id !== user.faculte_id) return false;
+      }
+
       if (scopedEtudiantId && p.etudiant_id !== scopedEtudiantId) return false;
       if (querySeanceId && p.seance_id !== querySeanceId) return false;
-      if (queryModuleId) {
-        const seance = seanceMap.get(p.seance_id);
-        if (!seance || seance.module_id !== queryModuleId) return false;
-      }
+      if (queryOccurrenceId && p.occurrence_id !== queryOccurrenceId) return false;
+      if (queryModuleId && (!seance || seance.module_id !== queryModuleId)) return false;
       return true;
     });
 
-    const enriched = filtered.map((p) => {
-      const seance = seanceMap.get(p.seance_id);
-      const mod = seance ? moduleMap.get(seance.module_id) : undefined;
-      const groupe = seance?.groupe_id ? groupMap.get(seance.groupe_id) : undefined;
-      const sec = seance ? store.sections.find((s) => s.id === seance.section_id) : undefined;
-      const student = userMap.get(p.etudiant_id);
+    const enriched = filtered
+      .sort((a, b) => Date.parse(b.horodatage) - Date.parse(a.horodatage))
+      .map((p) => {
+        const seance = seanceMap.get(p.seance_id);
+        const occ = p.occurrence_id ? occMap.get(p.occurrence_id) : undefined;
+        const mod = seance ? moduleMap.get(seance.module_id) : undefined;
+        const groupe = seance?.groupe_id ? groupMap.get(seance.groupe_id) : undefined;
+        const sec = seance ? sectionMap.get(seance.section_id) : undefined;
+        const student = userMap.get(p.etudiant_id);
 
-      return {
-        ...p,
-        etudiant_nom: student?.nom_complet ?? null,
-        etudiant_matricule: student?.matricule ?? null,
-        seance_date: seance?.date_seance ?? null,
-        creneau_horaire: seance?.creneau_horaire ?? null,
-        salle_code: seance?.salle_code ?? null,
-        seance_type: seance?.type ?? null,
-        section_id: seance?.section_id ?? null,
-        section_code: sec?.code ?? null,
-        groupe_id: seance?.groupe_id ?? null,
-        groupe_code: groupe?.code ?? sec?.code ?? null,
-        module_id: mod?.id ?? seance?.module_id ?? null,
-        module_code: mod?.code ?? null,
-        module_nom: mod?.nom ?? mod?.intitule ?? null,
-      };
-    });
+        return {
+          ...p,
+          mode_saisie:
+            p.mode_saisie ?? (p.mode === 'QR_CODE' ? 'QR_DYNAMIQUE' : 'APPEL_ENSEIGNANT'),
+          etudiant_nom: student?.nom_complet ?? null,
+          etudiant_matricule: student?.matricule ?? null,
+          seance_date: occ?.date_seance ?? seance?.date_seance ?? null,
+          creneau_horaire: occ?.creneau_horaire ?? seance?.creneau_horaire ?? null,
+          salle_code: occ?.salle_code ?? seance?.salle_code ?? null,
+          seance_type: seance?.type ?? null,
+          section_id: seance?.section_id ?? null,
+          section_code: sec?.code ?? null,
+          groupe_id: seance?.groupe_id ?? null,
+          groupe_code: groupe?.code ?? sec?.code ?? null,
+          module_id: mod?.id ?? seance?.module_id ?? null,
+          module_code: mod?.code ?? null,
+          module_nom: mod?.nom ?? mod?.intitule ?? null,
+        };
+      });
 
     let statsByModule: AbsenceStats[] = [];
     if (scopedEtudiantId) {
@@ -537,8 +1281,17 @@ router.get('/', authenticateJWT, async (req: Request, res: Response, next: NextF
         .map((p) => p.module_id)
         .filter((id): id is string => Boolean(id));
       const allModuleIds = Array.from(new Set([...enrolledModuleIds, ...presenceModuleIds]));
+      const studentGroupIds = await getUserGroupIds(scopedEtudiantId);
       statsByModule = await Promise.all(
-        allModuleIds.map((modId) => computeModuleAbsenceStats(scopedEtudiantId, modId))
+        allModuleIds.map((modId) =>
+          computeModuleAbsenceStats(scopedEtudiantId, modId, {
+            modulesList,
+            seancesList,
+            presencesList,
+            groupIds: studentGroupIds,
+            groupesList,
+          })
+        )
       );
     }
 
@@ -553,9 +1306,545 @@ router.get('/', authenticateJWT, async (req: Request, res: Response, next: NextF
 });
 
 /**
+ * GET /api/presences/seances/:seanceId/roster
+ * Returns the pre-filled group/section student roster for a seance with current status
+ * and per-student module attendance stats (NO grades). (P-01)
+ */
+router.get(
+  '/seances/:seanceId/roster',
+  authenticateJWT,
+  requireRole(ROLES.A2_ENSEIGNANT, ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN, ROLES.N3_RECTORAT),
+  async (req: Request<{ seanceId: string }>, res: Response, next: NextFunction) => {
+    try {
+      const { seanceId } = req.params;
+      const requestedOccId =
+        typeof req.query.occurrence_id === 'string' ? req.query.occurrence_id.trim() : null;
+
+      const [
+        seance,
+        modulesList,
+        deptsList,
+        groupesList,
+        inscriptionsList,
+        usersList,
+        presencesList,
+        seancesList,
+        occurrencesList,
+      ] = await Promise.all([
+        findSeance(seanceId),
+        loadModules(),
+        loadDepartements(),
+        loadGroupes(),
+        loadInscriptions(),
+        loadUsers(),
+        loadPresences(),
+        loadSeances(),
+        loadOccurrences(),
+      ]);
+
+      if (!seance) {
+        return res.status(404).json({ error: `Séance '${seanceId}' introuvable` });
+      }
+
+      const moduleMap = new Map(modulesList.map((m) => [m.id, m]));
+      const deptMap = new Map(deptsList.map((d) => [d.id, d]));
+      const access = canStaffAccessSeance(req.user!, seance, moduleMap, deptMap);
+      if (!access.ok) {
+        return res.status(403).json({ error: access.error });
+      }
+
+      const seanceOccurrences = occurrencesList
+        .filter((o) => o.seance_id === seanceId && o.statut !== 'ANNULEE')
+        .sort((a, b) => a.date_seance.localeCompare(b.date_seance));
+
+      const targetOccurrenceId = await resolveTargetOccurrenceId(seanceId, requestedOccId);
+      const enrolledIds = await getSeanceRecipientStudentIds(seance, groupesList, inscriptionsList);
+      const userMap = new Map(usersList.map((u) => [u.id, u]));
+      const groupMap = new Map(groupesList.map((g) => [g.id, g]));
+
+      const studentGroupIdsMap = new Map<string, string[]>();
+      for (const ins of inscriptionsList) {
+        const list = studentGroupIdsMap.get(ins.etudiant_id) ?? [];
+        list.push(ins.groupe_id);
+        studentGroupIdsMap.set(ins.etudiant_id, list);
+      }
+
+      const currentPresenceMap = new Map<string, Presence>();
+      for (const p of presencesList) {
+        if (presenceMatchesSlot(p, seanceId, targetOccurrenceId)) {
+          currentPresenceMap.set(p.etudiant_id, p);
+        }
+      }
+
+      const students = await Promise.all(
+        enrolledIds.map(async (studentId) => {
+          const student = userMap.get(studentId);
+          const groupIds = studentGroupIdsMap.get(studentId) ?? [];
+          const primaryGroup = groupIds.length > 0 ? groupMap.get(groupIds[0]) : undefined;
+          const presence = currentPresenceMap.get(studentId);
+
+          const stats = await computeModuleAbsenceStats(studentId, seance.module_id, {
+            modulesList,
+            seancesList,
+            presencesList,
+            groupIds,
+            groupesList,
+          });
+
+          return {
+            etudiant_id: studentId,
+            nom_complet: student?.nom_complet ?? 'Étudiant',
+            matricule: student?.matricule ?? null,
+            groupe_id: primaryGroup?.id ?? seance.groupe_id ?? null,
+            groupe_code: primaryGroup?.code ?? null,
+            statut: presence ? presence.statut : ('PENDING' as const),
+            mode: presence?.mode ?? null,
+            mode_saisie:
+              presence?.mode_saisie ??
+              (presence?.mode === 'QR_CODE' ? 'QR_DYNAMIQUE' : presence ? 'APPEL_ENSEIGNANT' : null),
+            horodatage: presence?.horodatage ?? null,
+            moduleStats: stats,
+          };
+        })
+      );
+
+      students.sort((a, b) => a.nom_complet.localeCompare(b.nom_complet, 'fr'));
+
+      const summary = {
+        total: students.length,
+        present: students.filter((s) => s.statut === 'PRESENT').length,
+        absent: students.filter((s) => s.statut === 'ABSENT').length,
+        justified: students.filter((s) => s.statut === 'JUSTIFIE').length,
+        pending: students.filter((s) => s.statut === 'PENDING').length,
+      };
+
+      const activeQr = await findActiveSessionQR(seanceId);
+
+      return res.json({
+        seance_id: seanceId,
+        occurrence_id: targetOccurrenceId,
+        occurrences: seanceOccurrences,
+        qr_actif: Boolean(activeQr && seance.qr_actif !== false),
+        students,
+        summary,
+      });
+    } catch (err) {
+      return next(err);
+    }
+  }
+);
+
+/**
+ * GET /api/presences/summary
+ * Returns module thresholds, groups, and per-student absence rates for N1 / N2 / N3 / A2.
+ */
+router.get(
+  '/summary',
+  authenticateJWT,
+  requireRole(ROLES.A2_ENSEIGNANT, ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN, ROLES.N3_RECTORAT),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const user = req.user!;
+      const [modulesList, groupesList, seancesList, presencesList, usersList, inscriptionsList, deptsList] =
+        await Promise.all([
+          loadModules(),
+          loadGroupes(),
+          loadSeances(),
+          loadPresences(),
+          loadUsers(),
+          loadInscriptions(),
+          loadDepartements(),
+        ]);
+
+      const deptMap = new Map(deptsList.map((d) => [d.id, d]));
+      const userMap = new Map(usersList.map((u) => [u.id, u]));
+
+      const scopedModules = modulesList.filter((m) => {
+        if (user.role === ROLES.N1_CHEF_DEPT && user.departement_id) {
+          return m.departement_id === user.departement_id;
+        }
+        if (user.role === ROLES.N2_DOYEN && user.faculte_id) {
+          const dept = deptMap.get(m.departement_id);
+          return dept?.faculte_id === user.faculte_id;
+        }
+        if (user.role === ROLES.A2_ENSEIGNANT) {
+          return (
+            m.enseignant_id === user.id ||
+            m.responsable_id === user.id ||
+            seancesList.some((s) => s.module_id === m.id && s.enseignant_id === user.id)
+          );
+        }
+        return true;
+      });
+
+      const scopedGroups = groupesList.filter((g) => {
+        if (user.role === ROLES.N1_CHEF_DEPT && user.departement_id) {
+          return g.departement_id === user.departement_id;
+        }
+        if (user.role === ROLES.N2_DOYEN && user.faculte_id) {
+          const dept = deptMap.get(g.departement_id);
+          return dept?.faculte_id === user.faculte_id;
+        }
+        return true;
+      });
+
+      // Evaluate all students who have presences or exceed threshold
+      const studentGroupIdsMap = new Map<string, string[]>();
+      for (const ins of inscriptionsList) {
+        const list = studentGroupIdsMap.get(ins.etudiant_id) ?? [];
+        list.push(ins.groupe_id);
+        studentGroupIdsMap.set(ins.etudiant_id, list);
+      }
+
+      const seanceMap = new Map(seancesList.map((s) => [s.id, s]));
+      const scopedModIds = new Set(scopedModules.map((m) => m.id));
+      const candidatePairs = new Map<string, { etudiant_id: string; module_id: string }>();
+
+      for (const p of presencesList) {
+        const s = seanceMap.get(p.seance_id);
+        if (s && scopedModIds.has(s.module_id)) {
+          candidatePairs.set(`${p.etudiant_id}:${s.module_id}`, {
+            etudiant_id: p.etudiant_id,
+            module_id: s.module_id,
+          });
+        }
+      }
+
+      const studentAlerts: Array<
+        AbsenceStats & {
+          etudiant_id: string;
+          etudiant_nom: string;
+          etudiant_matricule: string | null;
+          groupe_code: string | null;
+        }
+      > = [];
+
+      const groupMap = new Map(groupesList.map((g) => [g.id, g]));
+
+      for (const pair of candidatePairs.values()) {
+        const groupIds = studentGroupIdsMap.get(pair.etudiant_id) ?? [];
+        const stats = await computeModuleAbsenceStats(pair.etudiant_id, pair.module_id, {
+          modulesList,
+          seancesList,
+          presencesList,
+          groupIds,
+          groupesList,
+        });
+        const student = userMap.get(pair.etudiant_id);
+        const grp = groupIds[0] ? groupMap.get(groupIds[0]) : undefined;
+        studentAlerts.push({
+          ...stats,
+          etudiant_id: pair.etudiant_id,
+          etudiant_nom: student?.nom_complet ?? 'Étudiant',
+          etudiant_matricule: student?.matricule ?? null,
+          groupe_code: grp?.code ?? null,
+        });
+      }
+
+      studentAlerts.sort(
+        (a, b) =>
+          Number(b.thresholdExceeded) - Number(a.thresholdExceeded) ||
+          b.absentCount - a.absentCount ||
+          b.totalAbsencesCount - a.totalAbsencesCount
+      );
+
+      return res.json({
+        modules: scopedModules.map((m) => ({
+          id: m.id,
+          code: m.code,
+          nom: m.nom ?? m.intitule ?? m.code,
+          departement_id: m.departement_id,
+          max_absences_non_justifiees: m.max_absences_non_justifiees ?? MAX_UNJUSTIFIED_ABSENCES,
+          max_absences_totales: m.max_absences_totales ?? MAX_TOTAL_ABSENCES,
+        })),
+        groupes: scopedGroups,
+        studentStats: studentAlerts,
+        flaggedCount: studentAlerts.filter((s) => s.thresholdExceeded).length,
+      });
+    } catch (err) {
+      return next(err);
+    }
+  }
+);
+
+/**
+ * PATCH /api/presences/modules/:moduleId/threshold
+ * Updates module integer absence caps (default 3 unjustified / 5 total) if explicitly needed (N1_CHEF_DEPT only).
+ */
+router.patch(
+  '/modules/:moduleId/threshold',
+  authenticateJWT,
+  requireRole(ROLES.N1_CHEF_DEPT),
+  async (req: Request<{ moduleId: string }>, res: Response, next: NextFunction) => {
+    try {
+      const { moduleId } = req.params;
+      const body = (req.body ?? {}) as {
+        max_absences_non_justifiees?: unknown;
+        max_absences_totales?: unknown;
+      };
+
+      const maxUnjustified =
+        typeof body.max_absences_non_justifiees === 'number'
+          ? Math.round(body.max_absences_non_justifiees)
+          : MAX_UNJUSTIFIED_ABSENCES;
+      const maxTotal =
+        typeof body.max_absences_totales === 'number'
+          ? Math.round(body.max_absences_totales)
+          : MAX_TOTAL_ABSENCES;
+
+      if (
+        !Number.isFinite(maxUnjustified) ||
+        maxUnjustified < 1 ||
+        !Number.isFinite(maxTotal) ||
+        maxTotal < maxUnjustified
+      ) {
+        return res.status(400).json({
+          error:
+            'max_absences_non_justifiees (>= 1) et max_absences_totales (>= non justifiées) doivent être valides',
+        });
+      }
+
+      const modulesList = await loadModules();
+      const targetModule = modulesList.find((m) => m.id === moduleId);
+      if (!targetModule) {
+        return res.status(404).json({ error: `Module '${moduleId}' introuvable` });
+      }
+
+      if (
+        req.user!.departement_id &&
+        targetModule.departement_id !== req.user!.departement_id
+      ) {
+        return res.status(403).json({
+          error: "Accès refusé : ce module appartient à un autre département",
+        });
+      }
+
+      targetModule.max_absences_non_justifiees = maxUnjustified;
+      targetModule.max_absences_totales = maxTotal;
+
+      const memModule = store.modules.find((m) => m.id === moduleId);
+      if (memModule) {
+        memModule.max_absences_non_justifiees = maxUnjustified;
+        memModule.max_absences_totales = maxTotal;
+      }
+
+      if (isSupabaseActive() && supabaseAdmin) {
+        try {
+          await supabaseAdmin
+            .from('modules')
+            .update({
+              max_absences_non_justifiees: maxUnjustified,
+              max_absences_totales: maxTotal,
+            })
+            .eq('id', moduleId);
+        } catch (err) {
+          console.warn('[Presences] Supabase threshold update fallback to memory:', err);
+        }
+      }
+
+      await logAudit({
+        entiteType: 'MODULE',
+        entiteId: moduleId,
+        action: 'UPDATE_ABSENCE_LIMITS',
+        acteurId: req.user!.id,
+        details: {
+          module_code: targetModule.code,
+          max_absences_non_justifiees: maxUnjustified,
+          max_absences_totales: maxTotal,
+        },
+      });
+
+      return res.json({
+        module: {
+          id: targetModule.id,
+          code: targetModule.code,
+          nom: targetModule.nom ?? targetModule.intitule ?? targetModule.code,
+          max_absences_non_justifiees: maxUnjustified,
+          max_absences_totales: maxTotal,
+        },
+      });
+    } catch (err) {
+      return next(err);
+    }
+  }
+);
+
+/**
+ * GET /api/presences/export
+ * Exports group deliberation attendance report in CSV or PDF (P-06 Bonus).
+ */
+router.get(
+  '/export',
+  authenticateJWT,
+  requireRole(ROLES.A2_ENSEIGNANT, ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN, ROLES.N3_RECTORAT),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const groupeId = typeof req.query.groupe_id === 'string' ? req.query.groupe_id.trim() : '';
+      const moduleId = typeof req.query.module_id === 'string' ? req.query.module_id.trim() : '';
+      const formatRaw = typeof req.query.format === 'string' ? req.query.format.trim().toLowerCase() : 'csv';
+      const format = formatRaw === 'pdf' ? 'pdf' : 'csv';
+
+      const [
+        groupesList,
+        modulesList,
+        seancesList,
+        presencesList,
+        usersList,
+        inscriptionsList,
+        deptsList,
+      ] = await Promise.all([
+        loadGroupes(),
+        loadModules(),
+        loadSeances(),
+        loadPresences(),
+        loadUsers(),
+        loadInscriptions(),
+        loadDepartements(),
+      ]);
+
+      const deptMap = new Map(deptsList.map((d) => [d.id, d]));
+      const targetGroup = groupeId
+        ? groupesList.find((g) => g.id === groupeId)
+        : groupesList.find((g) =>
+            req.user!.departement_id ? g.departement_id === req.user!.departement_id : true
+          ) ?? groupesList[0];
+
+      if (!targetGroup) {
+        return res.status(404).json({ error: 'Groupe cible introuvable' });
+      }
+
+      if (
+        req.user!.role === ROLES.N1_CHEF_DEPT &&
+        req.user!.departement_id &&
+        targetGroup.departement_id !== req.user!.departement_id
+      ) {
+        return res.status(403).json({
+          error: 'Accès refusé : ce groupe appartient à un autre département',
+        });
+      }
+
+      if (req.user!.role === ROLES.N2_DOYEN && req.user!.faculte_id) {
+        const dept = deptMap.get(targetGroup.departement_id);
+        if (!dept || dept.faculte_id !== req.user!.faculte_id) {
+          return res.status(403).json({
+            error: 'Accès refusé : ce groupe appartient à une autre faculté',
+          });
+        }
+      }
+
+      const userMap = new Map(usersList.map((u) => [u.id, u]));
+      const groupStudentIds = inscriptionsList
+        .filter((ins) => ins.groupe_id === targetGroup.id)
+        .map((ins) => ins.etudiant_id);
+
+      const targetModules = moduleId
+        ? modulesList.filter((m) => m.id === moduleId)
+        : modulesList.filter((m) => m.departement_id === targetGroup.departement_id);
+
+      const rows = [];
+      for (const studentId of groupStudentIds) {
+        const student = userMap.get(studentId);
+        for (const mod of targetModules) {
+          const stats = await computeModuleAbsenceStats(studentId, mod.id, {
+            modulesList,
+            seancesList,
+            presencesList,
+            groupIds: [targetGroup.id],
+            groupesList,
+          });
+          rows.push({
+            matricule: student?.matricule ?? '',
+            nom_complet: student?.nom_complet ?? 'Étudiant',
+            module_code: stats.module_code,
+            total_seances: stats.totalSeances,
+            present_count: stats.presentCount,
+            justified_count: stats.justifiedCount,
+            absent_count: stats.absentCount,
+            total_absences_count: stats.totalAbsencesCount,
+            max_unjustified: stats.maxUnjustified,
+            max_total_absences: stats.maxTotalAbsences,
+            threshold_exceeded: stats.thresholdExceeded,
+          });
+        }
+      }
+
+      if (format === 'pdf') {
+        const dept = deptMap.get(targetGroup.departement_id);
+        const modObj = moduleId ? modulesList.find((m) => m.id === moduleId) : null;
+        const pdfBuffer = await generateGroupAttendanceReportPdf({
+          faculte_nom: store.facultes[0]?.nom ?? "Faculté des Sciences de l'Ingénieur",
+          departement_nom: dept?.nom ?? 'Informatique',
+          groupe_code: targetGroup.code,
+          groupe_nom: targetGroup.nom,
+          module_label: modObj ? `${modObj.code} - ${modObj.nom ?? modObj.intitule ?? ''}` : 'Tous les modules du département',
+          generated_by: req.user!.nom_complet,
+          generated_at: new Date().toISOString(),
+          rows,
+        });
+
+        res.setHeader('Content-Type', 'application/pdf');
+        res.setHeader(
+          'Content-Disposition',
+          `attachment; filename="rapport-assiduite-${targetGroup.code}.pdf"`
+        );
+        return res.status(200).send(pdfBuffer);
+      }
+
+      // CSV export with UTF-8 BOM for clean Excel/French/Arabic rendering
+      const header = [
+        'Matricule',
+        'Etudiant',
+        'Groupe',
+        'Module',
+        'Total Seances',
+        'Presences',
+        'Justifiees',
+        'Absences Non Justifiees (/3)',
+        'Total Absences (/5)',
+        'Statut Jury',
+      ].join(',');
+
+      const escapeCsv = (val: string | number): string => {
+        const str = String(val);
+        if (/[",\n]/.test(str)) {
+          return `"${str.replace(/"/g, '""')}"`;
+        }
+        return str;
+      };
+
+      const csvLines = rows.map((r) =>
+        [
+          escapeCsv(r.matricule),
+          escapeCsv(r.nom_complet),
+          escapeCsv(targetGroup.code),
+          escapeCsv(r.module_code),
+          r.total_seances,
+          r.present_count,
+          r.justified_count,
+          `${r.absent_count}/${r.max_unjustified}`,
+          `${r.total_absences_count}/${r.max_total_absences}`,
+          r.threshold_exceeded ? 'TRANSFERT CHEF DEPT' : 'CONFORME',
+        ].join(',')
+      );
+
+      const csvContent = `\uFEFF${header}\n${csvLines.join('\n')}\n`;
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="rapport-assiduite-${targetGroup.code}.csv"`
+      );
+      return res.status(200).send(csvContent);
+    } catch (err) {
+      return next(err);
+    }
+  }
+);
+
+/**
  * POST /api/presences/scan
  * Student scans a rotating HMAC QR code to mark themselves PRESENT.
- * Enforces group membership and 20s + 5s grace window verification.
+ * Enforces group membership, 20s + 5s grace window, and immediately rotates the QR
+ * secret on each successful check-in (with 5s grace buffer for concurrent scans).
  */
 router.post(
   '/scan',
@@ -587,9 +1876,8 @@ router.post(
 
       if (!isSeancePublished(seance)) {
         return res.status(403).json({
-          error: seance.archivee
-            ? 'Séance archivée : prise de présence impossible'
-            : seance.statut === 'ANNULEE'
+          error:
+            seance.statut === 'ANNULEE'
               ? 'Séance annulée : prise de présence impossible'
               : 'Séance en brouillon : prise de présence impossible avant publication',
         });
@@ -616,15 +1904,38 @@ router.post(
         });
       }
 
-      const verification = verifyRotatingToken(token, seanceId, activeSession.nonce_secret);
+      const verification = verifySessionTokenWithGrace(
+        token,
+        seanceId,
+        activeSession.id,
+        activeSession.nonce_secret
+      );
       if (!verification.valid) {
         return res.status(403).json({
           error: verification.reason || 'QR Code invalide ou expiré',
         });
       }
 
+      const targetOccurrenceId = activeSession.occurrence_id ?? null;
+      const existingPresences = await loadPresences();
+      const alreadyPresent = existingPresences.find(
+        (p) =>
+          p.etudiant_id === req.user!.id &&
+          p.statut === 'PRESENT' &&
+          presenceMatchesSlot(p, seanceId, targetOccurrenceId)
+      );
+
+      if (alreadyPresent) {
+        return res.status(200).json({
+          presence: alreadyPresent,
+          status: 'PRESENT',
+          alreadyCheckedIn: true,
+        });
+      }
+
       const presence = await upsertPresenceRecord({
         seance_id: seanceId,
+        occurrence_id: targetOccurrenceId,
         etudiant_id: req.user!.id,
         statut: 'PRESENT',
         mode: 'QR_CODE',
@@ -633,6 +1944,33 @@ router.post(
         marque_par: req.user!.id,
       });
 
+      // Immediately rotate the session secret on successful scan (with 5s grace buffer for concurrent scans)
+      const previousSecret = activeSession.nonce_secret;
+      const nextSecret = generateNonceSecret();
+      registerGraceSecret(activeSession.id, previousSecret);
+      activeSession.nonce_secret = nextSecret;
+
+      const memSession = store.sessions_qr.find((s) => s.id === activeSession.id);
+      if (memSession) {
+        memSession.nonce_secret = nextSecret;
+      }
+
+      if (isSupabaseActive() && supabaseAdmin) {
+        try {
+          await supabaseAdmin
+            .from('sessions_qr')
+            .update({ nonce_secret: nextSecret })
+            .eq('id', activeSession.id);
+        } catch (err) {
+          console.warn('[Presences] Supabase rotate nonce_secret warning:', err);
+        }
+      }
+
+      const absenceStats = await recalculateModuleAbsenceAndAlert(
+        req.user!.id,
+        seance.module_id
+      );
+
       await logAudit({
         entiteType: 'PRESENCE',
         entiteId: presence.id,
@@ -640,13 +1978,149 @@ router.post(
         acteurId: req.user!.id,
         details: {
           seance_id: seanceId,
+          occurrence_id: targetOccurrenceId,
           session_qr_id: activeSession.id,
+          qr_rotated: true,
         },
       });
 
       return res.status(200).json({
         presence,
         status: 'PRESENT',
+        alreadyCheckedIn: false,
+        qrRotated: true,
+        absenceStats,
+      });
+    } catch (err) {
+      return next(err);
+    }
+  }
+);
+
+/**
+ * POST /api/presences/seances/:seanceId/finalize
+ * Closes any active QR session on the seance and marks all unmarked enrolled students as ABSENT.
+ */
+router.post(
+  '/seances/:seanceId/finalize',
+  authenticateJWT,
+  requireRole(ROLES.A2_ENSEIGNANT, ROLES.N1_CHEF_DEPT),
+  async (req: Request<{ seanceId: string }>, res: Response, next: NextFunction) => {
+    try {
+      const { seanceId } = req.params;
+      const requestedOccId =
+        typeof (req.body as { occurrence_id?: unknown })?.occurrence_id === 'string'
+          ? String((req.body as { occurrence_id?: string }).occurrence_id).trim()
+          : null;
+
+      const [seance, modulesList, deptsList] = await Promise.all([
+        findSeance(seanceId),
+        loadModules(),
+        loadDepartements(),
+      ]);
+
+      if (!seance) {
+        return res.status(404).json({ error: `Séance '${seanceId}' introuvable` });
+      }
+
+      if (!isSeancePublished(seance)) {
+        return res.status(403).json({
+          error: 'Impossible de clôturer une séance non publiée ou annulée',
+        });
+      }
+
+      const access = canStaffAccessSeance(
+        req.user!,
+        seance,
+        new Map(modulesList.map((m) => [m.id, m])),
+        new Map(deptsList.map((d) => [d.id, d]))
+      );
+      if (!access.ok) {
+        return res.status(403).json({ error: access.error });
+      }
+
+      const occurrenceId = await resolveTargetOccurrenceId(seanceId, requestedOccId);
+      const summary = await finalizeSeanceAbsences({
+        seance,
+        occurrenceId,
+        actorId: req.user!.id,
+      });
+
+      return res.status(200).json({
+        seance_id: seanceId,
+        occurrence_id: occurrenceId,
+        ...summary,
+      });
+    } catch (err) {
+      return next(err);
+    }
+  }
+);
+
+/**
+ * DELETE /api/presences/seances/:seanceId/student/:etudiantId
+ * Withdraws a student's presence record (back to PENDING) so they become ABSENT if unrecorded at end.
+ */
+router.delete(
+  '/seances/:seanceId/student/:etudiantId',
+  authenticateJWT,
+  requireRole(ROLES.A2_ENSEIGNANT, ROLES.N1_CHEF_DEPT),
+  async (
+    req: Request<{ seanceId: string; etudiantId: string }>,
+    res: Response,
+    next: NextFunction
+  ) => {
+    try {
+      const { seanceId, etudiantId } = req.params;
+      const requestedOccId =
+        typeof req.query.occurrence_id === 'string' ? req.query.occurrence_id.trim() : null;
+
+      const [seance, modulesList, deptsList] = await Promise.all([
+        findSeance(seanceId),
+        loadModules(),
+        loadDepartements(),
+      ]);
+
+      if (!seance) {
+        return res.status(404).json({ error: `Séance '${seanceId}' introuvable` });
+      }
+
+      const access = canStaffAccessSeance(
+        req.user!,
+        seance,
+        new Map(modulesList.map((m) => [m.id, m])),
+        new Map(deptsList.map((d) => [d.id, d]))
+      );
+      if (!access.ok) {
+        return res.status(403).json({ error: access.error });
+      }
+
+      const occurrenceId = await resolveTargetOccurrenceId(seanceId, requestedOccId);
+      const removed = await withdrawPresenceRecord({
+        seance_id: seanceId,
+        occurrence_id: occurrenceId,
+        etudiant_id: etudiantId,
+      });
+
+      const absenceStats = await recalculateModuleAbsenceAndAlert(etudiantId, seance.module_id);
+
+      await logAudit({
+        entiteType: 'PRESENCE',
+        entiteId: `${seanceId}:${etudiantId}`,
+        action: 'WITHDRAW_PRESENCE',
+        acteurId: req.user!.id,
+        details: {
+          seance_id: seanceId,
+          occurrence_id: occurrenceId,
+          etudiant_id: etudiantId,
+          removed,
+        },
+      });
+
+      return res.status(200).json({
+        withdrawn: removed,
+        statut: 'PENDING',
+        absenceStats,
       });
     } catch (err) {
       return next(err);
@@ -656,8 +2130,7 @@ router.post(
 
 /**
  * POST /api/presences/manual
- * Manual attendance marking by Teacher (A2) or Chef de Département (N1).
- * Recalculates module absence rate and sends URGENT notifications on threshold breach.
+ * Manual attendance marking (or withdrawal via PENDING) by Teacher (A2) or Chef (N1).
  */
 router.post(
   '/manual',
@@ -667,25 +2140,35 @@ router.post(
     try {
       const body = (req.body ?? {}) as {
         seance_id?: unknown;
+        occurrence_id?: unknown;
         etudiant_id?: unknown;
         statut?: unknown;
         remarque?: unknown;
       };
 
       const seanceId = typeof body.seance_id === 'string' ? body.seance_id.trim() : '';
+      const requestedOccId =
+        typeof body.occurrence_id === 'string' ? body.occurrence_id.trim() : null;
       const etudiantId = typeof body.etudiant_id === 'string' ? body.etudiant_id.trim() : '';
       const statut = typeof body.statut === 'string' ? body.statut.trim().toUpperCase() : '';
       const remarque = typeof body.remarque === 'string' ? body.remarque.trim() : null;
 
-      if (!seanceId || !etudiantId || !VALID_PRESENCE_STATUTS.has(statut as Presence['statut'])) {
+      if (
+        !seanceId ||
+        !etudiantId ||
+        (statut !== 'PENDING' && !VALID_PRESENCE_STATUTS.has(statut as Presence['statut']))
+      ) {
         return res.status(400).json({
-          error: 'seance_id, etudiant_id et statut (PRESENT | ABSENT | JUSTIFIE) sont requis',
+          error:
+            'seance_id, etudiant_id et statut (PRESENT | ABSENT | JUSTIFIE | PENDING) sont requis',
         });
       }
 
-      const [seance, student] = await Promise.all([
+      const [seance, student, modulesList, deptsList] = await Promise.all([
         findSeance(seanceId),
         findUserById(etudiantId),
+        loadModules(),
+        loadDepartements(),
       ]);
 
       if (!seance) {
@@ -696,9 +2179,8 @@ router.post(
 
       if (!isSeancePublished(seance)) {
         return res.status(403).json({
-          error: seance.archivee
-            ? 'Séance archivée : prise de présence impossible'
-            : seance.statut === 'ANNULEE'
+          error:
+            seance.statut === 'ANNULEE'
               ? 'Séance annulée : prise de présence impossible'
               : 'Séance en brouillon : prise de présence impossible avant publication',
         });
@@ -710,10 +2192,14 @@ router.post(
         });
       }
 
-      if (req.user!.role === ROLES.A2_ENSEIGNANT && seance.enseignant_id !== req.user!.id) {
-        return res.status(403).json({
-          error: "Accès refusé : vous n'êtes pas l'enseignant affecté à cette séance",
-        });
+      const access = canStaffAccessSeance(
+        req.user!,
+        seance,
+        new Map(modulesList.map((m) => [m.id, m])),
+        new Map(deptsList.map((d) => [d.id, d]))
+      );
+      if (!access.ok) {
+        return res.status(403).json({ error: access.error });
       }
 
       const [targetStudentGroups, groupesList] = await Promise.all([
@@ -726,8 +2212,32 @@ router.post(
         });
       }
 
+      const occurrenceId = await resolveTargetOccurrenceId(seanceId, requestedOccId);
+
+      if (statut === 'PENDING') {
+        await withdrawPresenceRecord({
+          seance_id: seanceId,
+          occurrence_id: occurrenceId,
+          etudiant_id: etudiantId,
+        });
+        const absenceStats = await recalculateModuleAbsenceAndAlert(etudiantId, seance.module_id);
+        await logAudit({
+          entiteType: 'PRESENCE',
+          entiteId: `${seanceId}:${etudiantId}`,
+          action: 'WITHDRAW_PRESENCE',
+          acteurId: req.user!.id,
+          details: { seance_id: seanceId, occurrence_id: occurrenceId, etudiant_id: etudiantId },
+        });
+        return res.status(200).json({
+          withdrawn: true,
+          statut: 'PENDING',
+          absenceStats,
+        });
+      }
+
       const presence = await upsertPresenceRecord({
         seance_id: seanceId,
+        occurrence_id: occurrenceId,
         etudiant_id: etudiantId,
         statut: statut as Presence['statut'],
         mode: 'WEB',
@@ -748,9 +2258,11 @@ router.post(
         acteurId: req.user!.id,
         details: {
           seance_id: seanceId,
+          occurrence_id: occurrenceId,
           etudiant_id: etudiantId,
           statut: presence.statut,
-          rate_pct: absenceStats.ratePct,
+          absent_count: absenceStats.absentCount,
+          total_absences_count: absenceStats.totalAbsencesCount,
           threshold_exceeded: absenceStats.thresholdExceeded,
         },
       });
@@ -758,6 +2270,229 @@ router.post(
       return res.status(200).json({
         presence,
         absenceStats,
+      });
+    } catch (err) {
+      return next(err);
+    }
+  }
+);
+
+/**
+ * POST /api/presences/manual/batch
+ * Bulk roster attendance submission for a seance (P-01).
+ */
+router.post(
+  '/manual/batch',
+  authenticateJWT,
+  requireRole(ROLES.A2_ENSEIGNANT, ROLES.N1_CHEF_DEPT),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const body = (req.body ?? {}) as {
+        seance_id?: unknown;
+        occurrence_id?: unknown;
+        entries?: unknown;
+      };
+
+      const seanceId = typeof body.seance_id === 'string' ? body.seance_id.trim() : '';
+      const requestedOccId =
+        typeof body.occurrence_id === 'string' ? body.occurrence_id.trim() : null;
+      const entries = Array.isArray(body.entries) ? body.entries : [];
+
+      if (!seanceId || entries.length === 0) {
+        return res.status(400).json({
+          error: 'seance_id et une liste non vide entries sont requis',
+        });
+      }
+
+      const [seance, modulesList, deptsList, groupesList, inscriptionsList] = await Promise.all([
+        findSeance(seanceId),
+        loadModules(),
+        loadDepartements(),
+        loadGroupes(),
+        loadInscriptions(),
+      ]);
+
+      if (!seance) {
+        return res.status(404).json({ error: `Séance '${seanceId}' introuvable` });
+      }
+      if (!isSeancePublished(seance)) {
+        return res.status(403).json({
+          error: 'Séance non publiée ou annulée : prise de présence impossible',
+        });
+      }
+
+      const access = canStaffAccessSeance(
+        req.user!,
+        seance,
+        new Map(modulesList.map((m) => [m.id, m])),
+        new Map(deptsList.map((d) => [d.id, d]))
+      );
+      if (!access.ok) {
+        return res.status(403).json({ error: access.error });
+      }
+
+      const enrolledSet = new Set(
+        await getSeanceRecipientStudentIds(seance, groupesList, inscriptionsList)
+      );
+      const occurrenceId = await resolveTargetOccurrenceId(seanceId, requestedOccId);
+
+      let updatedCount = 0;
+      let alertsTriggered = 0;
+
+      for (const rawEntry of entries) {
+        if (!rawEntry || typeof rawEntry !== 'object') continue;
+        const item = rawEntry as { etudiant_id?: unknown; statut?: unknown; remarque?: unknown };
+        const etudiantId = typeof item.etudiant_id === 'string' ? item.etudiant_id.trim() : '';
+        const statut = typeof item.statut === 'string' ? item.statut.trim().toUpperCase() : '';
+        if (!etudiantId || !enrolledSet.has(etudiantId)) continue;
+
+        if (statut === 'PENDING') {
+          await withdrawPresenceRecord({
+            seance_id: seanceId,
+            occurrence_id: occurrenceId,
+            etudiant_id: etudiantId,
+          });
+          await recalculateModuleAbsenceAndAlert(etudiantId, seance.module_id);
+          updatedCount += 1;
+        } else if (VALID_PRESENCE_STATUTS.has(statut as Presence['statut'])) {
+          await upsertPresenceRecord({
+            seance_id: seanceId,
+            occurrence_id: occurrenceId,
+            etudiant_id: etudiantId,
+            statut: statut as Presence['statut'],
+            mode: 'WEB',
+            mode_saisie: 'APPEL_ENSEIGNANT',
+            marque_par: req.user!.id,
+            remarque: typeof item.remarque === 'string' ? item.remarque.trim() : null,
+          });
+          const stats = await recalculateModuleAbsenceAndAlert(etudiantId, seance.module_id);
+          if (stats.thresholdExceeded) alertsTriggered += 1;
+          updatedCount += 1;
+        }
+      }
+
+      await logAudit({
+        entiteType: 'PRESENCE',
+        entiteId: seanceId,
+        action: 'BATCH_MANUAL_PRESENCE',
+        acteurId: req.user!.id,
+        details: {
+          seance_id: seanceId,
+          occurrence_id: occurrenceId,
+          updated_count: updatedCount,
+          alerts_triggered: alertsTriggered,
+        },
+      });
+
+      return res.status(200).json({
+        seance_id: seanceId,
+        occurrence_id: occurrenceId,
+        updatedCount,
+        alertsTriggered,
+      });
+    } catch (err) {
+      return next(err);
+    }
+  }
+);
+
+/**
+ * POST /api/presences/sync-progres
+ * Idempotently transmits finalized absences to the PROGRES mock (one unique message per absence) (P-08).
+ */
+router.post(
+  '/sync-progres',
+  authenticateJWT,
+  requireRole(ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const moduleId =
+        typeof (req.body as { module_id?: unknown })?.module_id === 'string'
+          ? String((req.body as { module_id?: string }).module_id).trim()
+          : '';
+
+      const [presencesList, seancesList, modulesList] = await Promise.all([
+        loadPresences(),
+        loadSeances(),
+        loadModules(),
+      ]);
+
+      const seanceMap = new Map(seancesList.map((s) => [s.id, s]));
+      const moduleMap = new Map(modulesList.map((m) => [m.id, m]));
+
+      const targetAbsences = presencesList.filter((p) => {
+        if (p.statut !== 'ABSENT') return false;
+        const s = seanceMap.get(p.seance_id);
+        if (!s) return false;
+        if (moduleId && s.module_id !== moduleId) return false;
+        if (req.user!.role === ROLES.N1_CHEF_DEPT && req.user!.departement_id) {
+          const mod = moduleMap.get(s.module_id);
+          if (mod && mod.departement_id !== req.user!.departement_id) return false;
+        }
+        return true;
+      });
+
+      let syncedCount = 0;
+      let duplicateIgnoredCount = 0;
+      let modeDegrade = false;
+
+      for (const absence of targetAbsences) {
+        const s = seanceMap.get(absence.seance_id);
+        const mod = s ? moduleMap.get(s.module_id) : undefined;
+        try {
+          const response = await fetch(`${config.externalMocks.progresBaseUrl}/absences`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Idempotency-Key': `presence-${absence.id}`,
+            },
+            body: JSON.stringify({
+              presence_id: absence.id,
+              etudiant_id: absence.etudiant_id,
+              seance_id: absence.seance_id,
+              occurrence_id: absence.occurrence_id ?? null,
+              module_id: s?.module_id ?? null,
+              module_code: mod?.code ?? null,
+              statut: absence.statut,
+              horodatage: absence.horodatage,
+            }),
+            signal: AbortSignal.timeout(config.externalMocks.timeoutMs),
+          });
+
+          if (!response.ok) {
+            modeDegrade = true;
+            break;
+          }
+          const payload = (await response.json()) as { duplicateIgnored?: boolean };
+          if (payload.duplicateIgnored) {
+            duplicateIgnoredCount += 1;
+          } else {
+            syncedCount += 1;
+          }
+        } catch {
+          modeDegrade = true;
+          break;
+        }
+      }
+
+      await logAudit({
+        entiteType: 'PROGRES_SYNC',
+        entiteId: moduleId || 'ALL',
+        action: 'SYNC_FINALIZED_ABSENCES',
+        acteurId: req.user!.id,
+        details: {
+          total_absences: targetAbsences.length,
+          synced_count: syncedCount,
+          duplicate_ignored_count: duplicateIgnoredCount,
+          mode_degrade: modeDegrade,
+        },
+      });
+
+      return res.status(200).json({
+        totalAbsences: targetAbsences.length,
+        syncedCount,
+        duplicateIgnoredCount,
+        modeDegrade,
       });
     } catch (err) {
       return next(err);

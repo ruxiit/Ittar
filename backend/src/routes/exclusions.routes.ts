@@ -11,7 +11,12 @@ import { authenticateJWT, requireRole } from '../middleware/auth.middleware.js';
 import { logAudit } from '../services/audit.service.js';
 import { generateExclusionPdfBuffer } from '../services/exclusion-pdf.service.js';
 import type { DecisionExclusion, Module } from '../types/domain.js';
-import { computeModuleAbsenceStats, createNotification } from './presences.routes.js';
+import {
+  MAX_TOTAL_ABSENCES,
+  MAX_UNJUSTIFIED_ABSENCES,
+  computeModuleAbsenceStats,
+  createNotification,
+} from './presences.routes.js';
 
 export const exclusionsRouter = Router();
 export const verifyRouter = Router();
@@ -96,39 +101,60 @@ function enrichDecision(decision: DecisionExclusion) {
     ? store.facultes.find((f) => f.id === dept.faculte_id)
     : store.facultes[0];
 
-  const isPending = decision.statut === 'PROPOSEE';
+  const isPendingChef = decision.statut === 'EN_ATTENTE_CHEF';
+  const isProposedDean = decision.statut === 'PROPOSEE';
   const isConfirmed = decision.statut === 'CONFIRMEE';
+  const isRefused = decision.statut === 'REFUSEE';
+  const isExonere = decision.statut === 'EXONERE';
+
+  const nbNonJustifiees = decision.nb_absences_non_justifiees ?? 0;
+  const nbJustifiees = decision.nb_absences_justifiees ?? 0;
+  const nbTotales = decision.nb_absences_totales ?? nbNonJustifiees + nbJustifiees;
 
   const timeline = [
     {
-      step: 'PROPOSITION_N1',
-      label: 'Proposition Chef Dépt (N1)',
+      step: 'SIGNALEMENT_AUTO',
+      label: 'Seuil atteint (3 NJ ou 5 Total)',
       status: 'completed' as const,
-      date: decision.date_proposition,
+      date: decision.created_at ?? decision.date_proposition,
+      actor: 'Système Ittar',
+    },
+    {
+      step: 'REVISION_CHEF_N1',
+      label: 'Décision Chef Dépt (N1)',
+      status: isPendingChef ? ('current' as const) : ('completed' as const),
+      date: isPendingChef
+        ? null
+        : isExonere
+          ? decision.date_decision
+          : decision.date_proposition,
       actor: proposer?.nom_complet ?? null,
     },
     {
       step: 'DECISION_N2',
       label: 'Décision Doyen (N2)',
-      status: isPending
-        ? ('current' as const)
-        : isConfirmed
-          ? ('completed' as const)
-          : ('rejected' as const),
-      date: decision.date_decision,
+      status: isPendingChef || isExonere
+        ? ('upcoming' as const)
+        : isProposedDean
+          ? ('current' as const)
+          : isConfirmed
+            ? ('completed' as const)
+            : ('rejected' as const),
+      date: isProposedDean || isPendingChef || isExonere ? null : decision.date_decision,
       actor: validator?.nom_complet ?? null,
     },
     {
       step: 'SYNC_PROGRES',
       label: 'Synchronisation PROGRES',
-      status: isPending
-        ? ('upcoming' as const)
-        : !isConfirmed
-          ? ('rejected' as const)
-          : decision.progres_synced
-            ? ('completed' as const)
-            : ('current' as const),
-      date: decision.progres_synced ? decision.date_decision : null,
+      status:
+        isPendingChef || isProposedDean || isExonere
+          ? ('upcoming' as const)
+          : isRefused
+            ? ('rejected' as const)
+            : decision.progres_synced
+              ? ('completed' as const)
+              : ('current' as const),
+      date: isConfirmed && decision.progres_synced ? decision.date_decision : null,
     },
   ];
 
@@ -138,7 +164,11 @@ function enrichDecision(decision: DecisionExclusion) {
     etudiant_matricule: student?.matricule ?? null,
     module_code: mod?.code ?? 'MODULE',
     module_nom: mod?.nom ?? mod?.intitule ?? mod?.code ?? 'Module',
-    seuil_absence_pct: mod?.seuil_absence_pct ?? 20,
+    nb_absences_non_justifiees: nbNonJustifiees,
+    nb_absences_justifiees: nbJustifiees,
+    nb_absences_totales: nbTotales,
+    max_absences_non_justifiees: mod?.max_absences_non_justifiees ?? MAX_UNJUSTIFIED_ABSENCES,
+    max_absences_totales: mod?.max_absences_totales ?? MAX_TOTAL_ABSENCES,
     proposee_par_nom: proposer?.nom_complet ?? null,
     validee_par_nom: validator?.nom_complet ?? null,
     departement_nom: dept?.nom ?? null,
@@ -266,54 +296,105 @@ exclusionsRouter.post(
       const stats = await computeModuleAbsenceStats(etudiantId, moduleId);
       const nowIso = new Date().toISOString();
 
-      const decision: DecisionExclusion = {
-        id: crypto.randomUUID(),
-        etudiant_id: etudiantId,
-        module_id: moduleId,
-        taux_absence_pct: stats.ratePct,
-        nb_absences_non_justifiees: stats.absentCount,
-        nb_total_seances: stats.totalSeances,
-        statut: 'PROPOSEE',
-        proposee_par: req.user!.id,
-        validee_par: null,
-        motif,
-        commentaire_decision: null,
-        pdf_verification_code: null,
-        progres_synced: false,
-        date_proposition: nowIso,
-        date_decision: null,
-        created_at: nowIso,
-        updated_at: nowIso,
-      };
+      // Upgrade any pending EN_ATTENTE_CHEF referral into PROPOSEE (escalated to Dean) instead of duplicating
+      const pendingChef = existingDecisions.find(
+        (d) =>
+          d.etudiant_id === etudiantId &&
+          d.module_id === moduleId &&
+          d.statut === 'EN_ATTENTE_CHEF'
+      );
 
-      if (isSupabaseActive() && supabaseAdmin) {
-        try {
-          const { data, error } = await supabaseAdmin
-            .from('decisions_exclusion')
-            .insert({
-              id: decision.id,
-              etudiant_id: decision.etudiant_id,
-              module_id: decision.module_id,
-              taux_absence_pct: decision.taux_absence_pct,
-              nb_absences_non_justifiees: decision.nb_absences_non_justifiees,
-              nb_total_seances: decision.nb_total_seances,
-              statut: decision.statut,
-              proposee_par: decision.proposee_par,
-              motif: decision.motif,
-              date_proposition: decision.date_proposition,
-            })
-            .select('*')
-            .single();
+      let decision: DecisionExclusion;
+      if (pendingChef) {
+        pendingChef.statut = 'PROPOSEE';
+        pendingChef.proposee_par = req.user!.id;
+        pendingChef.motif = motif;
+        pendingChef.nb_absences_non_justifiees = stats.absentCount;
+        pendingChef.nb_absences_justifiees = stats.justifiedCount;
+        pendingChef.nb_absences_totales = stats.totalAbsencesCount;
+        pendingChef.nb_total_seances = stats.totalSeances;
+        pendingChef.motif_depassement = stats.limitReason ?? 'MANUAL';
+        pendingChef.date_proposition = nowIso;
+        pendingChef.date_decision = null;
+        pendingChef.updated_at = nowIso;
+        decision = pendingChef;
 
-          if (!error && data) {
-            Object.assign(decision, data);
+        if (isSupabaseActive() && supabaseAdmin) {
+          try {
+            await supabaseAdmin
+              .from('decisions_exclusion')
+              .update({
+                statut: 'PROPOSEE',
+                proposee_par: decision.proposee_par,
+                motif: decision.motif,
+                nb_absences_non_justifiees: decision.nb_absences_non_justifiees,
+                nb_absences_justifiees: decision.nb_absences_justifiees,
+                nb_absences_totales: decision.nb_absences_totales,
+                nb_total_seances: decision.nb_total_seances,
+                motif_depassement: decision.motif_depassement,
+                date_proposition: decision.date_proposition,
+              })
+              .eq('id', decision.id);
+          } catch (err) {
+            console.warn('[Exclusions] Supabase upgrade EN_ATTENTE_CHEF fallback:', err);
           }
-        } catch (err) {
-          console.warn('[Exclusions] Supabase insert fallback to memory:', err);
         }
-      }
+      } else {
+        decision = {
+          id: crypto.randomUUID(),
+          etudiant_id: etudiantId,
+          module_id: moduleId,
+          taux_absence_pct: 0,
+          nb_absences_non_justifiees: stats.absentCount,
+          nb_absences_justifiees: stats.justifiedCount,
+          nb_absences_totales: stats.totalAbsencesCount,
+          nb_total_seances: stats.totalSeances,
+          motif_depassement: stats.limitReason ?? 'MANUAL',
+          statut: 'PROPOSEE',
+          proposee_par: req.user!.id,
+          validee_par: null,
+          motif,
+          commentaire_decision: null,
+          pdf_verification_code: null,
+          progres_synced: false,
+          date_proposition: nowIso,
+          date_decision: null,
+          created_at: nowIso,
+          updated_at: nowIso,
+        };
 
-      store.decisions_exclusion.push(decision);
+        if (isSupabaseActive() && supabaseAdmin) {
+          try {
+            const { data, error } = await supabaseAdmin
+              .from('decisions_exclusion')
+              .insert({
+                id: decision.id,
+                etudiant_id: decision.etudiant_id,
+                module_id: decision.module_id,
+                taux_absence_pct: 0,
+                nb_absences_non_justifiees: decision.nb_absences_non_justifiees,
+                nb_absences_justifiees: decision.nb_absences_justifiees,
+                nb_absences_totales: decision.nb_absences_totales,
+                nb_total_seances: decision.nb_total_seances,
+                motif_depassement: decision.motif_depassement,
+                statut: decision.statut,
+                proposee_par: decision.proposee_par,
+                motif: decision.motif,
+                date_proposition: decision.date_proposition,
+              })
+              .select('*')
+              .single();
+
+            if (!error && data) {
+              Object.assign(decision, data);
+            }
+          } catch (err) {
+            console.warn('[Exclusions] Supabase insert fallback to memory:', err);
+          }
+        }
+
+        store.decisions_exclusion.push(decision);
+      }
 
       await logAudit({
         entiteType: 'DECISION_EXCLUSION',
@@ -323,7 +404,9 @@ exclusionsRouter.post(
         details: {
           etudiant_id: etudiantId,
           module_id: moduleId,
-          taux_absence_pct: stats.ratePct,
+          absent_count: stats.absentCount,
+          justified_count: stats.justifiedCount,
+          total_absences_count: stats.totalAbsencesCount,
           motif,
         },
       });
@@ -332,8 +415,8 @@ exclusionsRouter.post(
       for (const doyen of doyens) {
         await createNotification({
           destinataire_id: doyen.id,
-          titre: `Proposition d'exclusion à statuer — ${student.nom_complet} (${mod.code})`,
-          message: `Le Chef de Département propose l'exclusion de ${student.nom_complet} en ${mod.code} (${stats.ratePct}% d'absences). Avis : ${motif}`,
+          titre: `Dossier d'exclusion transmis par le Chef Dépt — ${student.nom_complet} (${mod.code})`,
+          message: `Le Chef de Département transmet le dossier de ${student.nom_complet} en ${mod.code} (${stats.absentCount}/3 non justifiées · ${stats.totalAbsencesCount}/5 totales). Avis : ${motif}`,
           severite: 'WARNING',
           type: 'EXCLUSION',
           lien_action: '/exclusions',
@@ -346,6 +429,202 @@ exclusionsRouter.post(
       }
 
       return res.status(201).json({
+        decision: enrichDecision(decision),
+      });
+    } catch (err) {
+      return next(err);
+    }
+  }
+);
+
+/**
+ * PATCH /api/exclusions/:id/chef-review
+ * Chef de Département (N1) reviews a referred student (EN_ATTENTE_CHEF):
+ * - ACCEPT_JUSTIFICATIONS (EXONERE): excuses accepted, student cleared without escalation to Dean.
+ * - ESCALATE_TO_DEAN (PROPOSEE): excuses rejected, dossier escalated to Doyen (N2) for final confirmation/refusal.
+ */
+exclusionsRouter.patch(
+  '/:id/chef-review',
+  authenticateJWT,
+  requireRole(ROLES.N1_CHEF_DEPT),
+  async (req: Request<{ id: string }>, res: Response, next: NextFunction) => {
+    try {
+      const { id } = req.params;
+      const body = (req.body ?? {}) as {
+        decision?: unknown;
+        statut?: unknown;
+        avis_motive?: unknown;
+        commentaire_decision?: unknown;
+      };
+
+      const rawAction =
+        typeof body.decision === 'string' && body.decision.trim()
+          ? body.decision.trim().toUpperCase()
+          : typeof body.statut === 'string' && body.statut.trim()
+            ? body.statut.trim().toUpperCase()
+            : '';
+
+      const targetStatut: 'EXONERE' | 'PROPOSEE' | null =
+        rawAction === 'ACCEPT_JUSTIFICATIONS' || rawAction === 'EXONERE'
+          ? 'EXONERE'
+          : rawAction === 'ESCALATE_TO_DEAN' || rawAction === 'PROPOSEE'
+            ? 'PROPOSEE'
+            : null;
+
+      if (!targetStatut) {
+        return res.status(400).json({
+          error:
+            'decision doit être ACCEPT_JUSTIFICATIONS (EXONERE) ou ESCALATE_TO_DEAN (PROPOSEE)',
+        });
+      }
+
+      const decision = await findDecisionById(id);
+      if (!decision) {
+        return res.status(404).json({ error: `Dossier d'exclusion '${id}' introuvable` });
+      }
+
+      if (decision.statut === 'CONFIRMEE' || decision.statut === 'REFUSEE') {
+        return res.status(409).json({
+          error: 'Ce dossier a déjà été tranché par le Doyen et ne peut plus être modifié par le Chef de Département',
+        });
+      }
+
+      const [student, mod] = await Promise.all([
+        findUserById(decision.etudiant_id),
+        findModuleById(decision.module_id),
+      ]);
+
+      if (
+        req.user!.departement_id &&
+        mod?.departement_id &&
+        mod.departement_id !== req.user!.departement_id
+      ) {
+        return res.status(403).json({
+          error: 'Accès refusé : ce dossier appartient à un autre département',
+        });
+      }
+
+      const stats = await computeModuleAbsenceStats(decision.etudiant_id, decision.module_id);
+      const rawAvis = body.avis_motive ?? body.commentaire_decision;
+      const comment = typeof rawAvis === 'string' ? rawAvis.trim() : '';
+      const nowIso = new Date().toISOString();
+
+      decision.nb_absences_non_justifiees = stats.absentCount;
+      decision.nb_absences_justifiees = stats.justifiedCount;
+      decision.nb_absences_totales = stats.totalAbsencesCount;
+      decision.nb_total_seances = stats.totalSeances;
+      decision.motif_depassement = stats.limitReason ?? decision.motif_depassement;
+      decision.proposee_par = req.user!.id;
+      decision.updated_at = nowIso;
+
+      if (targetStatut === 'EXONERE') {
+        decision.statut = 'EXONERE';
+        decision.commentaire_decision =
+          comment || 'Justificatifs acceptés par le Chef de Département — étudiant régularisé.';
+        decision.date_decision = nowIso;
+      } else {
+        if (!comment && !decision.motif) {
+          return res.status(400).json({
+            error: 'Un avis motivé est requis pour transmettre le dossier au Doyen',
+          });
+        }
+        decision.statut = 'PROPOSEE';
+        decision.motif =
+          comment ||
+          decision.motif ||
+          `Justificatifs non retenus (${stats.absentCount}/3 non justifiées · ${stats.totalAbsencesCount}/5 totales).`;
+        decision.date_proposition = nowIso;
+        decision.date_decision = null;
+        decision.commentaire_decision = null;
+      }
+
+      if (!store.decisions_exclusion.some((d) => d.id === decision.id)) {
+        store.decisions_exclusion.push(decision);
+      }
+
+      if (isSupabaseActive() && supabaseAdmin) {
+        try {
+          await supabaseAdmin
+            .from('decisions_exclusion')
+            .update({
+              statut: decision.statut,
+              proposee_par: decision.proposee_par,
+              motif: decision.motif,
+              commentaire_decision: decision.commentaire_decision,
+              nb_absences_non_justifiees: decision.nb_absences_non_justifiees,
+              nb_absences_justifiees: decision.nb_absences_justifiees,
+              nb_absences_totales: decision.nb_absences_totales,
+              nb_total_seances: decision.nb_total_seances,
+              date_proposition: decision.date_proposition,
+              date_decision: decision.date_decision,
+            })
+            .eq('id', decision.id);
+        } catch (err) {
+          console.warn('[Exclusions] Supabase chef-review update fallback:', err);
+        }
+      }
+
+      await logAudit({
+        entiteType: 'DECISION_EXCLUSION',
+        entiteId: decision.id,
+        action:
+          targetStatut === 'EXONERE'
+            ? 'CHEF_ACCEPT_JUSTIFICATIONS'
+            : 'CHEF_ESCALATE_TO_DEAN',
+        acteurId: req.user!.id,
+        details: {
+          etudiant_id: decision.etudiant_id,
+          module_id: decision.module_id,
+          statut: decision.statut,
+          absent_count: stats.absentCount,
+          total_absences_count: stats.totalAbsencesCount,
+          comment: comment || null,
+        },
+      });
+
+      const moduleCode = mod?.code ?? 'MODULE';
+      const studentName = student?.nom_complet ?? 'Étudiant';
+
+      if (targetStatut === 'EXONERE') {
+        await createNotification({
+          destinataire_id: decision.etudiant_id,
+          titre: `Justificatifs acceptés par le Chef de Département (${moduleCode})`,
+          message: `Le Chef de Département a accepté vos justificatifs en ${moduleCode}. Votre situation d'assiduité est régularisée sans transmission au Doyen.`,
+          severite: 'INFO',
+          type: 'EXCLUSION',
+          lien_action: '/exclusions',
+          metadata: { decision_id: decision.id, statut: decision.statut },
+        });
+      } else {
+        await createNotification({
+          destinataire_id: decision.etudiant_id,
+          titre: `Dossier d'exclusion transmis au Doyen (${moduleCode})`,
+          message: `Le Chef de Département n'a pas retenu vos justificatifs en ${moduleCode} (${stats.absentCount}/3 non justifiées · ${stats.totalAbsencesCount}/5 totales). Le dossier est transmis au Doyen pour décision finale.`,
+          severite: 'URGENT',
+          type: 'EXCLUSION',
+          lien_action: '/exclusions',
+          metadata: { decision_id: decision.id, statut: decision.statut },
+        });
+
+        const doyens = store.utilisateurs.filter((u) => u.role === ROLES.N2_DOYEN);
+        for (const doyen of doyens) {
+          await createNotification({
+            destinataire_id: doyen.id,
+            titre: `Dossier d'exclusion transmis au Doyen — ${studentName} (${moduleCode})`,
+            message: `${studentName} (${moduleCode}) : ${stats.absentCount}/3 non justifiées · ${stats.totalAbsencesCount}/5 totales. Avis Chef Dépt : ${decision.motif}`,
+            severite: 'WARNING',
+            type: 'EXCLUSION',
+            lien_action: '/exclusions',
+            metadata: {
+              decision_id: decision.id,
+              etudiant_id: decision.etudiant_id,
+              module_id: decision.module_id,
+            },
+          });
+        }
+      }
+
+      return res.status(200).json({
         decision: enrichDecision(decision),
       });
     } catch (err) {
@@ -386,6 +665,13 @@ exclusionsRouter.patch(
       if (!decision) {
         return res.status(404).json({
           error: `Décision d'exclusion '${id}' introuvable`,
+        });
+      }
+
+      if (decision.statut === 'EN_ATTENTE_CHEF' || decision.statut === 'EXONERE') {
+        return res.status(400).json({
+          error:
+            "Ce dossier doit d'abord être examiné et transmis au Doyen par le Chef de Département (N1).",
         });
       }
 
@@ -495,7 +781,8 @@ exclusionsRouter.patch(
               etudiant_id: decision.etudiant_id,
               module_id: decision.module_id,
               module_code: moduleCode,
-              taux_absence_pct: decision.taux_absence_pct,
+              nb_absences_non_justifiees: decision.nb_absences_non_justifiees,
+              nb_absences_totales: decision.nb_absences_totales ?? decision.nb_absences_non_justifiees,
               statut: decision.statut,
               pdf_verification_code: verificationCode,
             }),
@@ -533,6 +820,86 @@ exclusionsRouter.patch(
       return res.status(200).json({
         decision: enrichDecision(decision),
         progresSynced: true,
+      });
+    } catch (err) {
+      return next(err);
+    }
+  }
+);
+
+/**
+ * POST /api/exclusions/:id/retry-sync
+ * Retries idempotent PROGRES synchronization for a confirmed exclusion after degraded mode.
+ */
+exclusionsRouter.post(
+  '/:id/retry-sync',
+  authenticateJWT,
+  requireRole(ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN),
+  async (req: Request<{ id: string }>, res: Response, next: NextFunction) => {
+    try {
+      const { id } = req.params;
+      const decision = await findDecisionById(id);
+      if (!decision) {
+        return res.status(404).json({
+          error: `Décision d'exclusion '${id}' introuvable`,
+        });
+      }
+
+      if (decision.statut === 'EN_ATTENTE_CHEF' || decision.statut === 'EXONERE') {
+        return res.status(400).json({
+          error:
+            "Ce dossier doit d'abord être examiné et transmis au Doyen par le Chef de Département (N1).",
+        });
+      }
+      if (decision.statut !== 'CONFIRMEE') {
+        return res.status(400).json({
+          error: 'Seules les décisions CONFIRMEE peuvent être synchronisées vers PROGRES',
+        });
+      }
+
+      const mod = await findModuleById(decision.module_id);
+      const moduleCode = mod?.code ?? 'MODULE';
+
+      let progresSynced = false;
+      try {
+        const progresResponse = await fetch(`${config.externalMocks.progresBaseUrl}/absences`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Idempotency-Key': `exclusion-${decision.id}`,
+          },
+          body: JSON.stringify({
+            decision_id: decision.id,
+            etudiant_id: decision.etudiant_id,
+            module_id: decision.module_id,
+            module_code: moduleCode,
+            taux_absence_pct: decision.taux_absence_pct,
+            statut: decision.statut,
+            pdf_verification_code: decision.pdf_verification_code,
+          }),
+          signal: AbortSignal.timeout(config.externalMocks.timeoutMs),
+        });
+        progresSynced = progresResponse.ok;
+      } catch {
+        progresSynced = false;
+      }
+
+      decision.progres_synced = progresSynced;
+      if (isSupabaseActive() && supabaseAdmin) {
+        try {
+          await supabaseAdmin
+            .from('decisions_exclusion')
+            .update({ progres_synced: progresSynced })
+            .eq('id', decision.id);
+        } catch (err) {
+          console.warn('[Exclusions] Supabase retry progres_synced fallback:', err);
+        }
+      }
+
+      return res.status(200).json({
+        decision: enrichDecision(decision),
+        progresSynced,
+        modeDegrade: !progresSynced,
       });
     } catch (err) {
       return next(err);
@@ -597,9 +964,11 @@ exclusionsRouter.get(
         etudiant_matricule: enriched.etudiant_matricule,
         module_code: enriched.module_code,
         module_nom: enriched.module_nom,
-        taux_absence_pct: decision.taux_absence_pct,
-        seuil_absence_pct: enriched.seuil_absence_pct,
-        nb_absences_non_justifiees: decision.nb_absences_non_justifiees,
+        nb_absences_non_justifiees: enriched.nb_absences_non_justifiees,
+        nb_absences_justifiees: enriched.nb_absences_justifiees,
+        nb_absences_totales: enriched.nb_absences_totales,
+        max_absences_non_justifiees: enriched.max_absences_non_justifiees,
+        max_absences_totales: enriched.max_absences_totales,
         nb_total_seances: decision.nb_total_seances,
         motif: decision.motif,
         commentaire_decision: decision.commentaire_decision,
@@ -663,7 +1032,11 @@ verifyRouter.get(
           etudiant_matricule: enriched.etudiant_matricule,
           module_code: enriched.module_code,
           module_nom: enriched.module_nom,
-          taux_absence_pct: decision.taux_absence_pct,
+          nb_absences_non_justifiees: enriched.nb_absences_non_justifiees,
+          nb_absences_justifiees: enriched.nb_absences_justifiees,
+          nb_absences_totales: enriched.nb_absences_totales,
+          max_absences_non_justifiees: enriched.max_absences_non_justifiees,
+          max_absences_totales: enriched.max_absences_totales,
           date_decision: decision.date_decision,
         },
       });

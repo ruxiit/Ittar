@@ -43,10 +43,13 @@ interface ExclusionItem {
   etudiant_matricule: string | null;
   module_code: string;
   module_nom: string;
-  taux_absence_pct: number;
   nb_absences_non_justifiees: number;
+  nb_absences_justifiees?: number;
+  nb_absences_totales?: number;
+  max_absences_non_justifiees?: number;
+  max_absences_totales?: number;
   nb_total_seances: number;
-  statut: 'PROPOSEE' | 'CONFIRMEE' | 'REFUSEE' | string;
+  statut: 'EN_ATTENTE_CHEF' | 'PROPOSEE' | 'CONFIRMEE' | 'REFUSEE' | 'EXONERE' | string;
   motif: string | null;
   commentaire_decision: string | null;
   pdf_verification_code: string | null;
@@ -103,6 +106,20 @@ interface EdtMetaResponse {
   modules?: MetaModule[];
 }
 
+interface FlaggedCandidate {
+  etudiant_id: string;
+  etudiant_nom: string;
+  module_id: string;
+  module_code: string;
+  absentCount: number;
+  justifiedCount?: number;
+  totalAbsencesCount: number;
+  maxUnjustified?: number;
+  maxTotalAbsences?: number;
+  totalSeances: number;
+  thresholdExceeded: boolean;
+}
+
 type NormalizedRole =
   | 'A1_ETUDIANT'
   | 'A2_ENSEIGNANT'
@@ -148,17 +165,20 @@ function formatDateTime(iso: string | null | undefined, lang: Lang): string {
 
 const STEP_LABELS: Record<Lang, Record<string, string>> = {
   ar: {
-    PROPOSITION_N1: 'اقتراح رئيس القسم (N1)',
-    DECISION_N2: 'قرار العميد (N2)',
+    SIGNALEMENT_AUTO: 'بلوغ الحد (3 غير مبررة / 5 إجمالي)',
+    REVISION_CHEF_N1: 'قرار رئيس القسم (N1)',
+    DECISION_N2: 'مصادقة العميد (N2)',
     SYNC_PROGRES: 'مزامنة PROGRES',
   },
   fr: {
-    PROPOSITION_N1: 'Proposition Chef Dépt (N1)',
+    SIGNALEMENT_AUTO: 'Seuil atteint (3 NJ / 5 Total)',
+    REVISION_CHEF_N1: 'Examen Chef Dépt (N1)',
     DECISION_N2: 'Décision Doyen (N2)',
     SYNC_PROGRES: 'Synchronisation PROGRES',
   },
   en: {
-    PROPOSITION_N1: 'Dept Head Proposal (N1)',
+    SIGNALEMENT_AUTO: 'Limit Reached (3 NJ / 5 Total)',
+    REVISION_CHEF_N1: 'Dept Head Review (N1)',
     DECISION_N2: 'Dean Decision (N2)',
     SYNC_PROGRES: 'PROGRES Sync',
   },
@@ -181,22 +201,33 @@ const COPY: Record<
     submitPropose: string;
     submitting: string;
     proposeSuccess: string;
+    chefAcceptSuccess: string;
+    chefEscalateSuccess: string;
     confirmSuccess: string;
     confirmDegraded: string;
     loading: string;
     emptyExclusions: string;
-    absenceRate: string;
+    absenceCountersLabel: string;
     unjustified: string;
+    totalAbsLabel: string;
+    justifiedShort: string;
     motifLabel: string;
     decisionCommentLabel: string;
     progresSynced: string;
     progresPending: string;
+    statusPendingChef: string;
+    statusExonere: string;
     statusProposed: string;
     statusConfirmed: string;
     statusRefused: string;
+    filterAll: string;
     downloadPdf: string;
     downloadingPdf: string;
     verifyLinkLabel: string;
+    chefReviewBox: string;
+    chefCommentPlaceholder: string;
+    chefAcceptBtn: string;
+    chefEscalateBtn: string;
     deanDecisionBox: string;
     deanCommentPlaceholder: string;
     confirmBtn: string;
@@ -210,42 +241,53 @@ const COPY: Record<
   }
 > = {
   ar: {
-    badge: 'W3 · الإقصاءات وسجل التدقيق',
-    heading: 'مسار قرارات الإقصاء وسجل التدقيق',
+    badge: 'W3 · الإحالات والإقصاءات والتدقيق',
+    heading: 'مسار الإحالة والإقصاء البيداغوجي',
     subheading:
-      'سير عمل ثلاثي المراحل (اقتراح رئيس القسم ← قرار العميد ← مزامنة PROGRES) مع شهادة PDF قابلة للتحقق العمومي.',
+      'رصد تلقائي عند 3 غيابات غير مبررة أو 5 إجمالاً ← مراجعة رئيس القسم (قبول التبريرات أو إحالة) ← مصادقة العميد أو الرفض.',
     refresh: 'تحديث',
-    proposeBtn: 'اقتراح إقصاء (N1)',
+    proposeBtn: 'إحالة مباشرة للعميد (N1)',
     cancel: 'إلغاء',
-    proposeTitle: 'تقديم اقتراح إقصاء بيداغوجي جديد (N1)',
+    proposeTitle: 'إحالة ملف طالب إلى العميد (N1)',
     studentField: 'الطالب',
     moduleField: 'المقياس',
-    avisField: 'الرأي المعلّل',
-    avisPlaceholder: 'تجاوز عتبة الغيابات غير المبررة في الأعمال الموجهة...',
-    submitPropose: 'إرسال الاقتراح للعميد',
+    avisField: 'قرار رئيس القسم المعلّل',
+    avisPlaceholder: 'رفض التبريرات بعد بلوغ 3 غيابات غير مبررة أو 5 غيابات إجمالاً...',
+    submitPropose: 'إحالة إلى العميد',
     submitting: 'جاري الحفظ...',
-    proposeSuccess: 'تم تسجيل اقتراح الإقصاء وإرساله للعميد.',
-    confirmSuccess: 'تم البت في قرار الإقصاء ومزامنته بنجاح.',
+    proposeSuccess: 'تمت إحالة الملف إلى العميد للبت النهائي.',
+    chefAcceptSuccess: 'تم قبول تبريرات الطالب وتسوية الملف دون إحالة للعميد.',
+    chefEscalateSuccess: 'تم رفض التبريرات وإحالة ملف الطالب إلى العميد.',
+    confirmSuccess: 'تم تسجيل قرار العميد ومزامنته بنجاح.',
     confirmDegraded:
       'تم حفظ القرار وإصدار رمز التحقق، لكن PROGRES غير متصل حالياً (وضع متدهور).',
-    loading: 'جاري تحميل قرارات الإقصاء...',
-    emptyExclusions: 'لا توجد قرارات أو اقتراحات إقصاء مسجلة حالياً.',
-    absenceRate: 'نسبة الغياب',
-    unjustified: 'غير مبررة',
-    motifLabel: 'السبب المعلّل',
-    decisionCommentLabel: 'تعليق العميد',
+    loading: 'جاري تحميل ملفات الإحالة والإقصاء...',
+    emptyExclusions: 'لا توجد ملفات إحالة أو قرارات إقصاء مسجلة حالياً.',
+    absenceCountersLabel: 'رصيد الغيابات',
+    unjustified: 'غير مبرر',
+    totalAbsLabel: 'الإجمالي',
+    justifiedShort: 'مبرر',
+    motifLabel: 'تقرير / سبب الإحالة',
+    decisionCommentLabel: 'قرار الإدارة',
     progresSynced: 'تمت المزامنة مع PROGRES',
     progresPending: 'بانتظار مزامنة PROGRES',
-    statusProposed: 'مقترح (N1)',
-    statusConfirmed: 'مؤكّد (N2)',
-    statusRefused: 'مرفوض (N2)',
+    statusPendingChef: 'محال لرئيس القسم (N1)',
+    statusExonere: 'تبرير مقبول · مبرّأ (N1)',
+    statusProposed: 'محال للعميد (N2)',
+    statusConfirmed: 'إقصاء مصادق عليه (N2)',
+    statusRefused: 'رفض المصادقة (N2)',
+    filterAll: 'الكل',
     downloadPdf: 'تحميل قرار PDF',
     downloadingPdf: 'جاري التحميل...',
     verifyLinkLabel: 'تحقق عمومي',
-    deanDecisionBox: 'بتّ العميد (N2)',
-    deanCommentPlaceholder: 'ملاحظات قرار العميد (اختياري)...',
-    confirmBtn: 'تأكيد الإقصاء',
-    refuseBtn: 'رفض الاقتراح',
+    chefReviewBox: 'بتّ رئيس القسم في التبريرات (N1)',
+    chefCommentPlaceholder: 'ملاحظة أو تعليل قرار رئيس القسم...',
+    chefAcceptBtn: 'قبول التبريرات (تبرئة)',
+    chefEscalateBtn: 'رفض التبريرات وإحالة للعميد',
+    deanDecisionBox: 'مصادقة العميد على الإقصاء (N2)',
+    deanCommentPlaceholder: 'تعليل قرار العميد (اختياري)...',
+    confirmBtn: 'المصادقة على الإقصاء',
+    refuseBtn: 'رفض المصادقة',
     auditTitle: 'سجل التدقيق غير القابل للتعديل (Audit Trail)',
     auditSubtitle: 'تتبّع فوري للعمليات البيداغوجية والأمنية — متاح للحوكمة فقط.',
     auditRestricted: 'سجل التدقيق الشامل مخصص لأدوار الحوكمة (N1 / N2 / N3).',
@@ -254,42 +296,53 @@ const COPY: Record<
     errorGeneric: 'تعذّر تنفيذ العملية.',
   },
   fr: {
-    badge: 'W3 · EXCLUSIONS & AUDIT',
-    heading: 'Workflow d’Exclusions & Journal d’Audit',
+    badge: 'W3 · TRANSFERS, EXCLUSIONS & AUDIT',
+    heading: 'Circuit d’Assiduité & Décisions d’Exclusion',
     subheading:
-      'Chaîne de décision en 3 étapes (Proposition N1 → Décision Doyen N2 → Synchro PROGRES) avec PDF officiel et QR vérifiable.',
+      'Seuil 3 NJ ou 5 absences totales → Examen Chef de Département (N1) → Validation ou refus du Doyen (N2) + PROGRES.',
     refresh: 'Actualiser',
-    proposeBtn: 'Proposer une exclusion (N1)',
+    proposeBtn: 'Transmettre au Doyen (N1)',
     cancel: 'Annuler',
-    proposeTitle: 'Nouvelle proposition d’exclusion pédagogique (N1)',
+    proposeTitle: 'Transmettre un dossier étudiant au Doyen (N1)',
     studentField: 'Étudiant',
     moduleField: 'Module',
-    avisField: 'Avis motivé',
-    avisPlaceholder: 'Dépassement du seuil d’absences non justifiées...',
-    submitPropose: 'Soumettre au Doyen',
+    avisField: 'Avis motivé du Chef de Département',
+    avisPlaceholder: 'Justificatifs non retenus après 3 absences NJ ou 5 absences totales...',
+    submitPropose: 'Transmettre au Doyen',
     submitting: 'Envoi...',
-    proposeSuccess: 'Proposition d’exclusion enregistrée et transmise au Doyen.',
+    proposeSuccess: 'Dossier transmis au Doyen pour validation.',
+    chefAcceptSuccess: 'Justificatifs acceptés : dossier régularisé sans transmission au Doyen.',
+    chefEscalateSuccess: 'Justificatifs rejetés : dossier transmis au Doyen.',
     confirmSuccess: 'Décision du Doyen enregistrée et synchronisée.',
     confirmDegraded:
       'Décision confirmée avec code QR généré, mais PROGRES est hors ligne (mode dégradé).',
-    loading: 'Chargement des décisions d’exclusion...',
-    emptyExclusions: 'Aucune décision d’exclusion enregistrée pour ce périmètre.',
-    absenceRate: 'Taux d’absence',
-    unjustified: 'non justifiées',
-    motifLabel: 'Avis motivé',
-    decisionCommentLabel: 'Décision Doyen',
+    loading: 'Chargement des dossiers d’exclusion...',
+    emptyExclusions: 'Aucun dossier d’exclusion enregistré pour ce périmètre.',
+    absenceCountersLabel: 'Compteurs d’absences',
+    unjustified: 'NJ',
+    totalAbsLabel: 'Total',
+    justifiedShort: 'just.',
+    motifLabel: 'Motif / Avis',
+    decisionCommentLabel: 'Décision',
     progresSynced: 'PROGRES synchronisé',
     progresPending: 'Synchro PROGRES en attente',
-    statusProposed: 'PROPOSÉE (N1)',
-    statusConfirmed: 'CONFIRMÉE (N2)',
-    statusRefused: 'REFUSÉE (N2)',
+    statusPendingChef: 'CHEZ CHEF DÉPT (N1)',
+    statusExonere: 'RÉGULARISÉ (N1)',
+    statusProposed: 'TRANSMIS DOYEN (N2)',
+    statusConfirmed: 'EXCLUSION VALIDÉE (N2)',
+    statusRefused: 'REFUSÉE DOYEN (N2)',
+    filterAll: 'Tous',
     downloadPdf: 'Télécharger PDF',
     downloadingPdf: 'Génération PDF...',
     verifyLinkLabel: 'Vérifier',
-    deanDecisionBox: 'Décision du Doyen (N2)',
+    chefReviewBox: 'Décision du Chef de Département (N1)',
+    chefCommentPlaceholder: 'Motif d’acceptation ou de rejet des justificatifs...',
+    chefAcceptBtn: 'Accepter justificatifs',
+    chefEscalateBtn: 'Rejeter & transmettre au Doyen',
+    deanDecisionBox: 'Validation du Doyen (N2)',
     deanCommentPlaceholder: 'Commentaire officiel du Doyen (optionnel)...',
-    confirmBtn: 'Confirmer l’exclusion',
-    refuseBtn: 'Refuser la proposition',
+    confirmBtn: 'Valider l’exclusion',
+    refuseBtn: 'Refuser l’exclusion',
     auditTitle: 'Journal d’Audit Immuable (Governance Feed)',
     auditSubtitle: 'Traçabilité en temps réel des actions critiques — réservé N1/N2/N3.',
     auditRestricted: 'Le journal d’audit complet est réservé à la gouvernance (N1 / N2 / N3).',
@@ -298,42 +351,53 @@ const COPY: Record<
     errorGeneric: 'Erreur lors du traitement de la requête.',
   },
   en: {
-    badge: 'W3 · EXCLUSIONS & AUDIT',
-    heading: 'Exclusions Workflow & Immutable Audit Trail',
+    badge: 'W3 · REFERRALS, EXCLUSIONS & AUDIT',
+    heading: 'Attendance Referral & Exclusion Workflow',
     subheading:
-      '3-step governance pipeline (N1 Proposal → N2 Dean Decision → PROGRES Sync) with verifiable PDF certificates.',
+      'Triggered at 3 unjustified or 5 total absences → Dept Head review (N1) → Dean validation or refusal (N2) + PROGRES.',
     refresh: 'Refresh',
-    proposeBtn: 'Propose Exclusion (N1)',
+    proposeBtn: 'Refer to Dean (N1)',
     cancel: 'Cancel',
-    proposeTitle: 'New Pedagogical Exclusion Proposal (N1)',
+    proposeTitle: 'Refer Student File to Dean (N1)',
     studentField: 'Student',
     moduleField: 'Module',
-    avisField: 'Reasoned Opinion',
-    avisPlaceholder: 'Exceeded maximum unjustified absence threshold...',
+    avisField: 'Dept Head Reasoned Opinion',
+    avisPlaceholder: 'Justifications rejected after reaching 3 unjustified or 5 total absences...',
     submitPropose: 'Submit to Dean',
     submitting: 'Submitting...',
-    proposeSuccess: 'Exclusion proposal saved and routed to the Dean.',
+    proposeSuccess: 'Dossier escalated to the Dean.',
+    chefAcceptSuccess: 'Justifications accepted: student cleared without Dean escalation.',
+    chefEscalateSuccess: 'Justifications rejected: dossier escalated to the Dean.',
     confirmSuccess: 'Dean decision recorded and synchronized.',
     confirmDegraded:
       'Decision confirmed with verification code, but PROGRES is offline (degraded mode).',
-    loading: 'Loading exclusion decisions...',
-    emptyExclusions: 'No exclusion decisions found for your scope.',
-    absenceRate: 'Absence Rate',
-    unjustified: 'unjustified',
-    motifLabel: 'Motif',
-    decisionCommentLabel: 'Dean Comment',
+    loading: 'Loading exclusion dossiers...',
+    emptyExclusions: 'No exclusion dossiers found for your scope.',
+    absenceCountersLabel: 'Absence Counters',
+    unjustified: 'unexc.',
+    totalAbsLabel: 'Total',
+    justifiedShort: 'excused',
+    motifLabel: 'Motif / Opinion',
+    decisionCommentLabel: 'Decision',
     progresSynced: 'PROGRES Synced',
     progresPending: 'PROGRES Sync Pending',
-    statusProposed: 'PROPOSED (N1)',
-    statusConfirmed: 'CONFIRMED (N2)',
-    statusRefused: 'REFUSED (N2)',
+    statusPendingChef: 'DEPT HEAD REVIEW (N1)',
+    statusExonere: 'CLEARED (N1)',
+    statusProposed: 'WITH DEAN (N2)',
+    statusConfirmed: 'CONFIRMED EXCLUSION (N2)',
+    statusRefused: 'DEAN REFUSED (N2)',
+    filterAll: 'All',
     downloadPdf: 'Download PDF',
     downloadingPdf: 'Generating PDF...',
     verifyLinkLabel: 'Verify',
-    deanDecisionBox: 'Dean Decision (N2)',
+    chefReviewBox: 'Dept Head Justification Review (N1)',
+    chefCommentPlaceholder: 'Reason for accepting or rejecting justifications...',
+    chefAcceptBtn: 'Accept Justifications',
+    chefEscalateBtn: 'Reject & Escalate to Dean',
+    deanDecisionBox: 'Dean Exclusion Decision (N2)',
     deanCommentPlaceholder: 'Optional official Dean comment...',
     confirmBtn: 'Confirm Exclusion',
-    refuseBtn: 'Refuse Proposal',
+    refuseBtn: 'Refuse Exclusion',
     auditTitle: 'Immutable Audit Trail',
     auditSubtitle: 'Live governance event stream — restricted to N1, N2, and N3.',
     auditRestricted: 'Full audit trail is restricted to governance roles (N1 / N2 / N3).',
@@ -367,6 +431,8 @@ export function W3ExclusionsAuditPanel({
   const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
   const [students, setStudents] = useState<MetaStudent[]>([]);
   const [modules, setModules] = useState<MetaModule[]>([]);
+  const [flaggedCandidates, setFlaggedCandidates] = useState<FlaggedCandidate[]>([]);
+  const [retryingId, setRetryingId] = useState<string | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -380,10 +446,13 @@ export function W3ExclusionsAuditPanel({
   const [propAvis, setPropAvis] = useState('');
   const [proposing, setProposing] = useState(false);
 
-  // N2 decision comments per exclusion id
+  // N1 Chef de Département & N2 Dean review comments
+  const [chefComments, setChefComments] = useState<Record<string, string>>({});
+  const [chefBusyId, setChefBusyId] = useState<string | null>(null);
   const [decisionComments, setDecisionComments] = useState<Record<string, string>>({});
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const [downloadingPdfId, setDownloadingPdfId] = useState<string | null>(null);
+  const [statusFilter, setStatusFilter] = useState<string>('ALL');
 
   // Audit filter
   const [entityFilter, setEntityFilter] = useState<string>('ALL');
@@ -409,13 +478,18 @@ export function W3ExclusionsAuditPanel({
 
       if (isN1) {
         try {
-          const meta = await apiRequest<EdtMetaResponse>('/edt/meta');
+          const [meta, sumRes] = await Promise.all([
+            apiRequest<EdtMetaResponse>('/edt/meta'),
+            apiRequest<{ studentStats?: FlaggedCandidate[] }>('/presences/summary').catch(() => null),
+          ]);
           const stList = Array.isArray(meta?.etudiants) ? meta.etudiants : [];
           const modList = Array.isArray(meta?.modules) ? meta.modules : [];
           setStudents(stList);
           setModules(modList);
           setPropStudentId((prev) => prev || stList[0]?.id || '');
           setPropModuleId((prev) => prev || modList[0]?.id || '');
+          const flagged = (sumRes?.studentStats ?? []).filter((s) => s.thresholdExceeded);
+          setFlaggedCandidates(flagged);
         } catch {
           // Non-fatal
         }
@@ -465,6 +539,35 @@ export function W3ExclusionsAuditPanel({
       setErrorMsg(err instanceof ApiError ? err.message : c.errorGeneric);
     } finally {
       setProposing(false);
+    }
+  }
+
+  async function handleChefReview(
+    exclusionId: string,
+    decision: 'ACCEPT_JUSTIFICATIONS' | 'ESCALATE_TO_DEAN'
+  ) {
+    setChefBusyId(exclusionId);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    setDegradedWarning(null);
+    try {
+      const comment = (chefComments[exclusionId] || '').trim();
+      await apiRequest(`/exclusions/${encodeURIComponent(exclusionId)}/chef-review`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          decision,
+          avis_motive: comment,
+          commentaire_decision: comment,
+        }),
+      });
+      setSuccessMsg(
+        decision === 'ACCEPT_JUSTIFICATIONS' ? c.chefAcceptSuccess : c.chefEscalateSuccess
+      );
+      await fetchData();
+    } catch (err) {
+      setErrorMsg(err instanceof ApiError ? err.message : c.errorGeneric);
+    } finally {
+      setChefBusyId(null);
     }
   }
 
@@ -518,11 +621,41 @@ export function W3ExclusionsAuditPanel({
     }
   }
 
+  async function handleRetrySync(exclusionId: string) {
+    setRetryingId(exclusionId);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    setDegradedWarning(null);
+    try {
+      const res = await apiRequest<ConfirmExclusionResponse>(
+        `/exclusions/${encodeURIComponent(exclusionId)}/retry-sync`,
+        { method: 'POST' }
+      );
+      if (res.modeDegrade) {
+        setDegradedWarning(c.confirmDegraded);
+      } else {
+        setSuccessMsg(c.confirmSuccess);
+      }
+      await fetchData();
+    } catch (err) {
+      setErrorMsg(err instanceof ApiError ? err.message : c.errorGeneric);
+    } finally {
+      setRetryingId(null);
+    }
+  }
+
   function getStatutBadge(statut: string): { variant: 'green' | 'orange' | 'red'; label: string } {
     if (statut === 'CONFIRMEE') return { variant: 'red', label: c.statusConfirmed };
     if (statut === 'REFUSEE') return { variant: 'green', label: c.statusRefused };
+    if (statut === 'EXONERE') return { variant: 'green', label: c.statusExonere };
+    if (statut === 'EN_ATTENTE_CHEF') return { variant: 'orange', label: c.statusPendingChef };
     return { variant: 'orange', label: c.statusProposed };
   }
+
+  const filteredExclusions = useMemo(() => {
+    if (statusFilter === 'ALL') return exclusions;
+    return exclusions.filter((e) => e.statut === statusFilter);
+  }, [exclusions, statusFilter]);
 
   const entityTypes = useMemo(() => {
     const set = new Set<string>();
@@ -619,6 +752,26 @@ export function W3ExclusionsAuditPanel({
           className="mt-4 rounded-2xl border border-[#00752E]/25 bg-[#F5F5F7] p-4 space-y-3"
         >
           <div className="text-sm font-bold text-[#1D1D1F]">{c.proposeTitle}</div>
+          {flaggedCandidates.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {flaggedCandidates.slice(0, 6).map((fc) => (
+                <button
+                  key={`${fc.etudiant_id}-${fc.module_id}`}
+                  type="button"
+                  onClick={() => {
+                    setPropStudentId(fc.etudiant_id);
+                    setPropModuleId(fc.module_id);
+                    setPropAvis(
+                      `Dépassement réglementaire ${fc.module_code} : ${fc.absentCount}/${fc.maxUnjustified ?? 3} non justifiées · ${fc.totalAbsencesCount}/${fc.maxTotalAbsences ?? 5} totales`
+                    );
+                  }}
+                  className="rounded-full border border-[#DC220B]/30 bg-[#FDECEB] px-2.5 py-1 text-[11px] font-semibold text-[#AC1300] hover:bg-[#DC220B] hover:text-white cursor-pointer"
+                >
+                  {fc.etudiant_nom} · {fc.module_code} ({fc.absentCount}/3 NJ · {fc.totalAbsencesCount}/5)
+                </button>
+              ))}
+            </div>
+          )}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <label className="block space-y-1">
               <span className="text-xs font-semibold text-[#1D1D1F]">{c.studentField}</span>
@@ -688,19 +841,49 @@ export function W3ExclusionsAuditPanel({
       <div className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-12">
         {/* Exclusions Column */}
         <div className={isGovernance ? 'space-y-3 lg:col-span-7' : 'space-y-3 lg:col-span-12'}>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {[
+              { id: 'ALL', label: c.filterAll },
+              { id: 'EN_ATTENTE_CHEF', label: c.statusPendingChef },
+              { id: 'PROPOSEE', label: c.statusProposed },
+              { id: 'CONFIRMEE', label: c.statusConfirmed },
+              { id: 'EXONERE', label: c.statusExonere },
+              { id: 'REFUSEE', label: c.statusRefused },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setStatusFilter(tab.id)}
+                className={`rounded-full border px-3 py-1 text-[11px] font-semibold cursor-pointer ${
+                  statusFilter === tab.id
+                    ? 'border-[#1D1D1F] bg-[#1D1D1F] text-white'
+                    : 'border-[#E5E5EA] bg-[#F5F5F7] text-[#6E6E73] hover:text-[#1D1D1F]'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
           {loading ? (
             <div className="rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7] p-6 text-center text-xs text-[#6E6E73]">
               {c.loading}
             </div>
-          ) : exclusions.length === 0 ? (
+          ) : filteredExclusions.length === 0 ? (
             <div className="rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7] p-6 text-center text-xs text-[#6E6E73]">
               {c.emptyExclusions}
             </div>
           ) : (
-            exclusions.map((ex) => {
+            filteredExclusions.map((ex) => {
               const badge = getStatutBadge(ex.statut);
+              const isChefBusy = chefBusyId === ex.id;
               const isConfirming = confirmingId === ex.id;
               const isDownloading = downloadingPdfId === ex.id;
+              const nbNj = ex.nb_absences_non_justifiees ?? 0;
+              const nbJust = ex.nb_absences_justifiees ?? 0;
+              const nbTot = ex.nb_absences_totales ?? nbNj + nbJust;
+              const maxNj = ex.max_absences_non_justifiees ?? 3;
+              const maxTot = ex.max_absences_totales ?? 5;
 
               return (
                 <article
@@ -718,12 +901,24 @@ export function W3ExclusionsAuditPanel({
                           {badge.label}
                         </StatusBadge>
                         {ex.statut === 'CONFIRMEE' && (
-                          <StatusBadge
-                            variant={ex.progres_synced ? 'green' : 'orange'}
-                            mono
-                          >
-                            {ex.progres_synced ? c.progresSynced : c.progresPending}
-                          </StatusBadge>
+                          <div className="inline-flex items-center gap-1.5">
+                            <StatusBadge
+                              variant={ex.progres_synced ? 'green' : 'orange'}
+                              mono
+                            >
+                              {ex.progres_synced ? c.progresSynced : c.progresPending}
+                            </StatusBadge>
+                            {!ex.progres_synced && (isN1 || isN2) && (
+                              <button
+                                type="button"
+                                disabled={retryingId === ex.id}
+                                onClick={() => void handleRetrySync(ex.id)}
+                                className="rounded-full border border-[#D97706]/35 bg-[#FEF3C7] px-2 py-0.5 font-mono text-[10px] font-bold text-[#92400E] hover:bg-[#D97706] hover:text-white cursor-pointer"
+                              >
+                                {retryingId === ex.id ? '...' : 'Retry Sync'}
+                              </button>
+                            )}
+                          </div>
                         )}
                       </div>
 
@@ -740,13 +935,16 @@ export function W3ExclusionsAuditPanel({
 
                     <div className="shrink-0 rounded-xl border border-[#E5E5EA] bg-white px-3 py-2 text-start sm:text-end">
                       <div className="text-[10px] font-medium uppercase tracking-wider text-[#6E6E73]">
-                        {c.absenceRate}
+                        {c.absenceCountersLabel}
                       </div>
-                      <div className="font-mono text-base font-bold text-[#DC220B]">
-                        {ex.taux_absence_pct}%
+                      <div className="font-mono text-sm font-bold text-[#DC220B]">
+                        {nbNj}/{maxNj} {c.unjustified}
                       </div>
-                      <div className="font-mono text-[10px] text-[#6E6E73]">
-                        {ex.nb_absences_non_justifiees}/{ex.nb_total_seances} {c.unjustified}
+                      <div className="font-mono text-[11px] font-semibold text-[#1D1D1F]">
+                        {c.totalAbsLabel}: {nbTot}/{maxTot}{' '}
+                        <span className="text-[10px] font-normal text-[#6E6E73]">
+                          ({nbJust} {c.justifiedShort})
+                        </span>
                       </div>
                     </div>
                   </div>
@@ -771,9 +969,9 @@ export function W3ExclusionsAuditPanel({
                     </div>
                   )}
 
-                  {/* 3-Step Timeline */}
+                  {/* 4-Step Timeline */}
                   <div className="rounded-xl border border-[#E5E5EA] bg-white p-3">
-                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
                       {(ex.timeline || []).map((step) => {
                         const localizedLabel =
                           STEP_LABELS[lang]?.[step.step] ?? step.label;
@@ -817,6 +1015,47 @@ export function W3ExclusionsAuditPanel({
                       })}
                     </div>
                   </div>
+
+                  {/* N1 Chef de Département Action Box */}
+                  {isN1 && ex.statut === 'EN_ATTENTE_CHEF' && (
+                    <div className="rounded-xl border border-[#00752E]/30 bg-white p-3 space-y-2.5">
+                      <div className="text-xs font-bold text-[#1D1D1F]">
+                        {c.chefReviewBox}
+                      </div>
+                      <input
+                        type="text"
+                        value={chefComments[ex.id] ?? ''}
+                        onChange={(e) =>
+                          setChefComments((prev) => ({
+                            ...prev,
+                            [ex.id]: e.target.value,
+                          }))
+                        }
+                        placeholder={c.chefCommentPlaceholder}
+                        className="w-full rounded-xl border border-[#E5E5EA] bg-[#FBFBFD] px-3 py-1.5 text-xs text-[#1D1D1F] placeholder:text-[#6E6E73] focus:border-[#00752E] focus:outline-none"
+                      />
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          disabled={isChefBusy}
+                          onClick={() => void handleChefReview(ex.id, 'ACCEPT_JUSTIFICATIONS')}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-[#00752E]/35 bg-[#EAF6EE] px-3.5 py-1.5 text-xs font-semibold text-[#00752E] hover:bg-[#00752E] hover:text-white cursor-pointer disabled:opacity-60"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          <span>{c.chefAcceptBtn}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isChefBusy}
+                          onClick={() => void handleChefReview(ex.id, 'ESCALATE_TO_DEAN')}
+                          className="inline-flex items-center gap-1.5 rounded-full bg-[#DC220B] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#AC1300] cursor-pointer disabled:opacity-60"
+                        >
+                          <ShieldAlert className="h-3.5 w-3.5" />
+                          <span>{c.chefEscalateBtn}</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
 
                   {/* N2 Dean Action Box */}
                   {isN2 && ex.statut === 'PROPOSEE' && (

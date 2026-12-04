@@ -436,6 +436,8 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
       coefficient: 3,
       credits: 6,
       seuil_absence_pct: 20,
+      max_absences_non_justifiees: 3,
+      max_absences_totales: 5,
       has_cm: true,
       has_td: true,
       has_tp: true,
@@ -457,6 +459,8 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
       coefficient: 3,
       credits: 6,
       seuil_absence_pct: 20,
+      max_absences_non_justifiees: 3,
+      max_absences_totales: 5,
       has_cm: true,
       has_td: true,
       has_tp: true,
@@ -478,6 +482,8 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
       coefficient: 2,
       credits: 4,
       seuil_absence_pct: 20,
+      max_absences_non_justifiees: 3,
+      max_absences_totales: 5,
       has_cm: true,
       has_td: true,
       has_tp: false,
@@ -499,6 +505,8 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
       coefficient: 2,
       credits: 4,
       seuil_absence_pct: 20,
+      max_absences_non_justifiees: 3,
+      max_absences_totales: 5,
       has_cm: true,
       has_td: false,
       has_tp: true,
@@ -520,6 +528,8 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
       coefficient: 3,
       credits: 6,
       seuil_absence_pct: 20,
+      max_absences_non_justifiees: 3,
+      max_absences_totales: 5,
       has_cm: true,
       has_td: true,
       has_tp: false,
@@ -541,6 +551,8 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
       coefficient: 2,
       credits: 4,
       seuil_absence_pct: 20,
+      max_absences_non_justifiees: 3,
+      max_absences_totales: 5,
       has_cm: true,
       has_td: true,
       has_tp: false,
@@ -786,11 +798,19 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
     }
   }
 
-  // 10b. Active QR Session on seance 2 (ALGO3 TD G1)
+  // 10b. Active QR Session on seance 2 (ALGO3 TD G1) linked to its occurrence
+  const seance1Occ = seance_occurrences.find(
+    (o) => o.seance_id === seances[0].id && o.date_seance === '2026-11-29'
+  ) ?? seance_occurrences.find((o) => o.seance_id === seances[0].id);
+  const seance2Occ = seance_occurrences.find(
+    (o) => o.seance_id === seances[1].id && o.date_seance === '2026-11-30'
+  ) ?? seance_occurrences.find((o) => o.seance_id === seances[1].id);
+
   const sessions_qr: SessionQR[] = [
     {
       id: deterministicUuid(18, 1),
       seance_id: seances[1].id,
+      occurrence_id: seance2Occ?.id ?? null,
       enseignant_id: teacherIds[0],
       nonce_secret: 'ittar-seed-qr-nonce-seance-2',
       active: true,
@@ -800,7 +820,7 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
     },
   ];
 
-  // 11. Sample Presences (linked to published seances 1 & 2)
+  // 11. Sample Presences (linked to published seances 1 & 2 and their occurrences)
   const g1Student1Id = deterministicUuid(4, 1);
   const g1Student2Id = deterministicUuid(4, 2);
   const g2Student1Id = deterministicUuid(4, 31);
@@ -809,6 +829,7 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
     {
       id: deterministicUuid(13, 1),
       seance_id: seances[0].id,
+      occurrence_id: seance1Occ?.id ?? null,
       etudiant_id: g1Student1Id,
       statut: 'PRESENT',
       mode: 'QR_CODE',
@@ -818,6 +839,7 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
     {
       id: deterministicUuid(13, 2),
       seance_id: seances[0].id,
+      occurrence_id: seance1Occ?.id ?? null,
       etudiant_id: g1Student2Id,
       statut: 'ABSENT',
       mode: 'WEB',
@@ -827,6 +849,7 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
     {
       id: deterministicUuid(13, 3),
       seance_id: seances[1].id,
+      occurrence_id: seance2Occ?.id ?? null,
       etudiant_id: g1Student1Id,
       statut: 'ABSENT',
       mode: 'WEB',

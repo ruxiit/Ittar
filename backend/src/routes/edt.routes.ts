@@ -351,7 +351,7 @@ router.get('/meta', authenticateJWT, async (req: Request, res: Response, next: N
                 u.role === ROLES.A1_ETUDIANT &&
                 (!deptFilter || u.departement_id === deptFilter)
             )
-            .slice(0, 30)
+            .slice(0, 200)
             .map((u) => ({
               id: u.id,
               nom_complet: u.nom_complet,

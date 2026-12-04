@@ -108,7 +108,9 @@ export interface Module {
   semestre: string;
   coefficient: number;
   credits: number;
-  seuil_absence_pct: number;
+  seuil_absence_pct?: number;
+  max_absences_non_justifiees?: number;
+  max_absences_totales?: number;
   has_cm?: boolean;
   has_td?: boolean;
   has_tp?: boolean;
@@ -293,10 +295,13 @@ export interface DecisionExclusion {
   id: string;
   etudiant_id: string;
   module_id: string;
-  taux_absence_pct: number;
+  taux_absence_pct?: number;
   nb_absences_non_justifiees: number;
+  nb_absences_justifiees?: number;
+  nb_absences_totales?: number;
   nb_total_seances: number;
-  statut: 'PROPOSEE' | 'CONFIRMEE' | 'REFUSEE';
+  motif_depassement?: 'UNJUSTIFIED_LIMIT' | 'TOTAL_LIMIT' | 'BOTH' | 'MANUAL' | string | null;
+  statut: 'EN_ATTENTE_CHEF' | 'PROPOSEE' | 'CONFIRMEE' | 'REFUSEE' | 'EXONERE';
   proposee_par: string | null;
   validee_par: string | null;
   motif: string | null;

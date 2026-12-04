@@ -60,6 +60,7 @@ function PortalWorkspace() {
   const [authUser, setAuthUser] = useState<AuthSessionUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [selectedTab, setSelectedTab] = useState<PortalTabId>('timetable');
+  const [pendingAttendanceSeanceId, setPendingAttendanceSeanceId] = useState<string | null>(null);
   const [notifRefreshTick, setNotifRefreshTick] = useState(0);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [chaos, setChaos] = useState<ChaosState>({
@@ -119,6 +120,11 @@ function PortalWorkspace() {
 
   const handleDataChanged = useCallback(() => {
     setNotifRefreshTick((n) => n + 1);
+  }, []);
+
+  const handleOpenAttendance = useCallback((seanceId: string) => {
+    setPendingAttendanceSeanceId(seanceId);
+    setSelectedTab('attendance');
   }, []);
 
   const handleLogout = useCallback(() => {
@@ -238,25 +244,9 @@ function PortalWorkspace() {
           {/* Clean Workspace Context Header */}
           <section className="flex flex-col justify-between gap-3 rounded-3xl border border-[#E5E5EA] bg-white p-4 shadow-2xs sm:flex-row sm:items-center sm:p-5 print:hidden">
             <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <StatusBadge variant="green" pulse>
-                  {t.portal.activeSessionBadge}
-                </StatusBadge>
-                <span className={`rounded-full px-2.5 py-0.5 font-mono text-[10px] font-bold ${roleTheme.softBg} ${roleTheme.accentText}`}>
-                  {roleTheme.title[lang]}
-                </span>
-                {authUser.matricule && (
-                  <span className="font-mono text-[11px] text-[#6E6E73]">
-                    {authUser.matricule}
-                  </span>
-                )}
-              </div>
-              <h1 className="mt-2 text-lg font-bold tracking-tight text-[#1D1D1F] sm:text-xl">
+              <h1 className="text-lg font-bold tracking-tight text-[#1D1D1F] sm:text-xl">
                 {activeSectionMeta?.label[lang] ?? t.portal.tabs[activeTab]}
               </h1>
-              <p className="mt-0.5 text-xs text-[#6E6E73] sm:text-sm">
-                {activeSectionMeta?.desc[lang] ?? roleTheme.scopeSubtitle[lang]}
-              </p>
             </div>
 
             <div className="flex items-center gap-2.5">
@@ -267,12 +257,6 @@ function PortalWorkspace() {
                 onNavigateTab={setSelectedTab}
                 refreshSignal={notifRefreshTick}
               />
-              <div className="shrink-0 rounded-2xl bg-[#F5F5F7] px-3.5 py-2.5 text-xs">
-                <div className="font-semibold text-[#1D1D1F]">{authUser.nom_complet}</div>
-                <div className="mt-0.5 font-mono text-[11px] text-[#6E6E73]">
-                  {t.brand.university}
-                </div>
-              </div>
             </div>
           </section>
 
@@ -285,6 +269,7 @@ function PortalWorkspace() {
                 userGroupIds={authUser.group_ids}
                 r13Offline={chaos.r13Offline}
                 onDataChanged={handleDataChanged}
+                onOpenAttendance={handleOpenAttendance}
               />
             )}
 
@@ -292,6 +277,7 @@ function PortalWorkspace() {
               <M2AttendancePanel
                 userRole={authUser.role}
                 userId={authUser.id}
+                initialSeanceId={pendingAttendanceSeanceId}
                 onDataChanged={handleDataChanged}
               />
             )}

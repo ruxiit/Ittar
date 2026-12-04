@@ -277,10 +277,14 @@ export const swaggerSpec: JsonObject = {
           id: { type: 'string', format: 'uuid' },
           etudiant_id: { type: 'string', format: 'uuid' },
           module_id: { type: 'string', format: 'uuid' },
-          taux_absence_pct: { type: 'number', example: 25.0 },
           nb_absences_non_justifiees: { type: 'integer', example: 3 },
+          nb_absences_justifiees: { type: 'integer', example: 2 },
+          nb_absences_totales: { type: 'integer', example: 5 },
           nb_total_seances: { type: 'integer', example: 12 },
-          statut: { type: 'string', enum: ['PROPOSEE', 'CONFIRMEE', 'REFUSEE'] },
+          statut: {
+            type: 'string',
+            enum: ['EN_ATTENTE_CHEF', 'PROPOSEE', 'CONFIRMEE', 'REFUSEE', 'EXONERE'],
+          },
           proposee_par: { type: 'string', format: 'uuid', nullable: true },
           validee_par: { type: 'string', format: 'uuid', nullable: true },
           motif: { type: 'string', nullable: true },
@@ -894,7 +898,7 @@ export const swaggerSpec: JsonObject = {
     '/api/presences/manual': {
       post: {
         tags: ['M2 - QR & Présences'],
-        summary: 'Saisie manuelle de présence (A2 ou N1) avec alerte seuil rouge',
+        summary: 'Saisie manuelle ou retrait (PENDING) de présence (A2 ou N1) avec alerte seuil rouge',
         security: [{ bearerAuth: [] }],
         requestBody: {
           required: true,
@@ -905,8 +909,9 @@ export const swaggerSpec: JsonObject = {
                 required: ['seance_id', 'etudiant_id', 'statut'],
                 properties: {
                   seance_id: { type: 'string', format: 'uuid' },
+                  occurrence_id: { type: 'string', format: 'uuid' },
                   etudiant_id: { type: 'string', format: 'uuid' },
-                  statut: { type: 'string', enum: ['PRESENT', 'ABSENT', 'JUSTIFIE'] },
+                  statut: { type: 'string', enum: ['PRESENT', 'ABSENT', 'JUSTIFIE', 'PENDING'] },
                 },
               },
             },
@@ -915,6 +920,113 @@ export const swaggerSpec: JsonObject = {
         responses: {
           '200': { description: 'Présence mise à jour et taux recalculé' },
           '401': jsonErrorResponse('Authentification requise'),
+          '403': jsonErrorResponse('Rôle insuffisant'),
+        },
+      },
+    },
+    '/api/presences/seances/{seanceId}/roster': {
+      get: {
+        tags: ['M2 - QR & Présences'],
+        summary: 'Liste pré-remplie des étudiants inscrits à la séance avec statut courant et taux d’absence (P-01)',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'seanceId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+          { name: 'occurrence_id', in: 'query', schema: { type: 'string', format: 'uuid' } },
+        ],
+        responses: {
+          '200': { description: 'Roster complet de la séance' },
+          '403': jsonErrorResponse('Accès refusé'),
+        },
+      },
+    },
+    '/api/presences/seances/{seanceId}/finalize': {
+      post: {
+        tags: ['M2 - QR & Présences'],
+        summary: 'Clôturer l’appel et enregistrer automatiquement ABSENT pour les étudiants non pointés',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'seanceId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+        ],
+        responses: {
+          '200': { description: 'Appel clôturé et alertes seuil déclenchées' },
+          '403': jsonErrorResponse('Accès refusé'),
+        },
+      },
+    },
+    '/api/presences/seances/{seanceId}/student/{etudiantId}': {
+      delete: {
+        tags: ['M2 - QR & Présences'],
+        summary: 'Retirer la présence d’un étudiant (repasse en attente pour la clôture)',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'seanceId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+          { name: 'etudiantId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+        ],
+        responses: {
+          '200': { description: 'Présence retirée' },
+          '403': jsonErrorResponse('Accès refusé'),
+        },
+      },
+    },
+    '/api/presences/manual/batch': {
+      post: {
+        tags: ['M2 - QR & Présences'],
+        summary: 'Saisie en lot de la feuille de présence du groupe (P-01)',
+        security: [{ bearerAuth: [] }],
+        responses: {
+          '200': { description: 'Lot enregistré et taux recalculés' },
+          '403': jsonErrorResponse('Rôle insuffisant'),
+        },
+      },
+    },
+    '/api/presences/summary': {
+      get: {
+        tags: ['M2 - QR & Présences'],
+        summary: 'Indicateurs d’absentéisme et seuils par module/étudiant (A2/N1/N2/N3)',
+        security: [{ bearerAuth: [] }],
+        responses: {
+          '200': { description: 'Résumé des taux d’absence' },
+          '403': jsonErrorResponse('Accès refusé'),
+        },
+      },
+    },
+    '/api/presences/modules/{moduleId}/threshold': {
+      patch: {
+        tags: ['M2 - QR & Présences'],
+        summary: 'Configurer le seuil d’absence d’un module (N1_CHEF_DEPT) (P-05)',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'moduleId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+        ],
+        responses: {
+          '200': { description: 'Seuil mis à jour' },
+          '403': jsonErrorResponse('Rôle N1_CHEF_DEPT requis'),
+        },
+      },
+    },
+    '/api/presences/export': {
+      get: {
+        tags: ['M2 - QR & Présences'],
+        summary: 'Exporter le rapport d’assiduité d’un groupe pour le jury (PDF ou CSV) (P-06)',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'groupe_id', in: 'query', schema: { type: 'string', format: 'uuid' } },
+          { name: 'module_id', in: 'query', schema: { type: 'string', format: 'uuid' } },
+          { name: 'format', in: 'query', schema: { type: 'string', enum: ['csv', 'pdf'] } },
+        ],
+        responses: {
+          '200': { description: 'Fichier CSV ou PDF généré' },
+          '403': jsonErrorResponse('Accès refusé'),
+        },
+      },
+    },
+    '/api/presences/sync-progres': {
+      post: {
+        tags: ['M2 - QR & Présences'],
+        summary: 'Transmettre les absences finalisées vers PROGRES de manière idempotente (P-08)',
+        security: [{ bearerAuth: [] }],
+        responses: {
+          '200': { description: 'Synchronisation PROGRES exécutée' },
           '403': jsonErrorResponse('Rôle insuffisant'),
         },
       },
@@ -1249,6 +1361,41 @@ export const swaggerSpec: JsonObject = {
           '401': jsonErrorResponse('Authentification requise'),
           '403': jsonErrorResponse('Rôle insuffisant (N1_CHEF_DEPT requis)'),
           '409': jsonErrorResponse('Proposition ou décision active déjà existante'),
+        },
+      },
+    },
+    '/api/exclusions/{id}/chef-review': {
+      patch: {
+        tags: ['W3 - Exclusions & Vérification'],
+        summary: 'Décision du Chef de Département (N1) : accepter les justificatifs (EXONERE) ou transmettre au Doyen (PROPOSEE)',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['decision'],
+                properties: {
+                  decision: { type: 'string', enum: ['ACCEPT_JUSTIFICATIONS', 'ESCALATE_TO_DEAN'] },
+                  avis_motive: { type: 'string' },
+                  commentaire_decision: { type: 'string' },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': {
+            description: 'Dossier traité par le Chef de Département',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/DecisionExclusion' } } },
+          },
+          '400': jsonErrorResponse('Paramètre invalide'),
+          '403': jsonErrorResponse('Rôle insuffisant (N1_CHEF_DEPT requis)'),
+          '404': jsonErrorResponse('Dossier introuvable'),
         },
       },
     },

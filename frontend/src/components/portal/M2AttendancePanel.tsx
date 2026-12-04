@@ -4,23 +4,27 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Image from 'next/image';
 import {
   AlertTriangle,
-  BellRing,
   Check,
   CheckCircle2,
-  ClipboardCheck,
   Clock,
-  Copy,
   Download,
+  FileCheck2,
+  FileSpreadsheet,
   FileText,
   FileUp,
   Loader2,
   Play,
   QrCode,
   RefreshCw,
+  RotateCcw,
+  Search,
+  Send,
   ShieldAlert,
   ShieldCheck,
   Square,
   UserCheck,
+  UserX,
+  Users,
   XCircle,
 } from 'lucide-react';
 import { ApiError, apiDownloadBlob, apiRequest } from '@/lib/api';
@@ -32,6 +36,7 @@ import { QrCameraScanner, type QrScanPayload } from './QrCameraScanner';
 export interface M2AttendancePanelProps {
   userRole: string;
   userId: string;
+  initialSeanceId?: string | null;
   onDataChanged?: () => void;
 }
 
@@ -55,18 +60,13 @@ interface SeanceItem {
   enseignant_nom: string;
 }
 
-interface EtudiantMeta {
+interface OccurrenceItem {
   id: string;
-  nom_complet: string;
-  matricule: string | null;
-  email?: string;
-}
-
-interface EdtMetaResponse {
-  groupes?: Array<Record<string, unknown>>;
-  modules?: Array<Record<string, unknown>>;
-  enseignants?: Array<Record<string, unknown>>;
-  etudiants?: EtudiantMeta[];
+  seance_id: string;
+  date_seance: string;
+  jour_semaine: string;
+  creneau_horaire: string;
+  statut: string;
 }
 
 interface QrTokenPayload {
@@ -80,14 +80,72 @@ interface QrTokenPayload {
   qrDataUrl: string;
 }
 
+interface LiveCheckedInStudent {
+  etudiant_id: string;
+  nom_complet: string;
+  matricule: string | null;
+  groupe_code: string | null;
+  horodatage: string;
+  mode: string;
+}
+
 interface QrSessionResponse {
   session: Record<string, unknown>;
   qr: QrTokenPayload;
+  occurrence_id?: string | null;
+  checkedInStudents?: LiveCheckedInStudent[];
+  totalEnrolled?: number;
+}
+
+interface ModuleStatsItem {
+  module_id: string;
+  module_code: string;
+  module_nom: string;
+  totalSeances: number;
+  absentCount: number;
+  presentCount?: number;
+  justifiedCount?: number;
+  totalAbsencesCount: number;
+  maxUnjustified: number;
+  maxTotalAbsences: number;
+  unjustifiedReached?: boolean;
+  totalAbsencesReached?: boolean;
+  limitReason?: 'UNJUSTIFIED_LIMIT' | 'TOTAL_LIMIT' | 'BOTH' | null;
+  thresholdExceeded: boolean;
+}
+
+interface RosterStudentItem {
+  etudiant_id: string;
+  nom_complet: string;
+  matricule: string | null;
+  groupe_id: string | null;
+  groupe_code: string | null;
+  statut: 'PRESENT' | 'ABSENT' | 'JUSTIFIE' | 'PENDING';
+  mode: string | null;
+  mode_saisie: string | null;
+  horodatage: string | null;
+  moduleStats: ModuleStatsItem;
+}
+
+interface RosterResponse {
+  seance_id: string;
+  occurrence_id: string | null;
+  occurrences: OccurrenceItem[];
+  qr_actif: boolean;
+  students: RosterStudentItem[];
+  summary: {
+    total: number;
+    present: number;
+    absent: number;
+    justified: number;
+    pending: number;
+  };
 }
 
 interface PresenceItem {
   id: string;
   seance_id: string;
+  occurrence_id?: string | null;
   etudiant_id: string;
   statut: 'PRESENT' | 'ABSENT' | 'JUSTIFIE' | string;
   mode_saisie: string;
@@ -97,17 +155,6 @@ interface PresenceItem {
   module_nom: string;
   etudiant_nom: string;
   etudiant_matricule: string;
-}
-
-interface ModuleStatsItem {
-  module_id: string;
-  module_code: string;
-  module_nom: string;
-  totalSeances: number;
-  absentCount: number;
-  ratePct: number;
-  thresholdPct: number;
-  thresholdExceeded: boolean;
 }
 
 interface PresencesResponse {
@@ -148,60 +195,96 @@ interface NotificationItem {
   created_at: string;
 }
 
-interface AbsenceStatsSummary {
-  totalSeances?: number;
-  absentCount?: number;
-  ratePct?: number;
-  thresholdPct?: number;
-  thresholdExceeded?: boolean;
-  module_code?: string;
+interface SummaryModuleItem {
+  id: string;
+  code: string;
+  nom: string;
+  departement_id: string;
+  max_absences_non_justifiees: number;
+  max_absences_totales: number;
 }
 
-type RoleKind = 'TEACHER' | 'STUDENT' | 'CHEF' | 'ADMIN';
+interface SummaryGroupItem {
+  id: string;
+  code: string;
+  nom: string;
+  departement_id: string;
+}
+
+interface SummaryStudentAlert extends ModuleStatsItem {
+  etudiant_id: string;
+  etudiant_nom: string;
+  etudiant_matricule: string | null;
+  groupe_code: string | null;
+}
+
+interface SummaryResponse {
+  modules: SummaryModuleItem[];
+  groupes: SummaryGroupItem[];
+  studentStats: SummaryStudentAlert[];
+  flaggedCount: number;
+}
+
+type RoleKind = 'TEACHER' | 'STUDENT' | 'CHEF' | 'GOVERNANCE';
 type JustifFilter = 'ALL' | 'EN_ATTENTE' | 'ACCEPTE' | 'REFUSE';
+type StudentTab = 'scan' | 'stats' | 'justifs';
+type ChefTab = 'justifs' | 'thresholds' | 'roster';
+type RosterFilter = 'ALL' | 'PENDING' | 'PRESENT' | 'ABSENT';
 
 interface LocalizedCopy {
-  headerTitle: string;
-  headerSubtitle: string;
   refreshBtn: string;
   loadingLabel: string;
   urgentBadge: string;
-  alertCountSuffix: string;
   markReadBtn: string;
-  otherNotificationsTitle: string;
-  teacherQrTitle: string;
-  teacherQrDesc: string;
+  errorPrefix: string;
+  // Teacher
+  teacherTitle: string;
+  teacherSubtitle: string;
   selectSeanceLabel: string;
+  selectOccurrenceLabel: string;
   noTeacherSeances: string;
-  startQrBtn: string;
-  stopQrBtn: string;
+  qrCardTitle: string;
   qrActiveBadge: string;
   qrIdleBadge: string;
+  qrAutoHint: string;
   qrCountdownLabel: string;
-  qrGraceHint: string;
+  startQrBtn: string;
+  stopQrBtn: string;
+  finalizeBtn: string;
+  finalizeSuccessMsg: string;
   qrWaitingText: string;
-  seanceIdLabel: string;
-  tokenLabel: string;
-  copyBtn: string;
-  copiedBtn: string;
-  manualTitle: string;
-  manualDesc: string;
-  studentLabel: string;
-  selectStudentPlaceholder: string;
-  statusLabel: string;
+  liveLogTitle: string;
+  liveLogEmpty: string;
+  liveCountSuffix: string;
+  rosterTitle: string;
+  rosterSubtitle: string;
+  searchPlaceholder: string;
+  filterAll: string;
+  filterPendingOnly: string;
   presentLabel: string;
   absentLabel: string;
   justifiedLabel: string;
-  saveManualBtn: string;
-  manualSavedMsg: string;
-  absenceStatsLabel: string;
-  studentCheckinTitle: string;
-  studentCheckinDesc: string;
+  pendingLabel: string;
+  markPresentBtn: string;
+  markAbsentBtn: string;
+  withdrawBtn: string;
+  attendanceMetricsLabel: string;
+  absencesShort: string;
+  presencesShort: string;
+  totalAbsShort: string;
+  unjustifiedShortLabel: string;
+  totalAbsLabel: string;
+  justifiedCountLabel: string;
+  // Student
+  studentTabScan: string;
+  studentTabStats: string;
+  studentTabJustifs: string;
+  manualFallbackToggle: string;
   directScanTitle: string;
   quickPickSeance: string;
   optionalPlaceholder: string;
-  pasteSeancePlaceholder: string;
-  pasteTokenPlaceholder: string;
+  seanceIdLabel: string;
+  tokenLabel: string;
   validateScanBtn: string;
   scanSuccessTitle: string;
   scanForbiddenTitle: string;
@@ -211,6 +294,7 @@ interface LocalizedCopy {
   absencesFraction: string;
   thresholdLabel: string;
   thresholdExceededBadge: string;
+  nearThresholdBadge: string;
   thresholdOkBadge: string;
   myPresencesTitle: string;
   noPresences: string;
@@ -225,12 +309,18 @@ interface LocalizedCopy {
   attachmentHint: string;
   clearFileBtn: string;
   submitJustifBtn: string;
-  justifSubmittedMsg: string;
+  receiptTitle: string;
+  receiptRefLabel: string;
+  receiptTimeLabel: string;
   myJustifsTitle: string;
   noJustifs: string;
+  timelineTitle: string;
+  // Chef & Governance
+  chefTabJustifs: string;
+  chefTabThresholds: string;
+  chefTabRoster: string;
   chefQueueTitle: string;
   chefQueueDesc: string;
-  filterAll: string;
   filterPending: string;
   filterAccepted: string;
   filterRefused: string;
@@ -239,6 +329,7 @@ interface LocalizedCopy {
   signedHint: string;
   decisionNoteLabel: string;
   decisionNotePlaceholder: string;
+  refusalMotifRequired: string;
   acceptBtn: string;
   rejectBtn: string;
   decisionSavedMsg: string;
@@ -246,289 +337,396 @@ interface LocalizedCopy {
   statusPending: string;
   statusAccepted: string;
   statusRejected: string;
-  timelineTitle: string;
+  thresholdConfigTitle: string;
+  thresholdConfigDesc: string;
+  saveThresholdBtn: string;
+  thresholdSavedMsg: string;
+  juryExportTitle: string;
+  juryExportDesc: string;
+  groupLabel: string;
+  moduleLabel: string;
+  allModulesOption: string;
+  exportPdfBtn: string;
+  exportCsvBtn: string;
+  syncProgresBtn: string;
+  syncProgresResult: string;
+  flaggedTitle: string;
+  flaggedEmpty: string;
+  govTitle: string;
+  govSubtitle: string;
   recordsTitle: string;
-  modeLabel: string;
-  dateLabel: string;
-  errorPrefix: string;
+  sectionWideLabel: string;
 }
 
 const COPY: Record<Lang, LocalizedCopy> = {
   ar: {
-    headerTitle: 'نظام الحضور بالرمز السريع والمبررات',
-    headerSubtitle: 'إدارة الجلسات المتجددة (20 ثانية)، المسح عبر الهاتف، مبررات الغياب وتنبيهات العتبة.',
     refreshBtn: 'تحديث',
     loadingLabel: 'جاري تحميل بيانات الحضور...',
     urgentBadge: 'تنبيه عتبة حرج',
-    alertCountSuffix: 'إشعارات غير مقروءة',
     markReadBtn: 'تمت القراءة',
-    otherNotificationsTitle: 'إشعارات أخرى',
-    teacherQrTitle: 'توليد رمز QR ديناميكي للحصة',
-    teacherQrDesc: 'يتجدد الرمز تلقائياً كل 20 ثانية مع نافذة سماح لتأمين تسجيل الحضور داخل القاعة.',
-    selectSeanceLabel: 'اختر الحصة المسندة إليك',
-    noTeacherSeances: 'لا توجد حصص مسندة لهذا الأستاذ حالياً.',
+    errorPrefix: 'خطأ',
+    teacherTitle: 'إدارة حضور الحصة',
+    teacherSubtitle: 'رمز QR متجدد مع سجل فوري للحاضرين وقائمة الفوج الكاملة.',
+    selectSeanceLabel: 'الحصة',
+    selectOccurrenceLabel: 'تاريخ الحصة',
+    noTeacherSeances: 'لا توجد حصص مسندة إليك حالياً.',
+    qrCardTitle: 'رمز الحضور السريع',
+    qrActiveBadge: 'نشط · يتجدد تلقائياً',
+    qrIdleBadge: 'متوقف',
+    qrAutoHint: 'يتغير الرمز دورياً ومع كل عملية مسح ناجحة.',
+    qrCountdownLabel: 'التجديد خلال',
     startQrBtn: 'بدء رمز QR',
     stopQrBtn: 'إيقاف QR',
-    qrActiveBadge: 'نشط · يتجدد كل 20 ثانية',
-    qrIdleBadge: 'متوقف',
-    qrCountdownLabel: 'المدة المتبقية',
-    qrGraceHint: 'فترة السماح',
-    qrWaitingText: 'اضغط على «بدء رمز QR» لعرض الرمز الديناميكي للطلبة.',
-    seanceIdLabel: 'معرّف الحصة (seanceId)',
-    tokenLabel: 'الرمز الحالي (token)',
-    copyBtn: 'نسخ',
-    copiedBtn: 'تم النسخ',
-    manualTitle: 'التسجيل اليدوي للحضور',
-    manualDesc: 'تحديث حالة الطالب يدوياً وإعادة احتساب نسبة الغياب في المقياس فوراً.',
-    studentLabel: 'الطالب',
-    selectStudentPlaceholder: 'اختر طالباً...',
-    statusLabel: 'الحالة',
+    finalizeBtn: 'إنهاء الحصة وتسجيل الغياب',
+    finalizeSuccessMsg: 'تم إغلاق النداء وتسجيل غياب الطلبة غير المسجّلين تلقائياً.',
+    qrWaitingText: 'اضغط على «بدء رمز QR» لعرض الرمز للطلبة.',
+    liveLogTitle: 'سجل الحاضرين المباشر',
+    liveLogEmpty: 'بانتظار مسح الطلبة لرمز QR...',
+    liveCountSuffix: 'مسجّل',
+    rosterTitle: 'قائمة طلبة الفوج',
+    rosterSubtitle: 'التسجيل اليدوي للطلبة الذين تعذّر مسحهم، مع إمكانية سحب الحضور.',
+    searchPlaceholder: 'بحث بالاسم أو رقم التسجيل...',
+    filterAll: 'الكل',
+    filterPendingOnly: 'بانتظار التسجيل',
     presentLabel: 'حاضر',
     absentLabel: 'غائب',
-    justifiedLabel: 'غياب مبرر',
-    saveManualBtn: 'حفظ الحضور اليدوي',
-    manualSavedMsg: 'تم تسجيل الحضور وتحديث إحصائيات الغياب.',
-    absenceStatsLabel: 'إحصائيات المقياس المحدّثة',
-    studentCheckinTitle: 'تسجيل الحضور بالمسح الضوئي',
-    studentCheckinDesc: 'امسح رمز QR بكاميرا الهاتف أو أدخل معرّف الحصة والرمز مباشرة.',
-    directScanTitle: 'التحقق المباشر بالرمز',
-    quickPickSeance: 'اختيار سريع للحصة',
-    optionalPlaceholder: 'اختر حصة (أو ألصق المعرّف أدناه)...',
-    pasteSeancePlaceholder: 'ألصق seanceId هنا',
-    pasteTokenPlaceholder: 'ألصق token هنا',
+    justifiedLabel: 'مبرر',
+    pendingLabel: 'قيد الانتظار',
+    markPresentBtn: 'حاضر',
+    markAbsentBtn: 'غائب',
+    withdrawBtn: 'سحب الحضور',
+    attendanceMetricsLabel: 'المواظبة',
+    absencesShort: 'غير مبرر',
+    presencesShort: 'حضور',
+    totalAbsShort: 'إجمالي /5',
+    unjustifiedShortLabel: 'غيابات غير مبررة',
+    totalAbsLabel: 'إجمالي الغيابات (مبرر + غير مبرر)',
+    justifiedCountLabel: 'مبرر',
+    studentTabScan: 'مسح QR',
+    studentTabStats: 'رصيد غياباتي',
+    studentTabJustifs: 'مبررات الغياب',
+    manualFallbackToggle: 'مشكلة في الكاميرا؟ إدخال يدوي',
+    directScanTitle: 'إدخال يدوي للرمز',
+    quickPickSeance: 'الحصة',
+    optionalPlaceholder: 'اختر حصة...',
+    seanceIdLabel: 'معرّف الحصة',
+    tokenLabel: 'الرمز',
     validateScanBtn: 'تأكيد الحضور',
-    scanSuccessTitle: 'تم تسجيل حضورك بنجاح (PRESENT)',
-    scanForbiddenTitle: '403 محظور — رفض تسجيل الحضور',
+    scanSuccessTitle: 'تم تسجيل حضورك بنجاح',
+    scanForbiddenTitle: 'تم رفض التسجيل',
     scanErrorTitle: 'تعذّر التحقق من الرمز',
-    statsTitle: 'معدل الغياب حسب المقياس',
+    statsTitle: 'عداد الغيابات حسب المقياس (3 غير مبرر · 5 إجمالي)',
     statsEmpty: 'لا توجد إحصائيات غياب مسجلة بعد.',
-    absencesFraction: 'غيابات',
-    thresholdLabel: 'العتبة',
-    thresholdExceededBadge: 'تجاوز العتبة',
-    thresholdOkBadge: 'ضمن الحد المسموح',
+    absencesFraction: 'غياب',
+    thresholdLabel: 'الحد المسموح',
+    thresholdExceededBadge: 'مُحال لرئيس القسم',
+    nearThresholdBadge: 'قريب من الحد',
+    thresholdOkBadge: 'وضعية سليمة',
     myPresencesTitle: 'سجل الحضور والغياب',
     noPresences: 'لا توجد سجلات حضور حالياً.',
     justifyActionBtn: 'تبرير الغياب',
-    submitJustifTitle: 'تقديم مبرر غياب',
-    submitJustifDesc: 'اختر الغياب وأرفق السبب والوثيقة الثبوتية إن وجدت.',
-    targetAbsenceLabel: 'الحصة / الغياب المعني',
-    useSeanceFallbackLabel: 'اختيار مباشر من جدول الحصص',
-    motifLabel: 'سبب الغياب (المبرر)',
+    submitJustifTitle: 'إيداع مبرر غياب',
+    submitJustifDesc: 'اختر حصة الغياب وأرفق السبب والوثيقة الثبوتية (PDF أو صورة).',
+    targetAbsenceLabel: 'الحصة المعنية',
+    useSeanceFallbackLabel: 'حصص الجدول الزمني',
+    motifLabel: 'سبب الغياب',
     motifPlaceholder: 'مثال: شهادة طبية مرفقة بتاريخ الحصة...',
-    attachmentLabel: 'وثيقة مبرر (PDF أو صورة اختيارية)',
-    attachmentHint: 'انقر لإرفاق ملف PDF أو صورة',
-    clearFileBtn: 'إزالة الملف',
+    attachmentLabel: 'الوثيقة المرفقة (PDF أو صورة)',
+    attachmentHint: 'PDF أو PNG أو JPG (حد أقصى 10 MB)',
+    clearFileBtn: 'إزالة',
     submitJustifBtn: 'إرسال المبرر',
-    justifSubmittedMsg: 'تم إيداع مبرر الغياب بنجاح.',
+    receiptTitle: 'وصل استلام مؤرخ (Accusé de réception)',
+    receiptRefLabel: 'المرجع',
+    receiptTimeLabel: 'تاريخ الإيداع',
     myJustifsTitle: 'مبرراتي ومسار المعالجة',
     noJustifs: 'لم يتم تقديم أي مبررات غياب بعد.',
-    chefQueueTitle: 'طابور مراجعة مبررات الغياب',
-    chefQueueDesc: 'تنزيل الوثائق عبر روابط موقّعة صالحة لـ 60 ثانية واتخاذ قرار القبول أو الرفض.',
-    filterAll: 'الكل',
+    timelineTitle: 'مسار معالجة المبرر',
+    chefTabJustifs: 'طابور المبررات',
+    chefTabThresholds: 'الإحالات والتقارير',
+    chefTabRoster: 'نداء الفوج',
+    chefQueueTitle: 'مراجعة مبررات الغياب',
+    chefQueueDesc: 'تنزيل الوثائق عبر روابط موقّعة (60 ثانية) واتخاذ قرار القبول أو الرفض.',
     filterPending: 'قيد المراجعة',
     filterAccepted: 'مقبول',
     filterRefused: 'مرفوض',
-    downloadSignedBtn: 'تنزيل المرفق',
+    downloadSignedBtn: 'تنزيل الوثيقة',
     downloadingBtn: 'جاري التنزيل...',
-    signedHint: 'رابط HMAC مؤقت (60 ثانية)',
-    decisionNoteLabel: 'ملاحظة القرار',
-    decisionNotePlaceholder: 'مثال: تم قبول الشهادة الطبية المصدّقة...',
-    acceptBtn: 'قبول المبرر',
-    rejectBtn: 'رفض المبرر',
-    decisionSavedMsg: 'تم حفظ القرار وتحديث رصيد الغياب.',
+    signedHint: 'رابط آمن 60 ثانية',
+    decisionNoteLabel: 'ملاحظة / سبب القرار',
+    decisionNotePlaceholder: 'مثال: شهادة طبية مصدّقة (إلزامي عند الرفض)...',
+    refusalMotifRequired: 'يرجى كتابة سبب الرفض قبل تأكيد رفض المبرر.',
+    acceptBtn: 'قبول',
+    rejectBtn: 'رفض',
+    decisionSavedMsg: 'تم حفظ القرار وتحديث رصيد الغيابات.',
     decisionCommentLabel: 'قرار الإدارة',
     statusPending: 'قيد المراجعة',
     statusAccepted: 'مقبول',
     statusRejected: 'مرفوض',
-    timelineTitle: 'مسار معالجة المبرر (3 مراحل)',
-    recordsTitle: 'سجل الحضور العام',
-    modeLabel: 'النمط',
-    dateLabel: 'التاريخ',
-    errorPrefix: 'خطأ',
+    thresholdConfigTitle: 'القاعدة الجامعية للغيابات والإحالة',
+    thresholdConfigDesc: 'يُحال الطالب تلقائياً إلى رئيس القسم عند بلوغ 3 غيابات غير مبررة أو 5 غيابات إجمالاً في المقياس؛ وفي حال عدم قبول التبريرات يُرفع الملف للعميد للمصادقة على الإقصاء أو الرفض.',
+    saveThresholdBtn: 'حفظ',
+    thresholdSavedMsg: 'تم تحديث حدود الغياب.',
+    juryExportTitle: 'تقرير المواظبة للجنة المداولات والمزامنة',
+    juryExportDesc: 'تصدير تقرير مفصّل للفوج بصيغة PDF أو CSV ومزامنة الغيابات النهائية مع PROGRES.',
+    groupLabel: 'الفوج',
+    moduleLabel: 'المقياس',
+    allModulesOption: 'كل مقاييس القسم',
+    exportPdfBtn: 'تصدير PDF',
+    exportCsvBtn: 'تصدير CSV',
+    syncProgresBtn: 'مزامنة الغيابات مع PROGRES',
+    syncProgresResult: 'نتيجة مزامنة PROGRES',
+    flaggedTitle: 'الطلبة المحالون (بلوغ حد 3 غير مبررة أو 5 إجمالاً)',
+    flaggedEmpty: 'لا يوجد طلبة بلغوا حد الإحالة حالياً.',
+    govTitle: 'متابعة المواظبة والغيابات (للقراءة فقط)',
+    govSubtitle: 'معاينة عدادات الغياب حسب المقاييس وتصدير تقارير الأفواج.',
+    recordsTitle: 'سجل الحضور الحديث',
+    sectionWideLabel: 'السكشن كامل (محاضرة)',
   },
   fr: {
-    headerTitle: 'Présences QR, Justificatifs & Alertes',
-    headerSubtitle: 'QR rotatif (20s), scan caméra mobile, dépôt de justificatifs et contrôle des seuils.',
     refreshBtn: 'Actualiser',
-    loadingLabel: 'Chargement des données de présence...',
+    loadingLabel: 'Chargement des présences...',
     urgentBadge: 'Alerte Seuil Critique',
-    alertCountSuffix: 'non lue(s)',
-    markReadBtn: 'Marquer comme lu',
-    otherNotificationsTitle: 'Autres notifications',
-    teacherQrTitle: 'Session QR Dynamique Enseignant',
-    teacherQrDesc: 'Le jeton tourne toutes les 20s avec fenêtre de grâce pour sécuriser l’émargement en salle.',
-    selectSeanceLabel: 'Séance assignée',
-    noTeacherSeances: 'Aucune séance assignée à cet enseignant pour le moment.',
+    markReadBtn: 'Lu',
+    errorPrefix: 'Erreur',
+    teacherTitle: 'Appel & QR Dynamique',
+    teacherSubtitle: 'QR Code rotatif à gauche, journal en direct à droite et feuille du groupe.',
+    selectSeanceLabel: 'Séance',
+    selectOccurrenceLabel: 'Date de séance',
+    noTeacherSeances: 'Aucune séance assignée à cet enseignant.',
+    qrCardTitle: 'QR Code de présence',
+    qrActiveBadge: 'Actif · Rotation auto',
+    qrIdleBadge: 'Inactif',
+    qrAutoHint: 'Change périodiquement et immédiatement après chaque scan validé.',
+    qrCountdownLabel: 'Rotation dans',
     startQrBtn: 'Démarrer le QR',
     stopQrBtn: 'Arrêter le QR',
-    qrActiveBadge: 'Actif · Rotation 20s',
-    qrIdleBadge: 'Inactif',
-    qrCountdownLabel: 'Expiration',
-    qrGraceHint: 'Grâce',
-    qrWaitingText: 'Cliquez sur « Démarrer le QR » pour projeter le code rotatif aux étudiants.',
-    seanceIdLabel: 'ID Séance (seanceId)',
-    tokenLabel: 'Jeton courant (token)',
-    copyBtn: 'Copier',
-    copiedBtn: 'Copié',
-    manualTitle: 'Saisie Manuelle des Présences',
-    manualDesc: 'Enregistrer manuellement un statut et recalculer immédiatement le taux d’absence.',
-    studentLabel: 'Étudiant',
-    selectStudentPlaceholder: 'Sélectionner un étudiant...',
-    statusLabel: 'Statut',
+    finalizeBtn: 'Clôturer & marquer absents',
+    finalizeSuccessMsg: 'Appel clôturé : les étudiants non pointés ont été marqués ABSENT.',
+    qrWaitingText: 'Cliquez sur « Démarrer le QR » pour afficher le code aux étudiants.',
+    liveLogTitle: 'Journal des présences en direct',
+    liveLogEmpty: 'En attente du premier scan étudiant...',
+    liveCountSuffix: 'présent(s)',
+    rosterTitle: 'Liste des étudiants du groupe',
+    rosterSubtitle: 'Saisie de secours et retrait de présence avant clôture.',
+    searchPlaceholder: 'Rechercher par nom ou matricule...',
+    filterAll: 'Tous',
+    filterPendingOnly: 'En attente',
     presentLabel: 'PRÉSENT',
     absentLabel: 'ABSENT',
     justifiedLabel: 'JUSTIFIÉ',
-    saveManualBtn: 'Enregistrer la présence',
-    manualSavedMsg: 'Présence enregistrée et statistiques recalculées.',
-    absenceStatsLabel: 'Statistiques module actualisées',
-    studentCheckinTitle: 'Émargement Étudiant par QR',
-    studentCheckinDesc: 'Scannez le QR avec votre caméra ou collez directement l’ID séance et le jeton.',
+    pendingLabel: 'EN ATTENTE',
+    markPresentBtn: 'Présent',
+    markAbsentBtn: 'Absent',
+    withdrawBtn: 'Retirer',
+    attendanceMetricsLabel: 'Assiduité',
+    absencesShort: 'NJ /3',
+    presencesShort: 'prés.',
+    totalAbsShort: 'Tot /5',
+    unjustifiedShortLabel: 'Absences non justifiées',
+    totalAbsLabel: 'Total absences (just. + NJ)',
+    justifiedCountLabel: 'just.',
+    studentTabScan: 'Scanner QR',
+    studentTabStats: 'Compteurs d’absences',
+    studentTabJustifs: 'Justificatifs',
+    manualFallbackToggle: 'Caméra indisponible ? Saisie directe',
     directScanTitle: 'Validation directe par jeton',
-    quickPickSeance: 'Sélection rapide de séance',
-    optionalPlaceholder: 'Choisir une séance (ou coller l’ID ci-dessous)...',
-    pasteSeancePlaceholder: 'Coller seanceId ici',
-    pasteTokenPlaceholder: 'Coller token ici',
+    quickPickSeance: 'Séance',
+    optionalPlaceholder: 'Choisir une séance...',
+    seanceIdLabel: 'ID Séance',
+    tokenLabel: 'Jeton',
     validateScanBtn: 'Valider ma présence',
-    scanSuccessTitle: 'Présence validée (PRESENT)',
-    scanForbiddenTitle: '403 Refusé — Émargement rejeté',
-    scanErrorTitle: 'Échec de validation QR',
-    statsTitle: 'Taux d’absence par module',
-    statsEmpty: 'Aucune statistique d’absence disponible.',
+    scanSuccessTitle: 'Présence confirmée',
+    scanForbiddenTitle: 'Émargement refusé',
+    scanErrorTitle: 'Échec de validation',
+    statsTitle: 'Compteurs d’absences par module (3 NJ / 5 total)',
+    statsEmpty: 'Aucune statistique enregistrée.',
     absencesFraction: 'absences',
-    thresholdLabel: 'Seuil',
-    thresholdExceededBadge: 'Seuil dépassé',
+    thresholdLabel: 'Plafond',
+    thresholdExceededBadge: 'Transmis Chef Dépt',
+    nearThresholdBadge: 'Proche du seuil',
     thresholdOkBadge: 'Conforme',
     myPresencesTitle: 'Historique de mes présences',
-    noPresences: 'Aucune présence enregistrée pour le moment.',
+    noPresences: 'Aucune présence enregistrée.',
     justifyActionBtn: 'Justifier',
-    submitJustifTitle: 'Déposer un Justificatif d’Absence',
-    submitJustifDesc: 'Sélectionnez l’absence concernée, précisez le motif et joignez une pièce.',
-    targetAbsenceLabel: 'Absence / Séance concernée',
-    useSeanceFallbackLabel: 'Sélection directe par séance',
-    motifLabel: 'Motif du justificatif',
-    motifPlaceholder: 'Ex : Certificat médical couvrant la séance du...',
-    attachmentLabel: 'Pièce justificative (PDF ou image, optionnel)',
-    attachmentHint: 'Choisir un fichier PDF, PNG ou JPG',
+    submitJustifTitle: 'Déposer un Justificatif',
+    submitJustifDesc: 'Sélectionnez la séance, précisez le motif et joignez un PDF ou une photo.',
+    targetAbsenceLabel: 'Absence / Séance',
+    useSeanceFallbackLabel: 'Séances planifiées',
+    motifLabel: 'Motif',
+    motifPlaceholder: 'Ex : Certificat médical...',
+    attachmentLabel: 'Pièce justificative (PDF ou image)',
+    attachmentHint: 'PDF, PNG ou JPG (max 10 Mo)',
     clearFileBtn: 'Retirer',
     submitJustifBtn: 'Soumettre le justificatif',
-    justifSubmittedMsg: 'Justificatif transmis au Chef de Département.',
-    myJustifsTitle: 'Mes Justificatifs & Suivi',
-    noJustifs: 'Aucun justificatif déposé pour le moment.',
-    chefQueueTitle: 'File de Validation des Justificatifs',
-    chefQueueDesc: 'Téléchargement sécurisé par URL signée 60s et validation départementale.',
-    filterAll: 'Tous',
+    receiptTitle: 'Accusé de réception horodaté',
+    receiptRefLabel: 'Référence',
+    receiptTimeLabel: 'Horodatage',
+    myJustifsTitle: 'Mes justificatifs & suivi',
+    noJustifs: 'Aucun justificatif déposé.',
+    timelineTitle: 'Chronologie de validation',
+    chefTabJustifs: 'Justificatifs',
+    chefTabThresholds: 'Signalements & Rapports',
+    chefTabRoster: 'Feuille d’appel',
+    chefQueueTitle: 'Validation des justificatifs',
+    chefQueueDesc: 'Téléchargement sécurisé (60s) et décision motivée.',
     filterPending: 'En attente',
     filterAccepted: 'Acceptés',
     filterRefused: 'Refusés',
-    downloadSignedBtn: 'Télécharger la pièce',
-    downloadingBtn: 'Téléchargement...',
-    signedHint: 'Lien HMAC 60s',
+    downloadSignedBtn: 'Télécharger',
+    downloadingBtn: 'Chargement...',
+    signedHint: 'URL signée 60s',
     decisionNoteLabel: 'Motif de décision',
-    decisionNotePlaceholder: 'Ex : Certificat médical conforme et validé...',
+    decisionNotePlaceholder: 'Motif de validation ou de refus (obligatoire si refus)...',
+    refusalMotifRequired: 'Un motif est obligatoire pour refuser un justificatif.',
     acceptBtn: 'Accepter',
     rejectBtn: 'Refuser',
-    decisionSavedMsg: 'Décision enregistrée et taux d’absence mis à jour.',
+    decisionSavedMsg: 'Décision enregistrée et compteurs mis à jour.',
     decisionCommentLabel: 'Décision',
     statusPending: 'EN ATTENTE',
     statusAccepted: 'ACCEPTÉ',
     statusRejected: 'REFUSÉ',
-    timelineTitle: 'Chronologie de traitement (3 étapes)',
-    recordsTitle: 'Registre récent des présences',
-    modeLabel: 'Mode',
-    dateLabel: 'Date',
-    errorPrefix: 'Erreur',
+    thresholdConfigTitle: 'Règle universitaire : 3 NJ ou 5 absences totales',
+    thresholdConfigDesc: 'Tout étudiant atteignant 3 absences non justifiées ou 5 absences au total est transmis au Chef de Département, puis au Doyen si ses justificatifs sont rejetés.',
+    saveThresholdBtn: 'Enregistrer',
+    thresholdSavedMsg: 'Limites mises à jour.',
+    juryExportTitle: 'Rapport d’assiduité Jury & Sync PROGRES',
+    juryExportDesc: 'Export PDF/CSV par groupe et transmission idempotente des absences.',
+    groupLabel: 'Groupe',
+    moduleLabel: 'Module',
+    allModulesOption: 'Tous les modules',
+    exportPdfBtn: 'Export PDF',
+    exportCsvBtn: 'Export CSV',
+    syncProgresBtn: 'Sync absences PROGRES',
+    syncProgresResult: 'Synchronisation PROGRES',
+    flaggedTitle: 'Étudiants atteignant la limite (3 NJ ou 5 total)',
+    flaggedEmpty: 'Aucun étudiant n’a atteint la limite réglementaire.',
+    govTitle: 'Supervision de l’assiduité (Lecture seule)',
+    govSubtitle: 'Compteurs par module (3 NJ / 5 total) et exports jury par groupe.',
+    recordsTitle: 'Registre récent',
+    sectionWideLabel: 'Toute la section (CM)',
   },
   en: {
-    headerTitle: 'QR Attendance, Justifications & Threshold Alerts',
-    headerSubtitle: '20s rotating QR sessions, mobile camera scan, absence justifications, and threshold alerts.',
     refreshBtn: 'Refresh',
-    loadingLabel: 'Loading attendance data...',
-    urgentBadge: 'Urgent Threshold Alert',
-    alertCountSuffix: 'unread',
+    loadingLabel: 'Loading attendance...',
+    urgentBadge: 'Critical Threshold Alert',
     markReadBtn: 'Mark read',
-    otherNotificationsTitle: 'Other notifications',
-    teacherQrTitle: 'Dynamic Rotating QR Session',
-    teacherQrDesc: 'Token rotates every 20s with a grace window for fast, anti-proxy classroom check-in.',
-    selectSeanceLabel: 'Assigned Session',
-    noTeacherSeances: 'No sessions are currently assigned to this lecturer.',
+    errorPrefix: 'Error',
+    teacherTitle: 'Classroom Attendance & QR',
+    teacherSubtitle: 'Rotating QR on the left, live check-in feed on the right, and group roster below.',
+    selectSeanceLabel: 'Session',
+    selectOccurrenceLabel: 'Session Date',
+    noTeacherSeances: 'No sessions assigned to this instructor.',
+    qrCardTitle: 'Check-In QR Code',
+    qrActiveBadge: 'Live · Auto-rotating',
+    qrIdleBadge: 'Stopped',
+    qrAutoHint: 'Rotates periodically and immediately after each student check-in.',
+    qrCountdownLabel: 'Next rotation',
     startQrBtn: 'Start QR',
     stopQrBtn: 'Stop QR',
-    qrActiveBadge: 'Live · 20s Rotation',
-    qrIdleBadge: 'Stopped',
-    qrCountdownLabel: 'Expires in',
-    qrGraceHint: 'Grace',
-    qrWaitingText: 'Click "Start QR" to generate and project the rotating classroom QR code.',
-    seanceIdLabel: 'Session ID (seanceId)',
-    tokenLabel: 'Current Token (token)',
-    copyBtn: 'Copy',
-    copiedBtn: 'Copied',
-    manualTitle: 'Manual Attendance Entry',
-    manualDesc: 'Record or override student attendance and recalculate module absence stats immediately.',
-    studentLabel: 'Student',
-    selectStudentPlaceholder: 'Select a student...',
-    statusLabel: 'Status',
+    finalizeBtn: 'End Session & Mark Absent',
+    finalizeSuccessMsg: 'Session finalized: unmarked students have been marked ABSENT.',
+    qrWaitingText: 'Click "Start QR" to display the rotating check-in code.',
+    liveLogTitle: 'Live Check-In Log',
+    liveLogEmpty: 'Waiting for students to scan the QR code...',
+    liveCountSuffix: 'checked in',
+    rosterTitle: 'Group Student Roster',
+    rosterSubtitle: 'Fallback manual check-in and attendance withdrawal before finalization.',
+    searchPlaceholder: 'Search by name or ID...',
+    filterAll: 'All',
+    filterPendingOnly: 'Pending',
     presentLabel: 'PRESENT',
     absentLabel: 'ABSENT',
     justifiedLabel: 'JUSTIFIED',
-    saveManualBtn: 'Save Manual Attendance',
-    manualSavedMsg: 'Manual attendance saved and absence stats updated.',
-    absenceStatsLabel: 'Updated Module Absence Stats',
-    studentCheckinTitle: 'Student QR Check-In',
-    studentCheckinDesc: 'Scan the classroom QR with your camera or paste the session ID and token directly.',
-    directScanTitle: 'Direct Token Check-In',
-    quickPickSeance: 'Quick-pick Session',
-    optionalPlaceholder: 'Pick a session (or paste ID below)...',
-    pasteSeancePlaceholder: 'Paste seanceId here',
-    pasteTokenPlaceholder: 'Paste token here',
-    validateScanBtn: 'Check In Now',
-    scanSuccessTitle: 'Check-In Confirmed (PRESENT)',
-    scanForbiddenTitle: '403 Forbidden — Check-In Rejected',
-    scanErrorTitle: 'QR Check-In Failed',
-    statsTitle: 'Absence Rate by Module',
-    statsEmpty: 'No module absence statistics recorded yet.',
+    pendingLabel: 'PENDING',
+    markPresentBtn: 'Present',
+    markAbsentBtn: 'Absent',
+    withdrawBtn: 'Withdraw',
+    attendanceMetricsLabel: 'Attendance',
+    absencesShort: 'Unexc. /3',
+    presencesShort: 'Pres.',
+    totalAbsShort: 'Tot /5',
+    unjustifiedShortLabel: 'Unjustified absences',
+    totalAbsLabel: 'Total absences (excused + unexc.)',
+    justifiedCountLabel: 'excused',
+    studentTabScan: 'Scan QR',
+    studentTabStats: 'Absence Counters',
+    studentTabJustifs: 'Justifications',
+    manualFallbackToggle: 'Camera unavailable? Enter manually',
+    directScanTitle: 'Manual Token Entry',
+    quickPickSeance: 'Session',
+    optionalPlaceholder: 'Pick a session...',
+    seanceIdLabel: 'Session ID',
+    tokenLabel: 'Token',
+    validateScanBtn: 'Check In',
+    scanSuccessTitle: 'Check-In Confirmed',
+    scanForbiddenTitle: 'Check-In Rejected',
+    scanErrorTitle: 'Verification Failed',
+    statsTitle: 'Absence Counters by Module (3 Unexc. / 5 Total)',
+    statsEmpty: 'No absence stats recorded yet.',
     absencesFraction: 'absences',
-    thresholdLabel: 'Threshold',
-    thresholdExceededBadge: 'Threshold Exceeded',
+    thresholdLabel: 'Limit',
+    thresholdExceededBadge: 'Referred to Dept Head',
+    nearThresholdBadge: 'Near Limit',
     thresholdOkBadge: 'Within Limit',
     myPresencesTitle: 'Attendance History',
-    noPresences: 'No attendance records found yet.',
+    noPresences: 'No attendance records found.',
     justifyActionBtn: 'Justify',
     submitJustifTitle: 'Submit Absence Justification',
-    submitJustifDesc: 'Select the missed session, enter your reason, and attach supporting evidence.',
-    targetAbsenceLabel: 'Absence / Session',
-    useSeanceFallbackLabel: 'Direct session lookup',
-    motifLabel: 'Justification Reason',
-    motifPlaceholder: 'e.g. Medical certificate covering the missed session...',
-    attachmentLabel: 'Supporting Document (optional PDF or image)',
-    attachmentHint: 'Select a PDF, PNG, or JPG file',
+    submitJustifDesc: 'Choose the missed session, enter a reason, and attach a PDF or photo.',
+    targetAbsenceLabel: 'Missed Session',
+    useSeanceFallbackLabel: 'Scheduled Sessions',
+    motifLabel: 'Reason',
+    motifPlaceholder: 'e.g. Medical certificate...',
+    attachmentLabel: 'Attachment (PDF or image)',
+    attachmentHint: 'PDF, PNG, or JPG (max 10 MB)',
     clearFileBtn: 'Clear',
     submitJustifBtn: 'Submit Justification',
-    justifSubmittedMsg: 'Justification submitted to the Department Head.',
+    receiptTitle: 'Timestamped Receipt',
+    receiptRefLabel: 'Reference',
+    receiptTimeLabel: 'Submitted At',
     myJustifsTitle: 'My Justifications & Timeline',
     noJustifs: 'No justifications submitted yet.',
-    chefQueueTitle: 'Justifications Review Queue',
-    chefQueueDesc: 'Download attachments via 60s HMAC signed URLs and approve or reject requests.',
-    filterAll: 'All',
+    timelineTitle: 'Review Timeline',
+    chefTabJustifs: 'Justifications',
+    chefTabThresholds: 'Referrals & Reports',
+    chefTabRoster: 'Group Roll Call',
+    chefQueueTitle: 'Justification Review Queue',
+    chefQueueDesc: 'Secure 60s download and reasoned approval/rejection.',
     filterPending: 'Pending',
     filterAccepted: 'Accepted',
-    filterRefused: 'Rejected',
-    downloadSignedBtn: 'Download Attachment',
-    downloadingBtn: 'Downloading...',
+    filterRefused: 'Refused',
+    downloadSignedBtn: 'Download',
+    downloadingBtn: 'Loading...',
     signedHint: '60s Signed URL',
-    decisionNoteLabel: 'Decision Note',
-    decisionNotePlaceholder: 'e.g. Verified medical certificate...',
+    decisionNoteLabel: 'Decision Reason',
+    decisionNotePlaceholder: 'Reason for approval or rejection (required to refuse)...',
+    refusalMotifRequired: 'A refusal reason is required when rejecting a justification.',
     acceptBtn: 'Accept',
     rejectBtn: 'Reject',
-    decisionSavedMsg: 'Decision saved and student absence stats updated.',
-    decisionCommentLabel: 'Decision Note',
+    decisionSavedMsg: 'Decision saved and absence counters recalculated.',
+    decisionCommentLabel: 'Decision',
     statusPending: 'PENDING',
     statusAccepted: 'ACCEPTED',
-    statusRejected: 'REJECTED',
-    timelineTitle: 'Processing Timeline (3 Steps)',
+    statusRejected: 'REFUSED',
+    thresholdConfigTitle: 'University Rule: 3 Unjustified or 5 Total Absences',
+    thresholdConfigDesc: 'Students reaching 3 unjustified absences or 5 total absences in a module are referred to the Dept Head, then escalated to the Dean if justifications are rejected.',
+    saveThresholdBtn: 'Save',
+    thresholdSavedMsg: 'Limits updated.',
+    juryExportTitle: 'Jury Attendance Report & PROGRES Sync',
+    juryExportDesc: 'Export group deliberation reports (PDF/CSV) and sync finalized absences.',
+    groupLabel: 'Group',
+    moduleLabel: 'Module',
+    allModulesOption: 'All department modules',
+    exportPdfBtn: 'Export PDF',
+    exportCsvBtn: 'Export CSV',
+    syncProgresBtn: 'Sync to PROGRES',
+    syncProgresResult: 'PROGRES Sync Result',
+    flaggedTitle: 'Students Referred (3 Unjustified or 5 Total)',
+    flaggedEmpty: 'No students have reached the absence limit.',
+    govTitle: 'Attendance Oversight (Read-Only)',
+    govSubtitle: 'Inspect module absence counters (3 / 5) and export group deliberation reports.',
     recordsTitle: 'Recent Attendance Records',
-    modeLabel: 'Mode',
-    dateLabel: 'Date',
-    errorPrefix: 'Error',
+    sectionWideLabel: 'Section-wide (CM)',
   },
 };
 
@@ -543,7 +741,7 @@ function resolveRoleKind(userRole: string): RoleKind {
     return 'STUDENT';
   }
   if (userRole === 'N1_CHEF_DEPT' || userRole === 'N1') return 'CHEF';
-  return 'ADMIN';
+  return 'GOVERNANCE';
 }
 
 function presenceBadgeVariant(statut: string): StatusVariant {
@@ -568,7 +766,7 @@ function presenceStatusLabel(statut: string, copy: LocalizedCopy): string {
   if (statut === 'PRESENT') return copy.presentLabel;
   if (statut === 'JUSTIFIE') return copy.justifiedLabel;
   if (statut === 'ABSENT') return copy.absentLabel;
-  return statut;
+  return copy.pendingLabel;
 }
 
 function isUrgentNotification(item: NotificationItem): boolean {
@@ -589,6 +787,33 @@ function formatDateShort(value: string | null | undefined, lang: Lang): string {
   }
 }
 
+function formatTimeOnly(value: string | null | undefined, lang: Lang): string {
+  if (!value) return '—';
+  const parsed = Date.parse(value);
+  if (Number.isNaN(parsed)) return value;
+  try {
+    return new Intl.DateTimeFormat(lang === 'ar' ? 'ar-DZ' : lang === 'fr' ? 'fr-FR' : 'en-GB', {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    }).format(new Date(parsed));
+  } catch {
+    return value;
+  }
+}
+
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'ET';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+}
+
+function formatSeanceLabel(s: SeanceItem, copy: LocalizedCopy): string {
+  const target = s.groupe_code ?? s.section_code ?? copy.sectionWideLabel;
+  return `${s.module_code} · ${s.type} · ${target} (${s.jour_semaine} ${s.creneau_horaire} · ${s.salle_code})`;
+}
+
 function getErrorMessage(err: unknown, fallback: string): string {
   if (err instanceof ApiError) return err.message;
   if (err instanceof Error) return err.message;
@@ -607,7 +832,7 @@ function JustificationTimeline({
   if (!steps || steps.length === 0) return null;
 
   return (
-    <div className="mt-3 rounded-xl border border-[#E5E5EA] bg-[#F5F5F7]/70 p-3">
+    <div className="mt-3 rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7]/70 p-3">
       <p className="mb-2.5 text-[11px] font-semibold uppercase tracking-wide text-[#6E6E73]">
         {title}
       </p>
@@ -620,18 +845,18 @@ function JustificationTimeline({
           const dotStyle = isCompleted
             ? 'border-[#00752E] bg-[#00752E] text-white'
             : isRejected
-            ? 'border-[#DC220B] bg-[#DC220B] text-white'
-            : isCurrent
-            ? 'border-[#D97706] bg-[#FEF3C7] text-[#D97706]'
-            : 'border-[#E5E5EA] bg-[#FFFFFF] text-[#6E6E73]';
+              ? 'border-[#DC220B] bg-[#DC220B] text-white'
+              : isCurrent
+                ? 'border-[#D97706] bg-[#FEF3C7] text-[#D97706]'
+                : 'border-[#E5E5EA] bg-[#FFFFFF] text-[#6E6E73]';
 
           const cardStyle = isCompleted
             ? 'border-[#00752E]/25 bg-[#EAF6EE]/55'
             : isRejected
-            ? 'border-[#DC220B]/25 bg-[#FDECEB]/65'
-            : isCurrent
-            ? 'border-[#D97706]/30 bg-[#FEF3C7]/45'
-            : 'border-[#E5E5EA] bg-[#FFFFFF]';
+              ? 'border-[#DC220B]/25 bg-[#FDECEB]/65'
+              : isCurrent
+                ? 'border-[#D97706]/30 bg-[#FEF3C7]/45'
+                : 'border-[#E5E5EA] bg-[#FFFFFF]';
 
           return (
             <div key={`${step.step}-${idx}`} className={`rounded-xl border p-2.5 ${cardStyle}`}>
@@ -646,7 +871,7 @@ function JustificationTimeline({
                   ) : isCurrent ? (
                     <Clock className="h-3.5 w-3.5" />
                   ) : (
-                    step.step
+                    idx + 1
                   )}
                 </span>
                 <span className="min-w-0 flex-1 truncate text-xs font-semibold text-[#1D1D1F]">
@@ -672,6 +897,7 @@ function JustificationTimeline({
 export function M2AttendancePanel({
   userRole,
   userId,
+  initialSeanceId,
   onDataChanged,
 }: M2AttendancePanelProps) {
   const { lang } = useLanguage();
@@ -680,36 +906,44 @@ export function M2AttendancePanel({
 
   // Core data states
   const [seances, setSeances] = useState<SeanceItem[]>([]);
-  const [etudiants, setEtudiants] = useState<EtudiantMeta[]>([]);
   const [presences, setPresences] = useState<PresenceItem[]>([]);
   const [statsByModule, setStatsByModule] = useState<ModuleStatsItem[]>([]);
   const [justificatifs, setJustificatifs] = useState<JustificatifItem[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
-  const [unreadCount, setUnreadCount] = useState<number>(0);
+  const [summaryData, setSummaryData] = useState<SummaryResponse | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [globalError, setGlobalError] = useState<string | null>(null);
 
+  // Sub-tabs for Student & Chef
+  const [studentTab, setStudentTab] = useState<StudentTab>('scan');
+  const [chefTab, setChefTab] = useState<ChefTab>('justifs');
+
+  // Teacher / Roster QR & Roll-Call states
+  const [selectedSeanceId, setSelectedSeanceId] = useState<string>(initialSeanceId ?? '');
+  const [selectedOccId, setSelectedOccId] = useState<string>('');
+  const [roster, setRoster] = useState<RosterResponse | null>(null);
+  const [rosterLoading, setRosterLoading] = useState<boolean>(false);
+  const [rosterSearch, setRosterSearch] = useState<string>('');
+  const [rosterFilter, setRosterFilter] = useState<RosterFilter>('ALL');
+  const [rowBusyId, setRowBusyId] = useState<string | null>(null);
+  const [finalizeBusy, setFinalizeBusy] = useState<boolean>(false);
+  const [teacherActionMsg, setTeacherActionMsg] = useState<string | null>(null);
+
   // Teacher QR states
-  const [selectedTeacherSeanceId, setSelectedTeacherSeanceId] = useState<string>('');
   const [qrData, setQrData] = useState<QrTokenPayload | null>(null);
+  const [liveCheckedIn, setLiveCheckedIn] = useState<LiveCheckedInStudent[]>([]);
+  const [liveTotalEnrolled, setLiveTotalEnrolled] = useState<number>(0);
   const [qrFetchedAtMs, setQrFetchedAtMs] = useState<number>(() => Date.now());
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [qrActive, setQrActive] = useState<boolean>(false);
   const [qrBusy, setQrBusy] = useState<boolean>(false);
   const [qrError, setQrError] = useState<string | null>(null);
-  const [copiedField, setCopiedField] = useState<'seanceId' | 'token' | null>(null);
-
-  // Manual attendance states
-  const [manualSeanceId, setManualSeanceId] = useState<string>('');
-  const [manualEtudiantId, setManualEtudiantId] = useState<string>('');
-  const [manualStatut, setManualStatut] = useState<'PRESENT' | 'ABSENT' | 'JUSTIFIE'>('PRESENT');
-  const [manualBusy, setManualBusy] = useState<boolean>(false);
-  const [manualError, setManualError] = useState<string | null>(null);
-  const [manualSuccessStats, setManualSuccessStats] = useState<AbsenceStatsSummary | null>(null);
+  const lastLiveCountRef = useRef<number>(0);
 
   // Student scan states
+  const [showManualFallback, setShowManualFallback] = useState<boolean>(false);
   const [scanSeanceId, setScanSeanceId] = useState<string>('');
   const [scanToken, setScanToken] = useState<string>('');
   const [scanBusy, setScanBusy] = useState<boolean>(false);
@@ -725,20 +959,26 @@ export function M2AttendancePanel({
   const [justifFile, setJustifFile] = useState<File | null>(null);
   const [justifBusy, setJustifBusy] = useState<boolean>(false);
   const [justifError, setJustifError] = useState<string | null>(null);
-  const [justifSuccess, setJustifSuccess] = useState<string | null>(null);
+  const [justifReceipt, setJustifReceipt] = useState<{ reference: string; submittedAt: string } | null>(
+    null
+  );
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Chef queue states
+  // Chef queue & threshold states
   const [justifFilter, setJustifFilter] = useState<JustifFilter>('ALL');
   const [decisionNotes, setDecisionNotes] = useState<Record<string, string>>({});
   const [decisionBusyId, setDecisionBusyId] = useState<string | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
-  const [justifDownloadError, setJustifDownloadError] = useState<string | null>(null);
   const [chefFeedback, setChefFeedback] = useState<{
     type: 'success' | 'error';
     message: string;
-    stats?: AbsenceStatsSummary | null;
   } | null>(null);
+
+  const [exportGroupId, setExportGroupId] = useState<string>('');
+  const [exportModuleId, setExportModuleId] = useState<string>('');
+  const [exportBusy, setExportBusy] = useState<boolean>(false);
+  const [syncBusy, setSyncBusy] = useState<boolean>(false);
+  const [syncResultMsg, setSyncResultMsg] = useState<string | null>(null);
 
   // Notification read busy ID
   const [readingNotifId, setReadingNotifId] = useState<string | null>(null);
@@ -761,40 +1001,32 @@ export function M2AttendancePanel({
           Promise<PresencesResponse>,
           Promise<{ justificatifs: JustificatifItem[] }>,
           Promise<{ notifications: NotificationItem[]; unreadCount: number }>,
-          Promise<EdtMetaResponse | null>,
+          Promise<SummaryResponse | null>,
         ] = [
           apiRequest<{ seances: SeanceItem[] }>('/seances'),
           apiRequest<PresencesResponse>('/presences'),
           apiRequest<{ justificatifs: JustificatifItem[] }>('/justificatifs'),
           apiRequest<{ notifications: NotificationItem[]; unreadCount: number }>('/notifications'),
-          roleKind === 'TEACHER' || roleKind === 'CHEF' || roleKind === 'ADMIN'
-            ? apiRequest<EdtMetaResponse>('/edt/meta').catch(() => null)
+          roleKind !== 'STUDENT'
+            ? apiRequest<SummaryResponse>('/presences/summary').catch(() => null)
             : Promise.resolve(null),
         ];
 
-        const [seancesRes, presencesRes, justifRes, notifRes, metaRes] = await Promise.all(requests);
+        const [seancesRes, presencesRes, justifRes, notifRes, summaryRes] =
+          await Promise.all(requests);
 
-        const nextSeances = seancesRes?.seances ?? [];
-        const nextPresences = presencesRes?.presences ?? [];
-        const nextStats = presencesRes?.statsByModule ?? [];
-        const nextJustifs = justifRes?.justificatifs ?? [];
-        const nextNotifs = notifRes?.notifications ?? [];
-        const nextUnread =
-          typeof notifRes?.unreadCount === 'number'
-            ? notifRes.unreadCount
-            : nextNotifs.filter((n) => !n.lue).length;
+        setSeances(seancesRes?.seances ?? []);
+        setPresences(presencesRes?.presences ?? []);
+        setStatsByModule(presencesRes?.statsByModule ?? []);
+        setJustificatifs(justifRes?.justificatifs ?? []);
+        setNotifications(notifRes?.notifications ?? []);
 
-        setSeances(nextSeances);
-        setPresences(nextPresences);
-        setStatsByModule(nextStats);
-        setJustificatifs(nextJustifs);
-        setNotifications(nextNotifs);
-        setUnreadCount(nextUnread);
-        if (metaRes?.etudiants) {
-          setEtudiants(metaRes.etudiants);
+        if (summaryRes) {
+          setSummaryData(summaryRes);
+          setExportGroupId((prev) => prev || summaryRes.groupes[0]?.id || '');
         }
       } catch (err: unknown) {
-        setGlobalError(getErrorMessage(err, 'Failed to load M2 attendance data.'));
+        setGlobalError(getErrorMessage(err, 'Failed to load attendance data.'));
       } finally {
         setLoading(false);
         setRefreshing(false);
@@ -803,7 +1035,6 @@ export function M2AttendancePanel({
     [roleKind]
   );
 
-  // Initial load without synchronous setState before await
   useEffect(() => {
     let cancelled = false;
     async function init() {
@@ -816,99 +1047,143 @@ export function M2AttendancePanel({
     };
   }, [loadAllData, userId, userRole]);
 
-  // Derived teacher seances
+  // Published seances available for Teacher or Chef roll call
   const teacherSeances = useMemo(() => {
-    if (roleKind !== 'TEACHER') return seances;
-    return seances.filter((s) => s.enseignant_id === userId);
+    const published = seances.filter(
+      (s) => s.statut === 'PUBLIEE' || s.statut === 'RATTRAPAGE'
+    );
+    if (roleKind === 'TEACHER') {
+      return published.filter((s) => s.enseignant_id === userId);
+    }
+    return published;
   }, [roleKind, seances, userId]);
 
-  // Active teacher seance selection
-  const activeTeacherSeanceId = useMemo(() => {
-    if (
-      selectedTeacherSeanceId &&
-      teacherSeances.some((s) => s.id === selectedTeacherSeanceId)
-    ) {
-      return selectedTeacherSeanceId;
+  const activeSeanceId = useMemo(() => {
+    if (selectedSeanceId && teacherSeances.some((s) => s.id === selectedSeanceId)) {
+      return selectedSeanceId;
+    }
+    if (initialSeanceId && teacherSeances.some((s) => s.id === initialSeanceId)) {
+      return initialSeanceId;
     }
     const alreadyActive = teacherSeances.find((s) => s.qr_actif);
     return alreadyActive?.id ?? teacherSeances[0]?.id ?? '';
-  }, [selectedTeacherSeanceId, teacherSeances]);
+  }, [initialSeanceId, selectedSeanceId, teacherSeances]);
 
-  // Active manual seance selection
-  const manualAvailableSeances = roleKind === 'TEACHER' ? teacherSeances : seances;
-  const activeManualSeanceId = useMemo(() => {
-    if (manualSeanceId && manualAvailableSeances.some((s) => s.id === manualSeanceId)) {
-      return manualSeanceId;
-    }
-    return manualAvailableSeances[0]?.id ?? '';
-  }, [manualAvailableSeances, manualSeanceId]);
+  const loadRoster = useCallback(
+    async (seanceId: string, occId?: string, showSpinner = true) => {
+      if (!seanceId || (roleKind !== 'TEACHER' && roleKind !== 'CHEF')) return;
+      if (showSpinner) {
+        setRosterLoading(true);
+      }
+      try {
+        const qs = occId ? `?occurrence_id=${encodeURIComponent(occId)}` : '';
+        const res = await apiRequest<RosterResponse>(
+          `/presences/seances/${encodeURIComponent(seanceId)}/roster${qs}`
+        );
+        setRoster(res);
+      } catch (err: unknown) {
+        setQrError(getErrorMessage(err, 'Unable to load student roster.'));
+      } finally {
+        setRosterLoading(false);
+      }
+    },
+    [roleKind]
+  );
 
-  const activeManualEtudiantId = useMemo(() => {
-    if (manualEtudiantId && etudiants.some((e) => e.id === manualEtudiantId)) {
-      return manualEtudiantId;
-    }
-    return etudiants[0]?.id ?? '';
-  }, [etudiants, manualEtudiantId]);
-
-  // Sync if teacher selects a seance whose qr_actif is already true
   useEffect(() => {
-    if (roleKind !== 'TEACHER' || !activeTeacherSeanceId) return;
-    const selected = teacherSeances.find((s) => s.id === activeTeacherSeanceId);
+    if ((roleKind !== 'TEACHER' && roleKind !== 'CHEF') || !activeSeanceId) return;
+    let cancelled = false;
+    async function fetchRoster() {
+      try {
+        const qs = selectedOccId ? `?occurrence_id=${encodeURIComponent(selectedOccId)}` : '';
+        const res = await apiRequest<RosterResponse>(
+          `/presences/seances/${encodeURIComponent(activeSeanceId)}/roster${qs}`
+        );
+        if (!cancelled) {
+          setRoster(res);
+          setRosterLoading(false);
+        }
+      } catch (err: unknown) {
+        if (!cancelled) {
+          setQrError(getErrorMessage(err, 'Unable to load student roster.'));
+          setRosterLoading(false);
+        }
+      }
+    }
+    void fetchRoster();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSeanceId, roleKind, selectedOccId]);
+
+  // Sync active QR state if selected seance already has qr_actif === true
+  useEffect(() => {
+    if (roleKind !== 'TEACHER' || !activeSeanceId) return;
+    const selected = teacherSeances.find((s) => s.id === activeSeanceId);
     if (!selected?.qr_actif) return;
 
     let cancelled = false;
     async function fetchCurrentQr() {
       try {
         const res = await apiRequest<QrSessionResponse>(
-          `/seances/${activeTeacherSeanceId}/qr/current`
+          `/seances/${activeSeanceId}/qr/current`
         );
         if (cancelled) return;
         setQrData(res.qr);
+        setLiveCheckedIn(res.checkedInStudents ?? []);
+        setLiveTotalEnrolled(res.totalEnrolled ?? 0);
+        lastLiveCountRef.current = (res.checkedInStudents ?? []).length;
         setQrFetchedAtMs(Date.now());
         setNowMs(Date.now());
         setQrActive(true);
         setQrError(null);
       } catch {
-        // Ignore if session just closed
+        // Session may have expired
       }
     }
     void fetchCurrentQr();
     return () => {
       cancelled = true;
     };
-  }, [activeTeacherSeanceId, roleKind, teacherSeances]);
+  }, [activeSeanceId, roleKind, teacherSeances]);
 
-  // Poll GET /seances/:id/qr/current every 4 seconds while QR is active
+  // Poll /qr/current every 2s while QR is active to update live log & capture instant post-scan rotations
   useEffect(() => {
-    if (roleKind !== 'TEACHER' || !qrActive || !activeTeacherSeanceId) return;
+    if (roleKind !== 'TEACHER' || !qrActive || !activeSeanceId) return;
 
     const pollInterval = window.setInterval(() => {
       void (async () => {
         try {
           const res = await apiRequest<QrSessionResponse>(
-            `/seances/${activeTeacherSeanceId}/qr/current`
+            `/seances/${activeSeanceId}/qr/current`
           );
+          const nextList = res.checkedInStudents ?? [];
           setQrData(res.qr);
+          setLiveCheckedIn(nextList);
+          setLiveTotalEnrolled(res.totalEnrolled ?? 0);
           setQrFetchedAtMs(Date.now());
           setNowMs(Date.now());
           setQrError(null);
+
+          if (nextList.length !== lastLiveCountRef.current) {
+            lastLiveCountRef.current = nextList.length;
+            void loadRoster(activeSeanceId, selectedOccId || undefined);
+          }
         } catch (err: unknown) {
           if (err instanceof ApiError && (err.status === 404 || err.status === 400)) {
             setQrActive(false);
             setQrData(null);
-          } else {
-            setQrError(getErrorMessage(err, 'QR refresh error'));
           }
         }
       })();
-    }, 4000);
+    }, 2000);
 
     return () => {
       window.clearInterval(pollInterval);
     };
-  }, [activeTeacherSeanceId, qrActive, roleKind]);
+  }, [activeSeanceId, loadRoster, qrActive, roleKind, selectedOccId]);
 
-  // Smooth 1s client countdown tick while QR is active
+  // Smooth 1s client countdown tick
   useEffect(() => {
     if (!qrActive || !qrData) return;
     const tickInterval = window.setInterval(() => {
@@ -919,8 +1194,8 @@ export function M2AttendancePanel({
     };
   }, [qrActive, qrData]);
 
-  // Computed countdown metrics
-  const windowSeconds = qrData?.windowSeconds && qrData.windowSeconds > 0 ? qrData.windowSeconds : 20;
+  const windowSeconds =
+    qrData?.windowSeconds && qrData.windowSeconds > 0 ? qrData.windowSeconds : 20;
   const remainingSeconds = useMemo(() => {
     if (!qrData) return 0;
     const parsedValidUntil = qrData.validUntil ? Date.parse(qrData.validUntil) : Number.NaN;
@@ -929,24 +1204,30 @@ export function M2AttendancePanel({
       : qrFetchedAtMs + (qrData.expiresInSeconds || windowSeconds) * 1000;
     return Math.max(0, Math.min(windowSeconds, Math.ceil((targetMs - nowMs) / 1000)));
   }, [nowMs, qrData, qrFetchedAtMs, windowSeconds]);
-
   const progressPct = Math.round((remainingSeconds / windowSeconds) * 100);
 
-  // Handlers
+  // Teacher QR & Roster Actions
   async function handleStartQr() {
-    if (!activeTeacherSeanceId) return;
+    if (!activeSeanceId) return;
     setQrBusy(true);
     setQrError(null);
+    setTeacherActionMsg(null);
     try {
       const res = await apiRequest<QrSessionResponse>(
-        `/seances/${activeTeacherSeanceId}/qr/start`,
-        { method: 'POST' }
+        `/seances/${activeSeanceId}/qr/start`,
+        {
+          method: 'POST',
+          body: JSON.stringify(selectedOccId ? { occurrence_id: selectedOccId } : {}),
+        }
       );
       setQrData(res.qr);
+      setLiveCheckedIn(res.checkedInStudents ?? []);
+      setLiveTotalEnrolled(res.totalEnrolled ?? 0);
+      lastLiveCountRef.current = (res.checkedInStudents ?? []).length;
       setQrFetchedAtMs(Date.now());
       setNowMs(Date.now());
       setQrActive(true);
-      await loadAllData(false);
+      await loadRoster(activeSeanceId, selectedOccId || undefined);
       onDataChangedRef.current?.();
     } catch (err: unknown) {
       setQrError(getErrorMessage(err, 'Unable to start QR session.'));
@@ -956,16 +1237,17 @@ export function M2AttendancePanel({
   }
 
   async function handleStopQr() {
-    if (!activeTeacherSeanceId) return;
+    if (!activeSeanceId) return;
     setQrBusy(true);
     setQrError(null);
     try {
-      await apiRequest<{ stopped: boolean }>(`/seances/${activeTeacherSeanceId}/qr/stop`, {
+      await apiRequest<{ stopped: boolean }>(`/seances/${activeSeanceId}/qr/stop`, {
         method: 'POST',
+        body: JSON.stringify({ finalizeAbsences: false }),
       });
       setQrActive(false);
       setQrData(null);
-      await loadAllData(false);
+      await loadRoster(activeSeanceId, selectedOccId || undefined);
       onDataChangedRef.current?.();
     } catch (err: unknown) {
       setQrError(getErrorMessage(err, 'Unable to stop QR session.'));
@@ -974,48 +1256,86 @@ export function M2AttendancePanel({
     }
   }
 
-  async function handleCopy(field: 'seanceId' | 'token', value: string) {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopiedField(field);
-      window.setTimeout(() => {
-        setCopiedField((prev) => (prev === field ? null : prev));
-      }, 1500);
-    } catch {
-      // Clipboard might be unavailable in restricted contexts
-    }
-  }
-
-  async function handleManualSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    if (!activeManualSeanceId || !activeManualEtudiantId) return;
-
-    setManualBusy(true);
-    setManualError(null);
-    setManualSuccessStats(null);
-
+  async function handleFinalizeSession() {
+    if (!activeSeanceId) return;
+    setFinalizeBusy(true);
+    setQrError(null);
+    setTeacherActionMsg(null);
     try {
       const res = await apiRequest<{
-        presence: PresenceItem;
-        absenceStats?: AbsenceStatsSummary;
-      }>('/presences/manual', {
+        markedAbsentCount: number;
+        presentCount: number;
+        alertsTriggered: number;
+      }>(`/presences/seances/${encodeURIComponent(activeSeanceId)}/finalize`, {
         method: 'POST',
-        body: JSON.stringify({
-          seance_id: activeManualSeanceId,
-          etudiant_id: activeManualEtudiantId,
-          statut: manualStatut,
-        }),
+        body: JSON.stringify(selectedOccId ? { occurrence_id: selectedOccId } : {}),
       });
-      setManualSuccessStats(res.absenceStats ?? {});
-      await loadAllData(false);
+      setQrActive(false);
+      setQrData(null);
+      setTeacherActionMsg(
+        `${copy.finalizeSuccessMsg} (+${res.markedAbsentCount} ${copy.absentLabel})`
+      );
+      await Promise.all([
+        loadRoster(activeSeanceId, selectedOccId || undefined),
+        loadAllData(false),
+      ]);
       onDataChangedRef.current?.();
     } catch (err: unknown) {
-      setManualError(getErrorMessage(err, 'Manual attendance failed.'));
+      setQrError(getErrorMessage(err, 'Unable to finalize attendance.'));
     } finally {
-      setManualBusy(false);
+      setFinalizeBusy(false);
     }
   }
 
+  async function handleRowStatusChange(
+    etudiantId: string,
+    nextStatut: 'PRESENT' | 'ABSENT' | 'PENDING'
+  ) {
+    if (!activeSeanceId) return;
+    setRowBusyId(etudiantId);
+    setQrError(null);
+    try {
+      if (nextStatut === 'PENDING') {
+        const qs = selectedOccId ? `?occurrence_id=${encodeURIComponent(selectedOccId)}` : '';
+        await apiRequest(
+          `/presences/seances/${encodeURIComponent(activeSeanceId)}/student/${encodeURIComponent(
+            etudiantId
+          )}${qs}`,
+          { method: 'DELETE' }
+        );
+      } else {
+        await apiRequest('/presences/manual', {
+          method: 'POST',
+          body: JSON.stringify({
+            seance_id: activeSeanceId,
+            occurrence_id: selectedOccId || undefined,
+            etudiant_id: etudiantId,
+            statut: nextStatut,
+          }),
+        });
+      }
+
+      await loadRoster(activeSeanceId, selectedOccId || undefined);
+      if (qrActive) {
+        try {
+          const cur = await apiRequest<QrSessionResponse>(
+            `/seances/${activeSeanceId}/qr/current`
+          );
+          setLiveCheckedIn(cur.checkedInStudents ?? []);
+          lastLiveCountRef.current = (cur.checkedInStudents ?? []).length;
+        } catch {
+          // ignore
+        }
+      }
+      onDataChangedRef.current?.();
+    } catch (err: unknown) {
+      setQrError(getErrorMessage(err, 'Attendance update failed.'));
+    } finally {
+      setRowBusyId(null);
+    }
+  }
+
+  // Student scan handlers
   const submitStudentScan = useCallback(
     async (seanceIdToSend: string, tokenToSend: string) => {
       const cleanSeanceId = seanceIdToSend.trim();
@@ -1026,18 +1346,18 @@ export function M2AttendancePanel({
       setScanResult(null);
 
       try {
-        const res = await apiRequest<{ presence: PresenceItem; status: string }>('/presences/scan', {
+        const res = await apiRequest<{
+          presence: PresenceItem;
+          status: string;
+          alreadyCheckedIn?: boolean;
+        }>('/presences/scan', {
           method: 'POST',
           body: JSON.stringify({ seanceId: cleanSeanceId, token: cleanToken }),
         });
 
-        const summaryParts = [
-          res.status || 'PRESENT',
-          [res.presence?.module_code, res.presence?.module_nom].filter(Boolean).join(' '),
-        ].filter(Boolean);
         setScanResult({
           type: 'success',
-          message: summaryParts.join(' · '),
+          message: res.alreadyCheckedIn ? 'PRESENT (déjà enregistré)' : res.status || 'PRESENT',
           horodatage: res.presence?.horodatage,
         });
         await loadAllData(false);
@@ -1063,21 +1383,14 @@ export function M2AttendancePanel({
 
   function handleCameraScanned(payload: QrScanPayload) {
     const resolvedSeanceId = payload.seanceId ?? scanSeanceId;
-    if (payload.seanceId) {
-      setScanSeanceId(payload.seanceId);
-    }
+    if (payload.seanceId) setScanSeanceId(payload.seanceId);
     setScanToken(payload.token);
     if (resolvedSeanceId && payload.token) {
       void submitStudentScan(resolvedSeanceId, payload.token);
     }
   }
 
-  function handleDirectScanSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    void submitStudentScan(scanSeanceId, scanToken);
-  }
-
-  // Absent presences eligible for justification
+  // Student Justification Handlers
   const absentPresences = useMemo(
     () => presences.filter((p) => p.statut === 'ABSENT'),
     [presences]
@@ -1096,7 +1409,7 @@ export function M2AttendancePanel({
 
     setJustifBusy(true);
     setJustifError(null);
-    setJustifSuccess(null);
+    setJustifReceipt(null);
 
     try {
       const formData = new FormData();
@@ -1110,17 +1423,23 @@ export function M2AttendancePanel({
         formData.append('file', justifFile);
       }
 
-      await apiRequest('/justificatifs', {
+      const res = await apiRequest<{
+        justificatif: JustificatifItem;
+        receipt?: { reference: string; submittedAt: string };
+      }>('/justificatifs', {
         method: 'POST',
         body: formData,
       });
 
       setJustifMotif('');
       setJustifFile(null);
-      if (fileInputRef.current) {
-        fileInputRef.current.value = '';
-      }
-      setJustifSuccess(copy.justifSubmittedMsg);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      setJustifReceipt(
+        res.receipt ?? {
+          reference: res.justificatif.id,
+          submittedAt: new Date().toISOString(),
+        }
+      );
       await loadAllData(false);
       onDataChangedRef.current?.();
     } catch (err: unknown) {
@@ -1133,7 +1452,6 @@ export function M2AttendancePanel({
   async function handleDownloadSigned(justif: JustificatifItem) {
     setDownloadingId(justif.id);
     setChefFeedback(null);
-    setJustifDownloadError(null);
     try {
       const { signedUrl } = await apiRequest<{
         signedUrl: string;
@@ -1143,11 +1461,9 @@ export function M2AttendancePanel({
         skipAuth: true,
       });
     } catch (err: unknown) {
-      const msg = getErrorMessage(err, 'Signed download failed.');
-      setJustifDownloadError(msg);
       setChefFeedback({
         type: 'error',
-        message: msg,
+        message: getErrorMessage(err, 'Signed download failed.'),
       });
     } finally {
       setDownloadingId(null);
@@ -1155,15 +1471,17 @@ export function M2AttendancePanel({
   }
 
   async function handleChefDecision(justifId: string, statut: 'ACCEPTE' | 'REFUSE') {
+    const motif_decision = (decisionNotes[justifId] ?? '').trim();
+    if (statut === 'REFUSE' && !motif_decision) {
+      setChefFeedback({ type: 'error', message: copy.refusalMotifRequired });
+      return;
+    }
+
     setDecisionBusyId(justifId);
     setChefFeedback(null);
-    const motif_decision = (decisionNotes[justifId] ?? '').trim();
 
     try {
-      const res = await apiRequest<{
-        justificatif: JustificatifItem;
-        absenceStats?: AbsenceStatsSummary;
-      }>(`/justificatifs/${justifId}`, {
+      await apiRequest(`/justificatifs/${justifId}`, {
         method: 'PATCH',
         body: JSON.stringify({ statut, motif_decision }),
       });
@@ -1171,7 +1489,6 @@ export function M2AttendancePanel({
       setChefFeedback({
         type: 'success',
         message: copy.decisionSavedMsg,
-        stats: res.absenceStats ?? null,
       });
       await loadAllData(false);
       onDataChangedRef.current?.();
@@ -1185,6 +1502,48 @@ export function M2AttendancePanel({
     }
   }
 
+  async function handleExportReport(format: 'pdf' | 'csv') {
+    const grpId = exportGroupId || summaryData?.groupes[0]?.id;
+    if (!grpId) return;
+    setExportBusy(true);
+    try {
+      const params = new URLSearchParams({ groupe_id: grpId, format });
+      if (exportModuleId) params.set('module_id', exportModuleId);
+      const grpCode = summaryData?.groupes.find((g) => g.id === grpId)?.code ?? 'groupe';
+      await apiDownloadBlob(
+        `/presences/export?${params.toString()}`,
+        `rapport-assiduite-${grpCode}.${format}`
+      );
+    } catch (err: unknown) {
+      setGlobalError(getErrorMessage(err, 'Export failed.'));
+    } finally {
+      setExportBusy(false);
+    }
+  }
+
+  async function handleSyncProgres() {
+    setSyncBusy(true);
+    setSyncResultMsg(null);
+    try {
+      const res = await apiRequest<{
+        totalAbsences: number;
+        syncedCount: number;
+        duplicateIgnoredCount: number;
+        modeDegrade: boolean;
+      }>('/presences/sync-progres', {
+        method: 'POST',
+        body: JSON.stringify(exportModuleId ? { module_id: exportModuleId } : {}),
+      });
+      setSyncResultMsg(
+        `${copy.syncProgresResult}: ${res.syncedCount} synced, ${res.duplicateIgnoredCount} idempotent skipped${res.modeDegrade ? ' (Mode Dégradé)' : ''}`
+      );
+    } catch (err: unknown) {
+      setSyncResultMsg(getErrorMessage(err, 'PROGRES sync failed.'));
+    } finally {
+      setSyncBusy(false);
+    }
+  }
+
   async function handleMarkNotificationRead(notifId: string) {
     setReadingNotifId(notifId);
     try {
@@ -1192,27 +1551,35 @@ export function M2AttendancePanel({
       setNotifications((prev) =>
         prev.map((item) => (item.id === notifId ? { ...item, lue: true } : item))
       );
-      setUnreadCount((prev) => Math.max(0, prev - 1));
       onDataChangedRef.current?.();
     } catch {
-      // Keep UI responsive
+      // ignore
     } finally {
       setReadingNotifId(null);
     }
   }
 
-  const unreadNotifications = useMemo(
-    () => notifications.filter((n) => !n.lue),
-    [notifications]
-  );
+  const unreadNotifications = useMemo(() => notifications.filter((n) => !n.lue), [notifications]);
   const urgentUnreadAlerts = useMemo(
     () => unreadNotifications.filter(isUrgentNotification),
     [unreadNotifications]
   );
-  const regularUnreadAlerts = useMemo(
-    () => unreadNotifications.filter((n) => !isUrgentNotification(n)),
-    [unreadNotifications]
-  );
+
+  const filteredRosterStudents = useMemo(() => {
+    const list = roster?.students ?? [];
+    const q = rosterSearch.trim().toLowerCase();
+    return list.filter((st) => {
+      if (rosterFilter !== 'ALL' && st.statut !== rosterFilter) return false;
+      if (
+        q &&
+        !st.nom_complet.toLowerCase().includes(q) &&
+        !(st.matricule ?? '').toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [roster, rosterFilter, rosterSearch]);
 
   const filteredChefJustifs = useMemo(() => {
     if (justifFilter === 'ALL') return justificatifs;
@@ -1229,9 +1596,14 @@ export function M2AttendancePanel({
     [justificatifs]
   );
 
+  const activeSeanceObj = useMemo(
+    () => teacherSeances.find((s) => s.id === activeSeanceId) ?? null,
+    [activeSeanceId, teacherSeances]
+  );
+
   if (loading) {
     return (
-      <div className="flex min-h-[240px] flex-col items-center justify-center gap-3 rounded-3xl border border-[#E5E5EA] bg-[#FFFFFF] p-8 text-center">
+      <div className="flex min-h-[260px] flex-col items-center justify-center gap-3 rounded-3xl border border-[#E5E5EA] bg-[#FFFFFF] p-8 text-center">
         <Loader2 className="h-6 w-6 animate-spin text-[#00752E]" />
         <p className="text-sm font-medium text-[#6E6E73]">{copy.loadingLabel}</p>
       </div>
@@ -1240,38 +1612,6 @@ export function M2AttendancePanel({
 
   return (
     <div className="space-y-5">
-      {/* Module Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-[#E5E5EA] bg-[#FFFFFF] p-4 shadow-[0_1px_2px_rgba(0,0,0,0.04)] sm:p-5">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#EAF6EE] text-[#00752E]">
-              <QrCode className="h-4 w-4" />
-            </span>
-            <h2 className="text-base font-bold tracking-tight text-[#1D1D1F] sm:text-lg">
-              {copy.headerTitle}
-            </h2>
-            {unreadCount > 0 && (
-              <StatusBadge variant="red" mono pulse>
-                {unreadCount} {copy.alertCountSuffix}
-              </StatusBadge>
-            )}
-          </div>
-          <p className="mt-1 text-xs leading-relaxed text-[#6E6E73] sm:text-sm">
-            {copy.headerSubtitle}
-          </p>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => void loadAllData(true)}
-          disabled={refreshing}
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-2 text-xs font-semibold text-[#1D1D1F] transition-colors hover:bg-[#E5E5EA]/70 disabled:opacity-60"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-          <span>{copy.refreshBtn}</span>
-        </button>
-      </div>
-
       {/* Global Fetch Error */}
       {globalError && (
         <div className="flex items-start gap-2.5 rounded-2xl border border-[#DC220B]/30 bg-[#FDECEB] p-4 text-xs text-[#DC220B]">
@@ -1290,7 +1630,7 @@ export function M2AttendancePanel({
             <div
               key={notif.id}
               role="alert"
-              className="flex flex-wrap items-start justify-between gap-3 rounded-2xl border border-[#DC220B]/35 bg-[#FDECEB] p-4 shadow-[0_1px_2px_rgba(220,34,11,0.06)]"
+              className="flex flex-wrap items-start justify-between gap-3 rounded-2xl border border-[#DC220B]/30 bg-[#FDECEB] p-4"
             >
               <div className="flex min-w-0 flex-1 items-start gap-3">
                 <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#DC220B] text-white">
@@ -1301,7 +1641,7 @@ export function M2AttendancePanel({
                     <StatusBadge variant="red" pulse>
                       {copy.urgentBadge}
                     </StatusBadge>
-                    <span className="text-[11px] font-mono text-[#DC220B]/80">
+                    <span className="font-mono text-[11px] text-[#DC220B]/80">
                       {formatDateShort(notif.created_at, lang)}
                     </span>
                   </div>
@@ -1316,13 +1656,9 @@ export function M2AttendancePanel({
                 type="button"
                 onClick={() => void handleMarkNotificationRead(notif.id)}
                 disabled={readingNotifId === notif.id}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-[#DC220B]/30 bg-[#FFFFFF] px-3 py-1.5 text-xs font-semibold text-[#DC220B] transition-colors hover:bg-[#DC220B] hover:text-white disabled:opacity-60"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#DC220B]/25 bg-[#FFFFFF] px-3 py-1.5 text-xs font-semibold text-[#DC220B] transition-colors hover:bg-[#DC220B] hover:text-white disabled:opacity-60 cursor-pointer"
               >
-                {readingNotifId === notif.id ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Check className="h-3.5 w-3.5" />
-                )}
+                <Check className="h-3.5 w-3.5" />
                 <span>{copy.markReadBtn}</span>
               </button>
             </div>
@@ -1330,465 +1666,371 @@ export function M2AttendancePanel({
         </div>
       )}
 
-      {/* Non-urgent Unread Notifications Strip */}
-      {regularUnreadAlerts.length > 0 && (
-        <div className="rounded-2xl border border-[#E5E5EA] bg-[#FFFFFF] p-3.5">
-          <div className="mb-2 flex items-center gap-2 text-xs font-semibold text-[#6E6E73]">
-            <BellRing className="h-3.5 w-3.5 text-[#D97706]" />
-            <span>{copy.otherNotificationsTitle}</span>
-          </div>
-          <div className="space-y-2">
-            {regularUnreadAlerts.map((notif) => (
-              <div
-                key={notif.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-2"
-              >
-                <div className="min-w-0 flex-1">
-                  <p className="text-xs font-semibold text-[#1D1D1F]">{notif.titre}</p>
-                  <p className="text-[11px] text-[#6E6E73]">{notif.message}</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void handleMarkNotificationRead(notif.id)}
-                  disabled={readingNotifId === notif.id}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#E5E5EA] bg-[#FFFFFF] px-2.5 py-1 text-[11px] font-semibold text-[#1D1D1F] hover:border-[#00752E]/40 hover:text-[#00752E]"
-                >
-                  <Check className="h-3 w-3" />
-                  <span>{copy.markReadBtn}</span>
-                </button>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
       {/* =================================================================== */}
-      {/* TEACHER SECTION (A2_ENSEIGNANT)                                     */}
+      {/* TEACHER VIEW (A2_ENSEIGNANT) — Apple-Clean QR Left + Live Log Right */}
       {/* =================================================================== */}
       {roleKind === 'TEACHER' && (
         <div className="space-y-5">
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-            {/* Dynamic QR Projector Card */}
-            <section className="rounded-3xl border border-[#E5E5EA] bg-[#FFFFFF] p-4 shadow-[0_1px_2px_rgba(0,0,0,0.04)] sm:p-5 lg:col-span-7">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="min-w-0 flex-1">
-                  <h3 className="text-sm font-bold text-[#1D1D1F] sm:text-base">
-                    {copy.teacherQrTitle}
-                  </h3>
-                  <p className="mt-1 text-xs leading-relaxed text-[#6E6E73]">
-                    {copy.teacherQrDesc}
-                  </p>
-                </div>
-                <StatusBadge variant={qrActive ? 'green' : 'orange'} pulse={qrActive}>
-                  {qrActive ? copy.qrActiveBadge : copy.qrIdleBadge}
-                </StatusBadge>
+          {/* Session Picker Header */}
+          <div className="rounded-3xl border border-[#E5E5EA] bg-[#FFFFFF] p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03)] sm:p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold tracking-tight text-[#1D1D1F] sm:text-lg">
+                  {copy.teacherTitle}
+                </h2>
+                <p className="mt-0.5 text-xs text-[#6E6E73]">{copy.teacherSubtitle}</p>
               </div>
+              <button
+                type="button"
+                onClick={() => {
+                  void loadAllData(true);
+                  if (activeSeanceId) void loadRoster(activeSeanceId, selectedOccId || undefined);
+                }}
+                disabled={refreshing}
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#E5E5EA] bg-[#F5F5F7] px-3.5 py-1.5 text-xs font-semibold text-[#1D1D1F] hover:bg-[#E5E5EA]/60 cursor-pointer"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+                <span>{copy.refreshBtn}</span>
+              </button>
+            </div>
 
-              {teacherSeances.length === 0 ? (
-                <div className="mt-4 rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7] p-5 text-center text-xs text-[#6E6E73]">
-                  {copy.noTeacherSeances}
-                </div>
-              ) : (
-                <>
-                  <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end">
-                    <div className="min-w-0 flex-1">
-                      <label className="mb-1.5 block text-xs font-semibold text-[#1D1D1F]">
-                        {copy.selectSeanceLabel}
-                      </label>
-                      <select
-                        value={activeTeacherSeanceId}
-                        onChange={(e) => {
-                          setSelectedTeacherSeanceId(e.target.value);
-                          setQrActive(false);
-                          setQrData(null);
-                          setQrError(null);
-                        }}
-                        className="w-full rounded-xl border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-2.5 text-xs font-medium text-[#1D1D1F] focus:border-[#00752E] focus:bg-[#FFFFFF] focus:outline-none"
-                      >
-                        {teacherSeances.map((s) => (
-                          <option key={s.id} value={s.id}>
-                            {s.module_code} · {s.module_nom} — {s.groupe_code} ({s.date_seance}{' '}
-                            {s.creneau_horaire} · {s.salle_code})
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div className="flex shrink-0 gap-2">
-                      {!qrActive ? (
-                        <button
-                          type="button"
-                          onClick={() => void handleStartQr()}
-                          disabled={qrBusy || !activeTeacherSeanceId}
-                          className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#00752E] px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#005C24] disabled:opacity-60 sm:w-auto"
-                        >
-                          {qrBusy ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                          ) : (
-                            <Play className="h-3.5 w-3.5" />
-                          )}
-                          <span>{copy.startQrBtn}</span>
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => void handleStopQr()}
-                          disabled={qrBusy}
-                          className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-[#DC220B]/30 bg-[#FDECEB] px-4 py-2.5 text-xs font-semibold text-[#DC220B] transition-colors hover:bg-[#DC220B] hover:text-white disabled:opacity-60 sm:w-auto"
-                        >
-                          {qrBusy ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                          ) : (
-                            <Square className="h-3.5 w-3.5" />
-                          )}
-                          <span>{copy.stopQrBtn}</span>
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  {qrError && (
-                    <div className="mt-3 rounded-xl border border-[#DC220B]/25 bg-[#FDECEB] px-3 py-2 text-xs text-[#DC220B]">
-                      {qrError}
-                    </div>
-                  )}
-
-                  {qrActive && qrData ? (
-                    <div className="mt-4 rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7] p-4">
-                      <div className="flex flex-col items-center gap-4 sm:flex-row sm:items-start">
-                        <div className="shrink-0 rounded-2xl border border-[#E5E5EA] bg-[#FFFFFF] p-2.5 shadow-sm">
-                          <Image
-                            src={qrData.qrDataUrl}
-                            alt={`QR ${qrData.seanceId}`}
-                            width={200}
-                            height={200}
-                            unoptimized
-                            className="h-[180px] w-[180px] rounded-lg object-contain sm:h-[200px] sm:w-[200px]"
-                          />
-                        </div>
-
-                        <div className="w-full min-w-0 flex-1 space-y-3">
-                          {/* 20s Countdown Progress Bar */}
-                          <div>
-                            <div className="mb-1.5 flex items-center justify-between text-xs">
-                              <span className="font-semibold text-[#1D1D1F]">
-                                {copy.qrCountdownLabel}
-                              </span>
-                              <div className="flex items-center gap-2 font-mono">
-                                <span
-                                  className={`font-bold ${
-                                    remainingSeconds <= 5 ? 'text-[#D97706]' : 'text-[#00752E]'
-                                  }`}
-                                >
-                                  {remainingSeconds}s / {windowSeconds}s
-                                </span>
-                                <span className="rounded-md bg-[#FFFFFF] px-1.5 py-0.5 text-[10px] text-[#6E6E73] border border-[#E5E5EA]">
-                                  +{qrData.graceSeconds}s {copy.qrGraceHint}
-                                </span>
-                              </div>
-                            </div>
-                            <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#E5E5EA]">
-                              <div
-                                className={`h-full rounded-full transition-all duration-500 ${
-                                  remainingSeconds <= 5 ? 'bg-[#D97706]' : 'bg-[#00752E]'
-                                }`}
-                                style={{ width: `${Math.max(4, progressPct)}%` }}
-                              />
-                            </div>
-                          </div>
-
-                          {/* Copyable seanceId */}
-                          <div className="rounded-xl border border-[#E5E5EA] bg-[#FFFFFF] p-2.5">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-[11px] font-semibold text-[#6E6E73]">
-                                {copy.seanceIdLabel}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => void handleCopy('seanceId', qrData.seanceId)}
-                                className="inline-flex items-center gap-1 rounded-lg bg-[#F5F5F7] px-2 py-1 text-[11px] font-semibold text-[#1D1D1F] hover:bg-[#EAF6EE] hover:text-[#00752E]"
-                              >
-                                {copiedField === 'seanceId' ? (
-                                  <Check className="h-3 w-3 text-[#00752E]" />
-                                ) : (
-                                  <Copy className="h-3 w-3" />
-                                )}
-                                <span>
-                                  {copiedField === 'seanceId' ? copy.copiedBtn : copy.copyBtn}
-                                </span>
-                              </button>
-                            </div>
-                            <p className="mt-1 break-all font-mono text-xs text-[#1D1D1F]">
-                              {qrData.seanceId}
-                            </p>
-                          </div>
-
-                          {/* Copyable token */}
-                          <div className="rounded-xl border border-[#E5E5EA] bg-[#FFFFFF] p-2.5">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-[11px] font-semibold text-[#6E6E73]">
-                                {copy.tokenLabel}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => void handleCopy('token', qrData.token)}
-                                className="inline-flex items-center gap-1 rounded-lg bg-[#F5F5F7] px-2 py-1 text-[11px] font-semibold text-[#1D1D1F] hover:bg-[#EAF6EE] hover:text-[#00752E]"
-                              >
-                                {copiedField === 'token' ? (
-                                  <Check className="h-3 w-3 text-[#00752E]" />
-                                ) : (
-                                  <Copy className="h-3 w-3" />
-                                )}
-                                <span>
-                                  {copiedField === 'token' ? copy.copiedBtn : copy.copyBtn}
-                                </span>
-                              </button>
-                            </div>
-                            <p className="mt-1 break-all font-mono text-xs font-semibold text-[#00752E]">
-                              {qrData.token}
-                            </p>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="mt-4 flex flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-[#E5E5EA] bg-[#F5F5F7]/70 px-4 py-8 text-center">
-                      <QrCode className="h-8 w-8 text-[#6E6E73]" />
-                      <p className="max-w-sm text-xs text-[#6E6E73]">{copy.qrWaitingText}</p>
-                    </div>
-                  )}
-                </>
-              )}
-            </section>
-
-            {/* Manual Attendance Form */}
-            <section className="rounded-3xl border border-[#E5E5EA] bg-[#FFFFFF] p-4 shadow-[0_1px_2px_rgba(0,0,0,0.04)] sm:p-5 lg:col-span-5">
-              <div className="flex items-center gap-2">
-                <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#FEF3C7] text-[#D97706]">
-                  <UserCheck className="h-4 w-4" />
-                </span>
-                <div>
-                  <h3 className="text-sm font-bold text-[#1D1D1F] sm:text-base">
-                    {copy.manualTitle}
-                  </h3>
-                </div>
+            {teacherSeances.length === 0 ? (
+              <div className="mt-4 rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7] p-6 text-center text-xs text-[#6E6E73]">
+                {copy.noTeacherSeances}
               </div>
-              <p className="mt-1 text-xs leading-relaxed text-[#6E6E73]">{copy.manualDesc}</p>
-
-              <form onSubmit={(e) => void handleManualSubmit(e)} className="mt-4 space-y-3">
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-[#1D1D1F]">
+            ) : (
+              <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-12">
+                <div className={roster?.occurrences?.length ? 'sm:col-span-8' : 'sm:col-span-12'}>
+                  <label className="mb-1 block text-[11px] font-semibold text-[#6E6E73]">
                     {copy.selectSeanceLabel}
                   </label>
                   <select
-                    value={activeManualSeanceId}
-                    onChange={(e) => setManualSeanceId(e.target.value)}
-                    className="w-full rounded-xl border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-2 text-xs text-[#1D1D1F] focus:border-[#00752E] focus:bg-[#FFFFFF] focus:outline-none"
-                    required
+                    value={activeSeanceId}
+                    onChange={(e) => {
+                      setSelectedSeanceId(e.target.value);
+                      setSelectedOccId('');
+                      setQrActive(false);
+                      setQrData(null);
+                      setLiveCheckedIn([]);
+                      setQrError(null);
+                      setTeacherActionMsg(null);
+                    }}
+                    className="w-full rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7] px-3.5 py-2.5 text-xs font-medium text-[#1D1D1F] focus:border-[#00752E] focus:bg-[#FFFFFF] focus:outline-none"
                   >
-                    {manualAvailableSeances.map((s) => (
+                    {teacherSeances.map((s) => (
                       <option key={s.id} value={s.id}>
-                        {s.module_code} — {s.groupe_code} ({s.date_seance})
+                        {formatSeanceLabel(s, copy)}
                       </option>
                     ))}
                   </select>
                 </div>
 
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-[#1D1D1F]">
-                    {copy.studentLabel}
-                  </label>
-                  <select
-                    value={activeManualEtudiantId}
-                    onChange={(e) => setManualEtudiantId(e.target.value)}
-                    className="w-full rounded-xl border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-2 text-xs text-[#1D1D1F] focus:border-[#00752E] focus:bg-[#FFFFFF] focus:outline-none"
-                    required
-                  >
-                    {etudiants.length === 0 ? (
-                      <option value="">{copy.selectStudentPlaceholder}</option>
-                    ) : (
-                      etudiants.map((st) => (
-                        <option key={st.id} value={st.id}>
-                          {st.nom_complet} ({st.matricule})
+                {roster && roster.occurrences.length > 0 && (
+                  <div className="sm:col-span-4">
+                    <label className="mb-1 block text-[11px] font-semibold text-[#6E6E73]">
+                      {copy.selectOccurrenceLabel}
+                    </label>
+                    <select
+                      value={selectedOccId || roster.occurrence_id || ''}
+                      onChange={(e) => setSelectedOccId(e.target.value)}
+                      className="w-full rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7] px-3.5 py-2.5 font-mono text-xs text-[#1D1D1F] focus:border-[#00752E] focus:bg-[#FFFFFF] focus:outline-none"
+                    >
+                      {roster.occurrences.map((occ) => (
+                        <option key={occ.id} value={occ.id}>
+                          {occ.date_seance} ({occ.creneau_horaire})
                         </option>
-                      ))
-                    )}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-[#1D1D1F]">
-                    {copy.statusLabel}
-                  </label>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {(['PRESENT', 'ABSENT', 'JUSTIFIE'] as const).map((st) => {
-                      const active = manualStatut === st;
-                      const activeStyle =
-                        st === 'PRESENT'
-                          ? 'border-[#00752E] bg-[#EAF6EE] text-[#00752E]'
-                          : st === 'ABSENT'
-                          ? 'border-[#DC220B] bg-[#FDECEB] text-[#DC220B]'
-                          : 'border-[#D97706] bg-[#FEF3C7] text-[#D97706]';
-                      return (
-                        <button
-                          key={st}
-                          type="button"
-                          onClick={() => setManualStatut(st)}
-                          className={`rounded-xl border px-2 py-2 text-[11px] font-bold transition-colors ${
-                            active
-                              ? activeStyle
-                              : 'border-[#E5E5EA] bg-[#F5F5F7] text-[#6E6E73] hover:text-[#1D1D1F]'
-                          }`}
-                        >
-                          {presenceStatusLabel(st, copy)}
-                        </button>
-                      );
-                    })}
+                      ))}
+                    </select>
                   </div>
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={manualBusy || !activeManualSeanceId || !activeManualEtudiantId}
-                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#00752E] px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#005C24] disabled:opacity-60"
-                >
-                  {manualBusy ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <ClipboardCheck className="h-3.5 w-3.5" />
-                  )}
-                  <span>{copy.saveManualBtn}</span>
-                </button>
-              </form>
-
-              {manualError && (
-                <div className="mt-3 rounded-xl border border-[#DC220B]/25 bg-[#FDECEB] p-2.5 text-xs text-[#DC220B]">
-                  {manualError}
-                </div>
-              )}
-
-              {manualSuccessStats && (
-                <div className="mt-3 rounded-xl border border-[#00752E]/25 bg-[#EAF6EE] p-3 text-xs">
-                  <p className="font-semibold text-[#00752E]">{copy.manualSavedMsg}</p>
-                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#FFFFFF] px-2.5 py-2 border border-[#E5E5EA]">
-                    <span className="text-[11px] font-medium text-[#6E6E73]">
-                      {copy.absenceStatsLabel}
-                    </span>
-                    <div className="flex items-center gap-2 font-mono text-[11px]">
-                      {typeof manualSuccessStats.absentCount === 'number' &&
-                        typeof manualSuccessStats.totalSeances === 'number' && (
-                          <span className="text-[#1D1D1F]">
-                            {manualSuccessStats.absentCount}/{manualSuccessStats.totalSeances}
-                          </span>
-                        )}
-                      {typeof manualSuccessStats.ratePct === 'number' && (
-                        <StatusBadge
-                          variant={manualSuccessStats.thresholdExceeded ? 'red' : 'green'}
-                          mono
-                        >
-                          {manualSuccessStats.ratePct}%
-                          {typeof manualSuccessStats.thresholdPct === 'number'
-                            ? ` / ${manualSuccessStats.thresholdPct}%`
-                            : ''}
-                        </StatusBadge>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              )}
-            </section>
+                )}
+              </div>
+            )}
           </div>
 
-          {/* Teacher Recent Presences List */}
-          <PresencesListCard presences={presences} copy={copy} lang={lang} />
+          {activeSeanceObj && (
+            <>
+              {qrError && (
+                <div className="rounded-2xl border border-[#DC220B]/25 bg-[#FDECEB] px-4 py-3 text-xs font-medium text-[#DC220B]">
+                  {qrError}
+                </div>
+              )}
+
+              {teacherActionMsg && (
+                <div className="flex items-center gap-2 rounded-2xl border border-[#00752E]/25 bg-[#EAF6EE] px-4 py-3 text-xs font-semibold text-[#00752E]">
+                  <CheckCircle2 className="h-4 w-4 shrink-0" />
+                  <span>{teacherActionMsg}</span>
+                </div>
+              )}
+
+              {/* Split Bento: Pure QR on Left + Live Check-In Log on Right */}
+              <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+                {/* QR Card (Physically Left in both RTL and LTR) */}
+                <section
+                  className={`flex flex-col justify-between rounded-3xl border border-[#E5E5EA] bg-[#FFFFFF] p-5 shadow-[0_1px_2px_rgba(0,0,0,0.03)] lg:col-span-5 ${
+                    lang === 'ar' ? 'lg:order-2' : 'lg:order-1'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-sm font-bold text-[#1D1D1F]">{copy.qrCardTitle}</h3>
+                    <StatusBadge variant={qrActive ? 'green' : 'orange'} pulse={qrActive}>
+                      {qrActive ? copy.qrActiveBadge : copy.qrIdleBadge}
+                    </StatusBadge>
+                  </div>
+
+                  {/* Pure QR Display (NO sessionId / token clutter) */}
+                  <div className="my-5 flex flex-col items-center justify-center">
+                    {qrActive && qrData ? (
+                      <>
+                        <div className="rounded-[24px] border border-[#E5E5EA] bg-[#FFFFFF] p-3.5 shadow-[0_8px_24px_rgba(0,0,0,0.04)]">
+                          <Image
+                            src={qrData.qrDataUrl}
+                            alt="QR Attendance"
+                            width={230}
+                            height={230}
+                            unoptimized
+                            className="h-[210px] w-[210px] rounded-xl object-contain sm:h-[230px] sm:w-[230px]"
+                          />
+                        </div>
+
+                        {/* Minimalist Countdown Bar */}
+                        <div className="mt-4 w-full max-w-[230px]">
+                          <div className="mb-1 flex items-center justify-between text-[11px] text-[#6E6E73]">
+                            <span>{copy.qrCountdownLabel}</span>
+                            <span
+                              className={`font-mono font-bold ${
+                                remainingSeconds <= 5 ? 'text-[#D97706]' : 'text-[#00752E]'
+                              }`}
+                            >
+                              {remainingSeconds}s
+                            </span>
+                          </div>
+                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#F5F5F7]">
+                            <div
+                              className={`h-full rounded-full transition-all duration-500 ${
+                                remainingSeconds <= 5 ? 'bg-[#D97706]' : 'bg-[#00752E]'
+                              }`}
+                              style={{ width: `${Math.max(4, progressPct)}%` }}
+                            />
+                          </div>
+                        </div>
+                      </>
+                    ) : (
+                      <div className="flex h-[240px] w-full max-w-[250px] flex-col items-center justify-center gap-2.5 rounded-[24px] border border-dashed border-[#E5E5EA] bg-[#F5F5F7]/70 p-6 text-center">
+                        <QrCode className="h-10 w-10 text-[#6E6E73]/70" />
+                        <p className="text-xs leading-relaxed text-[#6E6E73]">
+                          {copy.qrWaitingText}
+                        </p>
+                      </div>
+                    )}
+
+                    <p className="mt-3 text-center text-[11px] text-[#6E6E73]">
+                      {copy.qrAutoHint}
+                    </p>
+                  </div>
+
+                  {/* Clean Pill Action Buttons */}
+                  <div className="flex flex-col gap-2 sm:flex-row">
+                    {!qrActive ? (
+                      <button
+                        type="button"
+                        onClick={() => void handleStartQr()}
+                        disabled={qrBusy || finalizeBusy}
+                        className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-full bg-[#00752E] px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#005C24] disabled:opacity-60 cursor-pointer"
+                      >
+                        {qrBusy ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Play className="h-3.5 w-3.5" />
+                        )}
+                        <span>{copy.startQrBtn}</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => void handleStopQr()}
+                        disabled={qrBusy || finalizeBusy}
+                        className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-full border border-[#DC220B]/25 bg-[#FDECEB] px-4 py-2.5 text-xs font-semibold text-[#DC220B] transition-colors hover:bg-[#DC220B] hover:text-white disabled:opacity-60 cursor-pointer"
+                      >
+                        {qrBusy ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Square className="h-3.5 w-3.5" />
+                        )}
+                        <span>{copy.stopQrBtn}</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => void handleFinalizeSession()}
+                      disabled={finalizeBusy || qrBusy}
+                      className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-full border border-[#E5E5EA] bg-[#F5F5F7] px-4 py-2.5 text-xs font-semibold text-[#1D1D1F] transition-colors hover:border-[#DC220B]/30 hover:bg-[#FDECEB] hover:text-[#DC220B] disabled:opacity-60 cursor-pointer"
+                    >
+                      {finalizeBusy ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                      )}
+                      <span>{copy.finalizeBtn}</span>
+                    </button>
+                  </div>
+                </section>
+
+                {/* Live Check-In Log (Physically Right in both RTL and LTR) */}
+                <section
+                  className={`flex flex-col rounded-3xl border border-[#E5E5EA] bg-[#FFFFFF] p-5 shadow-[0_1px_2px_rgba(0,0,0,0.03)] lg:col-span-7 ${
+                    lang === 'ar' ? 'lg:order-1' : 'lg:order-2'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 border-b border-[#F0F0F5] pb-3.5">
+                    <div className="flex items-center gap-2">
+                      <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-[#EAF6EE] text-[#00752E]">
+                        <Users className="h-4 w-4" />
+                      </span>
+                      <h3 className="text-sm font-bold text-[#1D1D1F]">{copy.liveLogTitle}</h3>
+                    </div>
+
+                    <span className="rounded-full bg-[#EAF6EE] px-3 py-1 font-mono text-xs font-bold text-[#00752E]">
+                      {qrActive
+                        ? `${liveCheckedIn.length} / ${liveTotalEnrolled || roster?.summary.total || 0}`
+                        : `${roster?.summary.present ?? liveCheckedIn.length} / ${
+                            roster?.summary.total ?? 0
+                          }`}{' '}
+                      <span className="font-sans font-medium">{copy.liveCountSuffix}</span>
+                    </span>
+                  </div>
+
+                  <div className="mt-3 flex-1 overflow-y-auto max-h-[340px] pr-0.5">
+                    {(() => {
+                      const displayLog =
+                        liveCheckedIn.length > 0
+                          ? liveCheckedIn
+                          : (roster?.students ?? [])
+                              .filter((s) => s.statut === 'PRESENT')
+                              .map((s) => ({
+                                etudiant_id: s.etudiant_id,
+                                nom_complet: s.nom_complet,
+                                matricule: s.matricule,
+                                groupe_code: s.groupe_code,
+                                horodatage: s.horodatage ?? '',
+                                mode: s.mode_saisie ?? 'WEB',
+                              }));
+
+                      if (displayLog.length === 0) {
+                        return (
+                          <div className="flex h-[240px] flex-col items-center justify-center rounded-2xl bg-[#F5F5F7]/60 px-4 text-center">
+                            <Clock className="h-7 w-7 text-[#6E6E73]/50" />
+                            <p className="mt-2 text-xs text-[#6E6E73]">{copy.liveLogEmpty}</p>
+                          </div>
+                        );
+                      }
+
+                      return (
+                        <div className="divide-y divide-[#F0F0F5]">
+                          {displayLog.map((item) => (
+                            <div
+                              key={item.etudiant_id}
+                              className="flex items-center justify-between gap-3 py-2.5"
+                            >
+                              <div className="flex min-w-0 items-center gap-2.5">
+                                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#EAF6EE] font-mono text-[11px] font-bold text-[#00752E]">
+                                  {getInitials(item.nom_complet)}
+                                </span>
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="truncate text-xs font-semibold text-[#1D1D1F]">
+                                      {item.nom_complet}
+                                    </span>
+                                    {item.groupe_code && (
+                                      <span className="rounded-md bg-[#F5F5F7] px-1.5 py-0.5 font-mono text-[10px] text-[#6E6E73]">
+                                        {item.groupe_code}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <span className="font-mono text-[11px] text-[#6E6E73]">
+                                    {item.matricule}
+                                  </span>
+                                </div>
+                              </div>
+
+                              <div className="flex shrink-0 items-center gap-2">
+                                <span className="font-mono text-[11px] text-[#6E6E73]">
+                                  {formatTimeOnly(item.horodatage, lang)}
+                                </span>
+                                <span className="inline-flex items-center gap-1 rounded-full bg-[#EAF6EE] px-2 py-0.5 font-mono text-[10px] font-bold text-[#00752E]">
+                                  <Check className="h-3 w-3" />
+                                  {item.mode.includes('QR') ? 'QR' : 'WEB'}
+                                </span>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      );
+                    })()}
+                  </div>
+                </section>
+              </div>
+
+              {/* Clean Group Student Roster Below */}
+              <RosterSection
+                roster={roster}
+                rosterLoading={rosterLoading}
+                filteredStudents={filteredRosterStudents}
+                rosterSearch={rosterSearch}
+                onSearchChange={setRosterSearch}
+                rosterFilter={rosterFilter}
+                onFilterChange={setRosterFilter}
+                rowBusyId={rowBusyId}
+                onStatusChange={handleRowStatusChange}
+                copy={copy}
+              />
+            </>
+          )}
         </div>
       )}
 
       {/* =================================================================== */}
-      {/* STUDENT SECTION (A1_ETUDIANT)                                       */}
+      {/* STUDENT VIEW (A1_ETUDIANT) — Pure Brand-Framed QR + Clean Tabs      */}
       {/* =================================================================== */}
       {roleKind === 'STUDENT' && (
         <div className="space-y-5">
-          {/* Camera Scanner + Direct Scan Form */}
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-            <div className="lg:col-span-6">
-              <QrCameraScanner onScanned={handleCameraScanned} />
-            </div>
-
-            <section className="rounded-3xl border border-[#E5E5EA] bg-[#FFFFFF] p-4 shadow-[0_1px_2px_rgba(0,0,0,0.04)] sm:p-5 lg:col-span-6">
-              <h3 className="text-sm font-bold text-[#1D1D1F] sm:text-base">
-                {copy.directScanTitle}
-              </h3>
-              <p className="mt-1 text-xs leading-relaxed text-[#6E6E73]">
-                {copy.studentCheckinDesc}
-              </p>
-
-              <form onSubmit={(e) => void handleDirectScanSubmit(e)} className="mt-4 space-y-3">
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-[#1D1D1F]">
-                    {copy.quickPickSeance}
-                  </label>
-                  <select
-                    value={seances.some((s) => s.id === scanSeanceId) ? scanSeanceId : ''}
-                    onChange={(e) => {
-                      if (e.target.value) setScanSeanceId(e.target.value);
-                    }}
-                    className="w-full rounded-xl border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-2 text-xs text-[#1D1D1F] focus:border-[#00752E] focus:bg-[#FFFFFF] focus:outline-none"
+          {/* Apple Segmented Control */}
+          <div className="flex justify-center">
+            <div className="inline-flex w-full max-w-md rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7] p-1">
+              {(
+                [
+                  { id: 'scan', label: copy.studentTabScan },
+                  { id: 'stats', label: copy.studentTabStats },
+                  { id: 'justifs', label: copy.studentTabJustifs },
+                ] as const
+              ).map((tab) => {
+                const active = studentTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setStudentTab(tab.id)}
+                    className={`flex-1 rounded-xl px-3 py-2 text-xs font-semibold transition-all cursor-pointer ${
+                      active
+                        ? 'bg-[#FFFFFF] text-[#1D1D1F] shadow-xs'
+                        : 'text-[#6E6E73] hover:text-[#1D1D1F]'
+                    }`}
                   >
-                    <option value="">{copy.optionalPlaceholder}</option>
-                    {seances.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.module_code} · {s.groupe_code} ({s.date_seance} {s.creneau_horaire})
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
 
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-[#1D1D1F]">
-                    {copy.seanceIdLabel}
-                  </label>
-                  <input
-                    type="text"
-                    value={scanSeanceId}
-                    onChange={(e) => setScanSeanceId(e.target.value)}
-                    placeholder={copy.pasteSeancePlaceholder}
-                    className="w-full rounded-xl border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-2 font-mono text-xs text-[#1D1D1F] focus:border-[#00752E] focus:bg-[#FFFFFF] focus:outline-none"
-                    required
-                  />
-                </div>
-
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-[#1D1D1F]">
-                    {copy.tokenLabel}
-                  </label>
-                  <input
-                    type="text"
-                    value={scanToken}
-                    onChange={(e) => setScanToken(e.target.value)}
-                    placeholder={copy.pasteTokenPlaceholder}
-                    className="w-full rounded-xl border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-2 font-mono text-xs text-[#1D1D1F] focus:border-[#00752E] focus:bg-[#FFFFFF] focus:outline-none"
-                    required
-                  />
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={scanBusy || !scanSeanceId.trim() || !scanToken.trim()}
-                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#00752E] px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#005C24] disabled:opacity-60"
-                >
-                  {scanBusy ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <ShieldCheck className="h-3.5 w-3.5" />
-                  )}
-                  <span>{copy.validateScanBtn}</span>
-                </button>
-              </form>
+          {/* Tab 1: Ultra-Clean Student QR Scanner (Default) */}
+          {studentTab === 'scan' && (
+            <section className="mx-auto max-w-lg rounded-3xl border border-[#E5E5EA] bg-[#FFFFFF] px-5 py-8 shadow-[0_1px_3px_rgba(0,0,0,0.03)] sm:px-8">
+              <QrCameraScanner onScanned={handleCameraScanned} busy={scanBusy} />
 
               {scanResult && (
                 <div
-                  className={`mt-4 rounded-2xl border p-3.5 ${
+                  className={`mt-5 rounded-2xl border p-3.5 ${
                     scanResult.type === 'success'
                       ? 'border-[#00752E]/30 bg-[#EAF6EE]'
                       : 'border-[#DC220B]/30 bg-[#FDECEB]'
@@ -1809,8 +2051,8 @@ export function M2AttendancePanel({
                         {scanResult.type === 'success'
                           ? copy.scanSuccessTitle
                           : scanResult.type === 'forbidden'
-                          ? copy.scanForbiddenTitle
-                          : copy.scanErrorTitle}
+                            ? copy.scanForbiddenTitle
+                            : copy.scanErrorTitle}
                       </p>
                       <p className="mt-0.5 text-xs text-[#1D1D1F]">{scanResult.message}</p>
                       {scanResult.horodatage && (
@@ -1822,542 +2064,1217 @@ export function M2AttendancePanel({
                   </div>
                 </div>
               )}
-            </section>
-          </div>
 
-          {/* Per-module Absence Rate Cards */}
-          <section className="rounded-3xl border border-[#E5E5EA] bg-[#FFFFFF] p-4 shadow-[0_1px_2px_rgba(0,0,0,0.04)] sm:p-5">
-            <h3 className="text-sm font-bold text-[#1D1D1F] sm:text-base">{copy.statsTitle}</h3>
-            {statsByModule.length === 0 ? (
-              <p className="mt-2 text-xs text-[#6E6E73]">{copy.statsEmpty}</p>
-            ) : (
-              <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {statsByModule.map((stat) => {
-                  const pct = Math.min(100, Math.max(0, stat.ratePct));
-                  const nearThreshold =
-                    !stat.thresholdExceeded && stat.ratePct >= stat.thresholdPct * 0.75;
-                  const barColor = stat.thresholdExceeded
-                    ? 'bg-[#DC220B]'
-                    : nearThreshold
-                    ? 'bg-[#D97706]'
-                    : 'bg-[#00752E]';
-                  const cardBorder = stat.thresholdExceeded
-                    ? 'border-[#DC220B]/40 bg-[#FDECEB]/45'
-                    : 'border-[#E5E5EA] bg-[#F5F5F7]/70';
+              {/* Discreet Manual Fallback Toggle */}
+              <div className="mt-6 border-t border-[#F0F0F5] pt-4 text-center">
+                <button
+                  type="button"
+                  onClick={() => setShowManualFallback((prev) => !prev)}
+                  className="text-[11px] font-medium text-[#6E6E73] hover:text-[#1D1D1F] cursor-pointer"
+                >
+                  {copy.manualFallbackToggle}
+                </button>
 
-                  return (
-                    <div
-                      key={stat.module_id}
-                      className={`rounded-2xl border p-3.5 transition-colors ${cardBorder}`}
+                {showManualFallback && (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void submitStudentScan(scanSeanceId, scanToken);
+                    }}
+                    className="mt-4 space-y-2.5 text-start"
+                  >
+                    <select
+                      value={seances.some((s) => s.id === scanSeanceId) ? scanSeanceId : ''}
+                      onChange={(e) => {
+                        if (e.target.value) setScanSeanceId(e.target.value);
+                      }}
+                      className="w-full rounded-xl border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-2 text-xs text-[#1D1D1F]"
                     >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0 flex-1">
-                          <span className="font-mono text-[11px] font-bold text-[#6E6E73]">
-                            {stat.module_code}
-                          </span>
-                          <h4 className="truncate text-xs font-bold text-[#1D1D1F]">
-                            {stat.module_nom}
-                          </h4>
-                        </div>
-                        <StatusBadge
-                          variant={
-                            stat.thresholdExceeded
-                              ? 'red'
-                              : nearThreshold
-                              ? 'orange'
-                              : 'green'
-                          }
-                          pulse={stat.thresholdExceeded}
-                        >
-                          {stat.thresholdExceeded
-                            ? copy.thresholdExceededBadge
-                            : copy.thresholdOkBadge}
-                        </StatusBadge>
-                      </div>
+                      <option value="">{copy.optionalPlaceholder}</option>
+                      {seances.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {formatSeanceLabel(s, copy)}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      value={scanSeanceId}
+                      onChange={(e) => setScanSeanceId(e.target.value)}
+                      placeholder={copy.seanceIdLabel}
+                      className="w-full rounded-xl border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-2 font-mono text-xs text-[#1D1D1F]"
+                      required
+                    />
+                    <input
+                      type="text"
+                      value={scanToken}
+                      onChange={(e) => setScanToken(e.target.value)}
+                      placeholder={copy.tokenLabel}
+                      className="w-full rounded-xl border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-2 font-mono text-xs text-[#1D1D1F]"
+                      required
+                    />
+                    <button
+                      type="submit"
+                      disabled={scanBusy || !scanSeanceId.trim() || !scanToken.trim()}
+                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-full bg-[#00752E] px-4 py-2 text-xs font-semibold text-white hover:bg-[#005C24] disabled:opacity-60 cursor-pointer"
+                    >
+                      {scanBusy ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <ShieldCheck className="h-3.5 w-3.5" />
+                      )}
+                      <span>{copy.validateScanBtn}</span>
+                    </button>
+                  </form>
+                )}
+              </div>
+            </section>
+          )}
 
-                      <div className="mt-3 flex items-baseline justify-between gap-2 font-mono text-xs">
-                        <span className="font-bold text-[#1D1D1F]">
-                          {stat.ratePct}%{' '}
-                          <span className="font-sans text-[11px] font-normal text-[#6E6E73]">
-                            ({stat.absentCount}/{stat.totalSeances} {copy.absencesFraction})
-                          </span>
-                        </span>
-                        <span className="text-[11px] text-[#6E6E73]">
-                          {copy.thresholdLabel}: {stat.thresholdPct}%
-                        </span>
-                      </div>
+          {/* Tab 2: Student Absence Counters (3 Unjustified / 5 Total) & History */}
+          {studentTab === 'stats' && (
+            <div className="space-y-5">
+              <section className="rounded-3xl border border-[#E5E5EA] bg-[#FFFFFF] p-5">
+                <h3 className="text-sm font-bold text-[#1D1D1F] sm:text-base">{copy.statsTitle}</h3>
+                {statsByModule.length === 0 ? (
+                  <p className="mt-2 text-xs text-[#6E6E73]">{copy.statsEmpty}</p>
+                ) : (
+                  <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    {statsByModule.map((stat) => {
+                      const maxUnj = stat.maxUnjustified ?? 3;
+                      const maxTot = stat.maxTotalAbsences ?? 5;
+                      const totalAbs = stat.totalAbsencesCount ?? stat.absentCount + (stat.justifiedCount ?? 0);
+                      const nearThreshold =
+                        !stat.thresholdExceeded &&
+                        (stat.absentCount >= maxUnj - 1 || totalAbs >= maxTot - 1);
+                      const unjPct = Math.min(100, (stat.absentCount / maxUnj) * 100);
+                      const totPct = Math.min(100, (totalAbs / maxTot) * 100);
 
-                      <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-[#E5E5EA]">
+                      return (
                         <div
-                          className={`h-full rounded-full transition-all ${barColor}`}
-                          style={{ width: `${Math.max(4, pct)}%` }}
+                          key={stat.module_id}
+                          className={`rounded-2xl border p-3.5 ${
+                            stat.thresholdExceeded
+                              ? 'border-[#DC220B]/40 bg-[#FDECEB]/45'
+                              : nearThreshold
+                                ? 'border-[#D97706]/35 bg-[#FEF3C7]/35'
+                                : 'border-[#E5E5EA] bg-[#F5F5F7]/70'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0 flex-1">
+                              <span className="font-mono text-[11px] font-bold text-[#6E6E73]">
+                                {stat.module_code}
+                              </span>
+                              <h4 className="truncate text-xs font-bold text-[#1D1D1F]">
+                                {stat.module_nom}
+                              </h4>
+                            </div>
+                            <StatusBadge
+                              variant={
+                                stat.thresholdExceeded
+                                  ? 'red'
+                                  : nearThreshold
+                                    ? 'orange'
+                                    : 'green'
+                              }
+                              pulse={stat.thresholdExceeded}
+                            >
+                              {stat.thresholdExceeded
+                                ? copy.thresholdExceededBadge
+                                : nearThreshold
+                                  ? copy.nearThresholdBadge
+                                  : copy.thresholdOkBadge}
+                            </StatusBadge>
+                          </div>
+
+                          <div className="mt-3 space-y-2">
+                            <div>
+                              <div className="flex items-center justify-between text-[11px]">
+                                <span className="text-[#6E6E73]">{copy.unjustifiedShortLabel}</span>
+                                <span
+                                  className={`font-mono font-bold ${
+                                    stat.absentCount >= maxUnj
+                                      ? 'text-[#DC220B]'
+                                      : stat.absentCount >= maxUnj - 1
+                                        ? 'text-[#D97706]'
+                                        : 'text-[#1D1D1F]'
+                                  }`}
+                                >
+                                  {stat.absentCount} / {maxUnj}
+                                </span>
+                              </div>
+                              <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-[#E5E5EA]">
+                                <div
+                                  className={`h-full rounded-full ${
+                                    stat.absentCount >= maxUnj
+                                      ? 'bg-[#DC220B]'
+                                      : stat.absentCount >= maxUnj - 1
+                                        ? 'bg-[#D97706]'
+                                        : 'bg-[#00752E]'
+                                  }`}
+                                  style={{ width: `${Math.max(4, unjPct)}%` }}
+                                />
+                              </div>
+                            </div>
+
+                            <div>
+                              <div className="flex items-center justify-between text-[11px]">
+                                <span className="text-[#6E6E73]">
+                                  {copy.totalAbsLabel}{' '}
+                                  {(stat.justifiedCount ?? 0) > 0 && (
+                                    <span className="font-mono text-[10px]">
+                                      ({stat.justifiedCount} {copy.justifiedCountLabel})
+                                    </span>
+                                  )}
+                                </span>
+                                <span
+                                  className={`font-mono font-bold ${
+                                    totalAbs >= maxTot
+                                      ? 'text-[#DC220B]'
+                                      : totalAbs >= maxTot - 1
+                                        ? 'text-[#D97706]'
+                                        : 'text-[#1D1D1F]'
+                                  }`}
+                                >
+                                  {totalAbs} / {maxTot}
+                                </span>
+                              </div>
+                              <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-[#E5E5EA]">
+                                <div
+                                  className={`h-full rounded-full ${
+                                    totalAbs >= maxTot
+                                      ? 'bg-[#DC220B]'
+                                      : totalAbs >= maxTot - 1
+                                        ? 'bg-[#D97706]'
+                                        : 'bg-[#00752E]'
+                                  }`}
+                                  style={{ width: `${Math.max(4, totPct)}%` }}
+                                />
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+
+              <section className="rounded-3xl border border-[#E5E5EA] bg-[#FFFFFF] p-5">
+                <h3 className="text-sm font-bold text-[#1D1D1F] sm:text-base">
+                  {copy.myPresencesTitle}
+                </h3>
+                {presences.length === 0 ? (
+                  <p className="mt-3 text-xs text-[#6E6E73]">{copy.noPresences}</p>
+                ) : (
+                  <div className="mt-3 space-y-2">
+                    {presences.map((p) => (
+                      <div
+                        key={p.id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7]/70 px-3.5 py-2.5"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono text-[11px] font-bold text-[#00752E]">
+                              {p.module_code}
+                            </span>
+                            <span className="truncate text-xs font-semibold text-[#1D1D1F]">
+                              {p.module_nom}
+                            </span>
+                          </div>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-[#6E6E73]">
+                            <span className="font-mono">{p.seance_date}</span>
+                            <span>·</span>
+                            <span className="font-mono">{p.mode_saisie}</span>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <StatusBadge variant={presenceBadgeVariant(p.statut)}>
+                            {presenceStatusLabel(p.statut, copy)}
+                          </StatusBadge>
+                          {p.statut === 'ABSENT' && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setJustifTargetKey(`presence:${p.id}`);
+                                setStudentTab('justifs');
+                              }}
+                              className="rounded-full border border-[#E5E5EA] bg-[#FFFFFF] px-3 py-1 text-[11px] font-semibold text-[#1D1D1F] hover:border-[#00752E]/40 hover:text-[#00752E] cursor-pointer"
+                            >
+                              {copy.justifyActionBtn}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            </div>
+          )}
+
+          {/* Tab 3: Submit Justification & W2 Timeline (P-03, W2) */}
+          {studentTab === 'justifs' && (
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+              <section className="rounded-3xl border border-[#E5E5EA] bg-[#FFFFFF] p-5 lg:col-span-5">
+                <div className="flex items-center gap-2">
+                  <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#EAF6EE] text-[#00752E]">
+                    <FileUp className="h-4 w-4" />
+                  </span>
+                  <h3 className="text-sm font-bold text-[#1D1D1F]">{copy.submitJustifTitle}</h3>
+                </div>
+                <p className="mt-1 text-xs leading-relaxed text-[#6E6E73]">
+                  {copy.submitJustifDesc}
+                </p>
+
+                <form onSubmit={(e) => void handleJustifSubmit(e)} className="mt-4 space-y-3">
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-[#1D1D1F]">
+                      {copy.targetAbsenceLabel}
+                    </label>
+                    <select
+                      value={effectiveJustifTargetKey}
+                      onChange={(e) => setJustifTargetKey(e.target.value)}
+                      className="w-full rounded-xl border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-2 text-xs text-[#1D1D1F]"
+                      required
+                    >
+                      {absentPresences.length > 0 && (
+                        <optgroup label={copy.absentLabel}>
+                          {absentPresences.map((p) => (
+                            <option key={p.id} value={`presence:${p.id}`}>
+                              {p.module_code} · {p.module_nom} ({p.seance_date})
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      {seances.length > 0 && (
+                        <optgroup label={copy.useSeanceFallbackLabel}>
+                          {seances.map((s) => (
+                            <option key={s.id} value={`seance:${s.id}`}>
+                              {formatSeanceLabel(s, copy)}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-[#1D1D1F]">
+                      {copy.motifLabel}
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={justifMotif}
+                      onChange={(e) => setJustifMotif(e.target.value)}
+                      placeholder={copy.motifPlaceholder}
+                      className="w-full rounded-xl border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-2 text-xs text-[#1D1D1F]"
+                      required
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-[#1D1D1F]">
+                      {copy.attachmentLabel}
+                    </label>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept=".pdf,.png,.jpg,.jpeg,.webp"
+                        onChange={(e) => setJustifFile(e.target.files?.[0] ?? null)}
+                        className="block w-full min-w-0 flex-1 rounded-xl border border-[#E5E5EA] bg-[#F5F5F7] px-2.5 py-1.5 text-xs text-[#1D1D1F] file:me-2 file:rounded-lg file:border-0 file:bg-[#FFFFFF] file:px-2.5 file:py-1 file:text-xs file:font-semibold file:text-[#00752E]"
+                      />
+                      {justifFile && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setJustifFile(null);
+                            if (fileInputRef.current) fileInputRef.current.value = '';
+                          }}
+                          className="rounded-lg border border-[#E5E5EA] px-2.5 py-1.5 text-[11px] font-semibold text-[#6E6E73] hover:text-[#DC220B]"
+                        >
+                          {copy.clearFileBtn}
+                        </button>
+                      )}
+                    </div>
+                    <p className="mt-1 text-[11px] text-[#6E6E73]">{copy.attachmentHint}</p>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={justifBusy || !effectiveJustifTargetKey || !justifMotif.trim()}
+                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-full bg-[#00752E] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#005C24] disabled:opacity-60 cursor-pointer"
+                  >
+                    {justifBusy ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <FileUp className="h-3.5 w-3.5" />
+                    )}
+                    <span>{copy.submitJustifBtn}</span>
+                  </button>
+                </form>
+
+                {justifError && (
+                  <div className="mt-3 rounded-xl border border-[#DC220B]/25 bg-[#FDECEB] p-2.5 text-xs text-[#DC220B]">
+                    {justifError}
+                  </div>
+                )}
+
+                {justifReceipt && (
+                  <div className="mt-3 rounded-2xl border border-[#00752E]/30 bg-[#EAF6EE] p-3 text-xs text-[#00752E]">
+                    <p className="font-bold">{copy.receiptTitle}</p>
+                    <p className="mt-1 font-mono text-[11px]">
+                      {copy.receiptRefLabel}: {justifReceipt.reference.slice(0, 8).toUpperCase()}
+                    </p>
+                    <p className="font-mono text-[11px]">
+                      {copy.receiptTimeLabel}: {formatDateShort(justifReceipt.submittedAt, lang)}
+                    </p>
+                  </div>
+                )}
+              </section>
+
+              <section className="rounded-3xl border border-[#E5E5EA] bg-[#FFFFFF] p-5 lg:col-span-7">
+                <h3 className="text-sm font-bold text-[#1D1D1F]">{copy.myJustifsTitle}</h3>
+                {justificatifs.length === 0 ? (
+                  <p className="mt-3 text-xs text-[#6E6E73]">{copy.noJustifs}</p>
+                ) : (
+                  <div className="mt-3 space-y-3">
+                    {justificatifs.map((j) => (
+                      <div
+                        key={j.id}
+                        className="rounded-2xl border border-[#E5E5EA] bg-[#FFFFFF] p-3.5"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-mono text-xs font-bold text-[#00752E]">
+                                {j.module_code}
+                              </span>
+                              <span className="text-xs font-bold text-[#1D1D1F]">
+                                {j.module_nom}
+                              </span>
+                              <span className="font-mono text-[11px] text-[#6E6E73]">
+                                {j.seance_date}
+                              </span>
+                            </div>
+                            <p className="mt-1.5 text-xs text-[#1D1D1F]">{j.motif}</p>
+                            {j.commentaire_decision && (
+                              <p className="mt-1 text-[11px] font-medium text-[#6E6E73]">
+                                {copy.decisionCommentLabel}: {j.commentaire_decision}
+                              </p>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            {j.fichier_nom && (
+                              <button
+                                type="button"
+                                onClick={() => void handleDownloadSigned(j)}
+                                disabled={downloadingId === j.id}
+                                className="inline-flex items-center gap-1 rounded-full border border-[#E5E5EA] bg-[#F5F5F7] px-2.5 py-1 text-[11px] font-semibold text-[#1D1D1F] hover:text-[#00752E] cursor-pointer"
+                              >
+                                <Download className="h-3 w-3" />
+                                <span className="max-w-[110px] truncate">{j.fichier_nom}</span>
+                              </button>
+                            )}
+                            <StatusBadge variant={justifBadgeVariant(j.statut)}>
+                              {justifStatusLabel(j.statut, copy)}
+                            </StatusBadge>
+                          </div>
+                        </div>
+
+                        <JustificationTimeline
+                          steps={j.timeline}
+                          title={copy.timelineTitle}
+                          lang={lang}
                         />
                       </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-
-          {/* Submit Justification + Attendance History */}
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-            {/* Submit Justification Form */}
-            <section className="rounded-3xl border border-[#E5E5EA] bg-[#FFFFFF] p-4 shadow-[0_1px_2px_rgba(0,0,0,0.04)] sm:p-5 lg:col-span-5">
-              <div className="flex items-center gap-2">
-                <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#EAF6EE] text-[#00752E]">
-                  <FileUp className="h-4 w-4" />
-                </span>
-                <h3 className="text-sm font-bold text-[#1D1D1F] sm:text-base">
-                  {copy.submitJustifTitle}
-                </h3>
-              </div>
-              <p className="mt-1 text-xs leading-relaxed text-[#6E6E73]">
-                {copy.submitJustifDesc}
-              </p>
-
-              <form onSubmit={(e) => void handleJustifSubmit(e)} className="mt-4 space-y-3">
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-[#1D1D1F]">
-                    {copy.targetAbsenceLabel}
-                  </label>
-                  <select
-                    value={effectiveJustifTargetKey}
-                    onChange={(e) => setJustifTargetKey(e.target.value)}
-                    className="w-full rounded-xl border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-2 text-xs text-[#1D1D1F] focus:border-[#00752E] focus:bg-[#FFFFFF] focus:outline-none"
-                    required
-                  >
-                    {absentPresences.length > 0 && (
-                      <optgroup label={copy.absentLabel}>
-                        {absentPresences.map((p) => (
-                          <option key={p.id} value={`presence:${p.id}`}>
-                            {p.module_code} · {p.module_nom} ({p.seance_date})
-                          </option>
-                        ))}
-                      </optgroup>
-                    )}
-                    {seances.length > 0 && (
-                      <optgroup label={copy.useSeanceFallbackLabel}>
-                        {seances.map((s) => (
-                          <option key={s.id} value={`seance:${s.id}`}>
-                            {s.module_code} · {s.groupe_code} ({s.date_seance} {s.creneau_horaire})
-                          </option>
-                        ))}
-                      </optgroup>
-                    )}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-[#1D1D1F]">
-                    {copy.motifLabel}
-                  </label>
-                  <textarea
-                    rows={3}
-                    value={justifMotif}
-                    onChange={(e) => setJustifMotif(e.target.value)}
-                    placeholder={copy.motifPlaceholder}
-                    className="w-full rounded-xl border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-2 text-xs text-[#1D1D1F] focus:border-[#00752E] focus:bg-[#FFFFFF] focus:outline-none"
-                    required
-                  />
-                </div>
-
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-[#1D1D1F]">
-                    {copy.attachmentLabel}
-                  </label>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <input
-                      ref={fileInputRef}
-                      type="file"
-                      accept=".pdf,.png,.jpg,.jpeg"
-                      onChange={(e) => setJustifFile(e.target.files?.[0] ?? null)}
-                      className="block w-full min-w-0 flex-1 rounded-xl border border-[#E5E5EA] bg-[#F5F5F7] px-2.5 py-1.5 text-xs text-[#1D1D1F] file:me-2 file:rounded-lg file:border-0 file:bg-[#FFFFFF] file:px-2.5 file:py-1 file:text-xs file:font-semibold file:text-[#00752E]"
-                    />
-                    {justifFile && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setJustifFile(null);
-                          if (fileInputRef.current) fileInputRef.current.value = '';
-                        }}
-                        className="rounded-lg border border-[#E5E5EA] px-2.5 py-1.5 text-[11px] font-semibold text-[#6E6E73] hover:text-[#DC220B]"
-                      >
-                        {copy.clearFileBtn}
-                      </button>
-                    )}
+                    ))}
                   </div>
-                  {!justifFile && (
-                    <p className="mt-1 text-[11px] text-[#6E6E73]">{copy.attachmentHint}</p>
-                  )}
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={justifBusy || !effectiveJustifTargetKey || !justifMotif.trim()}
-                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#00752E] px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#005C24] disabled:opacity-60"
-                >
-                  {justifBusy ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <FileUp className="h-3.5 w-3.5" />
-                  )}
-                  <span>{copy.submitJustifBtn}</span>
-                </button>
-              </form>
-
-              {justifError && (
-                <div className="mt-3 rounded-xl border border-[#DC220B]/25 bg-[#FDECEB] p-2.5 text-xs text-[#DC220B]">
-                  {justifError}
-                </div>
-              )}
-              {justifSuccess && (
-                <div className="mt-3 rounded-xl border border-[#00752E]/25 bg-[#EAF6EE] p-2.5 text-xs font-medium text-[#00752E]">
-                  {justifSuccess}
-                </div>
-              )}
-            </section>
-
-            {/* Student Presences List with Quick Justify */}
-            <section className="rounded-3xl border border-[#E5E5EA] bg-[#FFFFFF] p-4 shadow-[0_1px_2px_rgba(0,0,0,0.04)] sm:p-5 lg:col-span-7">
-              <h3 className="text-sm font-bold text-[#1D1D1F] sm:text-base">
-                {copy.myPresencesTitle}
-              </h3>
-              {presences.length === 0 ? (
-                <p className="mt-3 text-xs text-[#6E6E73]">{copy.noPresences}</p>
-              ) : (
-                <div className="mt-3 space-y-2">
-                  {presences.map((p) => (
-                    <div
-                      key={p.id}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7]/70 px-3.5 py-2.5"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-mono text-[11px] font-bold text-[#00752E]">
-                            {p.module_code}
-                          </span>
-                          <span className="truncate text-xs font-semibold text-[#1D1D1F]">
-                            {p.module_nom}
-                          </span>
-                        </div>
-                        <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-[#6E6E73]">
-                          <span className="font-mono">{p.seance_date}</span>
-                          <span>·</span>
-                          <span className="font-mono">{p.mode_saisie}</span>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-2">
-                        <StatusBadge variant={presenceBadgeVariant(p.statut)}>
-                          {presenceStatusLabel(p.statut, copy)}
-                        </StatusBadge>
-                        {p.statut === 'ABSENT' && (
-                          <button
-                            type="button"
-                            onClick={() => setJustifTargetKey(`presence:${p.id}`)}
-                            className="rounded-lg border border-[#E5E5EA] bg-[#FFFFFF] px-2.5 py-1 text-[11px] font-semibold text-[#1D1D1F] hover:border-[#00752E]/40 hover:text-[#00752E]"
-                          >
-                            {copy.justifyActionBtn}
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </section>
-          </div>
-
-          {/* Student Justifications + 3-Step Timeline */}
-          <section className="rounded-3xl border border-[#E5E5EA] bg-[#FFFFFF] p-4 shadow-[0_1px_2px_rgba(0,0,0,0.04)] sm:p-5">
-            <h3 className="text-sm font-bold text-[#1D1D1F] sm:text-base">{copy.myJustifsTitle}</h3>
-            {justifDownloadError && (
-              <div className="mt-2 rounded-xl border border-[#DC220B]/25 bg-[#FDECEB] p-2.5 text-xs text-[#DC220B]">
-                {justifDownloadError}
-              </div>
-            )}
-            {justificatifs.length === 0 ? (
-              <p className="mt-2 text-xs text-[#6E6E73]">{copy.noJustifs}</p>
-            ) : (
-              <div className="mt-3 space-y-3">
-                {justificatifs.map((j) => (
-                  <div
-                    key={j.id}
-                    className="rounded-2xl border border-[#E5E5EA] bg-[#FFFFFF] p-3.5 sm:p-4"
-                  >
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-mono text-xs font-bold text-[#00752E]">
-                            {j.module_code}
-                          </span>
-                          <span className="text-xs font-bold text-[#1D1D1F]">{j.module_nom}</span>
-                          <span className="font-mono text-[11px] text-[#6E6E73]">
-                            {j.seance_date}
-                          </span>
-                        </div>
-                        <p className="mt-1.5 text-xs leading-relaxed text-[#1D1D1F]">{j.motif}</p>
-                        {j.commentaire_decision && (
-                          <p className="mt-1 text-[11px] font-medium text-[#6E6E73]">
-                            {copy.decisionCommentLabel}: {j.commentaire_decision}
-                          </p>
-                        )}
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2">
-                        {j.fichier_nom && (
-                          <button
-                            type="button"
-                            onClick={() => void handleDownloadSigned(j)}
-                            disabled={downloadingId === j.id}
-                            className="inline-flex items-center gap-1 rounded-xl border border-[#E5E5EA] bg-[#F5F5F7] px-2.5 py-1.5 text-[11px] font-semibold text-[#1D1D1F] hover:border-[#00752E]/40 hover:text-[#00752E] disabled:opacity-60"
-                          >
-                            {downloadingId === j.id ? (
-                              <Loader2 className="h-3 w-3 animate-spin" />
-                            ) : (
-                              <Download className="h-3 w-3" />
-                            )}
-                            <span className="max-w-[140px] truncate">{j.fichier_nom}</span>
-                          </button>
-                        )}
-                        <StatusBadge variant={justifBadgeVariant(j.statut)}>
-                          {justifStatusLabel(j.statut, copy)}
-                        </StatusBadge>
-                      </div>
-                    </div>
-
-                    <JustificationTimeline
-                      steps={j.timeline}
-                      title={copy.timelineTitle}
-                      lang={lang}
-                    />
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
+                )}
+              </section>
+            </div>
+          )}
         </div>
       )}
 
       {/* =================================================================== */}
-      {/* CHEF DEPT SECTION (N1_CHEF_DEPT)                                    */}
+      {/* CHEF DEPT VIEW (N1_CHEF_DEPT)                                       */}
       {/* =================================================================== */}
       {roleKind === 'CHEF' && (
         <div className="space-y-5">
-          <section className="rounded-3xl border border-[#E5E5EA] bg-[#FFFFFF] p-4 shadow-[0_1px_2px_rgba(0,0,0,0.04)] sm:p-5">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <h3 className="text-sm font-bold text-[#1D1D1F] sm:text-base">
-                  {copy.chefQueueTitle}
-                </h3>
-                <p className="mt-1 text-xs leading-relaxed text-[#6E6E73]">
-                  {copy.chefQueueDesc}
-                </p>
-              </div>
+          {/* Segmented Control */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="inline-flex rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7] p-1">
+              {(
+                [
+                  { id: 'justifs', label: copy.chefTabJustifs },
+                  { id: 'thresholds', label: copy.chefTabThresholds },
+                  { id: 'roster', label: copy.chefTabRoster },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setChefTab(tab.id)}
+                  className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-all cursor-pointer ${
+                    chefTab === tab.id
+                      ? 'bg-[#FFFFFF] text-[#1D1D1F] shadow-xs'
+                      : 'text-[#6E6E73] hover:text-[#1D1D1F]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
 
-              {/* Filter Tabs */}
-              <div className="flex flex-wrap gap-1.5 rounded-xl bg-[#F5F5F7] p-1 border border-[#E5E5EA]">
-                {(
-                  [
-                    { id: 'ALL', label: copy.filterAll },
-                    { id: 'EN_ATTENTE', label: copy.filterPending },
-                    { id: 'ACCEPTE', label: copy.filterAccepted },
-                    { id: 'REFUSE', label: copy.filterRefused },
-                  ] as const
-                ).map((tab) => {
-                  const active = justifFilter === tab.id;
-                  return (
+            <button
+              type="button"
+              onClick={() => void loadAllData(true)}
+              disabled={refreshing}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#E5E5EA] bg-[#F5F5F7] px-3.5 py-1.5 text-xs font-semibold text-[#1D1D1F] cursor-pointer"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+              <span>{copy.refreshBtn}</span>
+            </button>
+          </div>
+
+          {chefFeedback && (
+            <div
+              className={`rounded-2xl border p-3.5 text-xs font-semibold ${
+                chefFeedback.type === 'success'
+                  ? 'border-[#00752E]/30 bg-[#EAF6EE] text-[#00752E]'
+                  : 'border-[#DC220B]/30 bg-[#FDECEB] text-[#DC220B]'
+              }`}
+            >
+              {chefFeedback.message}
+            </div>
+          )}
+
+          {chefTab === 'justifs' && (
+            <section className="rounded-3xl border border-[#E5E5EA] bg-[#FFFFFF] p-5">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-sm font-bold text-[#1D1D1F] sm:text-base">
+                    {copy.chefQueueTitle}
+                  </h3>
+                  <p className="mt-1 text-xs text-[#6E6E73]">{copy.chefQueueDesc}</p>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5 rounded-xl border border-[#E5E5EA] bg-[#F5F5F7] p-1">
+                  {(
+                    [
+                      { id: 'ALL', label: copy.filterAll },
+                      { id: 'EN_ATTENTE', label: copy.filterPending },
+                      { id: 'ACCEPTE', label: copy.filterAccepted },
+                      { id: 'REFUSE', label: copy.filterRefused },
+                    ] as const
+                  ).map((tab) => (
                     <button
                       key={tab.id}
                       type="button"
                       onClick={() => setJustifFilter(tab.id)}
-                      className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors ${
-                        active
-                          ? 'bg-[#FFFFFF] text-[#1D1D1F] shadow-xs'
+                      className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
+                        justifFilter === tab.id
+                          ? 'bg-[#FFFFFF] text-[#1D1D1F] shadow-2xs'
                           : 'text-[#6E6E73] hover:text-[#1D1D1F]'
                       }`}
                     >
                       {tab.label}{' '}
                       <span className="font-mono opacity-75">({justifCounts[tab.id]})</span>
                     </button>
-                  );
-                })}
+                  ))}
+                </div>
               </div>
-            </div>
 
-            {chefFeedback && (
-              <div
-                className={`mt-4 rounded-2xl border p-3 text-xs ${
-                  chefFeedback.type === 'success'
-                    ? 'border-[#00752E]/30 bg-[#EAF6EE] text-[#00752E]'
-                    : 'border-[#DC220B]/30 bg-[#FDECEB] text-[#DC220B]'
-                }`}
-              >
-                <p className="font-semibold">{chefFeedback.message}</p>
-                {chefFeedback.stats && typeof chefFeedback.stats.ratePct === 'number' && (
-                  <p className="mt-1 font-mono text-[11px] text-[#1D1D1F]">
-                    {copy.absenceStatsLabel}: {chefFeedback.stats.absentCount ?? 0}/
-                    {chefFeedback.stats.totalSeances ?? 0} ({chefFeedback.stats.ratePct}%)
-                  </p>
-                )}
-              </div>
-            )}
+              {filteredChefJustifs.length === 0 ? (
+                <div className="mt-4 rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7] p-6 text-center text-xs text-[#6E6E73]">
+                  {copy.noJustifs}
+                </div>
+              ) : (
+                <div className="mt-4 space-y-4">
+                  {filteredChefJustifs.map((j) => {
+                    const isPending = j.statut === 'EN_ATTENTE';
+                    const isBusy = decisionBusyId === j.id;
 
-            {filteredChefJustifs.length === 0 ? (
-              <div className="mt-4 rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7] p-6 text-center text-xs text-[#6E6E73]">
-                {copy.noJustifs}
-              </div>
-            ) : (
-              <div className="mt-4 space-y-4">
-                {filteredChefJustifs.map((j) => {
-                  const isPending = j.statut === 'EN_ATTENTE';
-                  const isBusy = decisionBusyId === j.id;
-
-                  return (
-                    <div
-                      key={j.id}
-                      className="rounded-2xl border border-[#E5E5EA] bg-[#FFFFFF] p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
-                    >
-                      <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-sm font-bold text-[#1D1D1F]">
-                              {j.etudiant_nom}
-                            </span>
-                            <span className="font-mono text-[11px] font-semibold text-[#00752E]">
-                              {j.module_code}
-                            </span>
-                            <span className="text-xs text-[#6E6E73]">{j.module_nom}</span>
-                            <span className="font-mono text-[11px] text-[#6E6E73]">
-                              {j.seance_date}
-                            </span>
+                    return (
+                      <div
+                        key={j.id}
+                        className="rounded-2xl border border-[#E5E5EA] bg-[#FFFFFF] p-4"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-sm font-bold text-[#1D1D1F]">
+                                {j.etudiant_nom}
+                              </span>
+                              <span className="font-mono text-[11px] font-semibold text-[#00752E]">
+                                {j.module_code}
+                              </span>
+                              <span className="font-mono text-[11px] text-[#6E6E73]">
+                                {j.seance_date}
+                              </span>
+                            </div>
+                            <p className="mt-1.5 text-xs text-[#1D1D1F]">{j.motif}</p>
+                            {j.commentaire_decision && (
+                              <p className="mt-1 text-[11px] font-medium text-[#6E6E73]">
+                                {copy.decisionCommentLabel}: {j.commentaire_decision}
+                              </p>
+                            )}
                           </div>
-                          <p className="mt-1.5 text-xs leading-relaxed text-[#1D1D1F]">{j.motif}</p>
-                          {j.commentaire_decision && (
-                            <p className="mt-1 text-[11px] font-medium text-[#6E6E73]">
-                              {copy.decisionCommentLabel}: {j.commentaire_decision}
-                            </p>
-                          )}
-                        </div>
 
-                        <div className="flex flex-wrap items-center gap-2">
                           <StatusBadge variant={justifBadgeVariant(j.statut)}>
                             {justifStatusLabel(j.statut, copy)}
                           </StatusBadge>
                         </div>
-                      </div>
 
-                      {/* 60s Signed URL Attachment Download */}
-                      {j.fichier_nom && (
-                        <div className="mt-3 flex flex-wrap items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => void handleDownloadSigned(j)}
-                            disabled={downloadingId === j.id}
-                            className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-1.5 text-xs font-semibold text-[#1D1D1F] transition-colors hover:border-[#00752E]/40 hover:bg-[#EAF6EE] hover:text-[#00752E] disabled:opacity-60"
-                          >
-                            {downloadingId === j.id ? (
-                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            ) : (
+                        {j.fichier_nom && (
+                          <div className="mt-3 flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => void handleDownloadSigned(j)}
+                              disabled={downloadingId === j.id}
+                              className="inline-flex items-center gap-1.5 rounded-full border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-1.5 text-xs font-semibold text-[#1D1D1F] hover:border-[#00752E]/40 hover:text-[#00752E] cursor-pointer"
+                            >
                               <Download className="h-3.5 w-3.5" />
-                            )}
-                            <span>
-                              {downloadingId === j.id
-                                ? copy.downloadingBtn
-                                : copy.downloadSignedBtn}
+                              <span>
+                                {downloadingId === j.id
+                                  ? copy.downloadingBtn
+                                  : copy.downloadSignedBtn}
+                              </span>
+                            </button>
+                            <span className="inline-flex items-center gap-1 rounded-full border border-[#E5E5EA] px-2.5 py-0.5 font-mono text-[10px] text-[#6E6E73]">
+                              <FileText className="h-3 w-3 text-[#00752E]" />
+                              {copy.signedHint}
                             </span>
-                            <span className="max-w-[160px] truncate font-mono text-[11px] text-[#6E6E73]">
-                              ({j.fichier_nom})
-                            </span>
-                          </button>
-                          <span className="inline-flex items-center gap-1 rounded-full border border-[#E5E5EA] bg-[#FFFFFF] px-2 py-0.5 font-mono text-[10px] text-[#6E6E73]">
-                            <FileText className="h-3 w-3 text-[#00752E]" />
-                            {copy.signedHint}
-                          </span>
-                        </div>
-                      )}
-
-                      {/* 3-Step Visual Timeline */}
-                      <JustificationTimeline
-                        steps={j.timeline}
-                        title={copy.timelineTitle}
-                        lang={lang}
-                      />
-
-                      {/* Accept / Reject Controls */}
-                      {isPending && (
-                        <div className="mt-3 flex flex-col gap-2.5 border-t border-[#E5E5EA] pt-3 sm:flex-row sm:items-end">
-                          <div className="min-w-0 flex-1">
-                            <label className="mb-1 block text-[11px] font-semibold text-[#6E6E73]">
-                              {copy.decisionNoteLabel}
-                            </label>
-                            <input
-                              type="text"
-                              value={decisionNotes[j.id] ?? ''}
-                              onChange={(e) =>
-                                setDecisionNotes((prev) => ({
-                                  ...prev,
-                                  [j.id]: e.target.value,
-                                }))
-                              }
-                              placeholder={copy.decisionNotePlaceholder}
-                              className="w-full rounded-xl border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-2 text-xs text-[#1D1D1F] focus:border-[#00752E] focus:bg-[#FFFFFF] focus:outline-none"
-                            />
                           </div>
+                        )}
 
-                          <div className="flex shrink-0 gap-2">
-                            <button
-                              type="button"
-                              onClick={() => void handleChefDecision(j.id, 'ACCEPTE')}
-                              disabled={isBusy}
-                              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#00752E] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#005C24] disabled:opacity-60 sm:flex-initial"
-                            >
-                              {isBusy ? (
-                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                              ) : (
+                        <JustificationTimeline
+                          steps={j.timeline}
+                          title={copy.timelineTitle}
+                          lang={lang}
+                        />
+
+                        {isPending && (
+                          <div className="mt-3 flex flex-col gap-2.5 border-t border-[#F0F0F5] pt-3 sm:flex-row sm:items-end">
+                            <div className="min-w-0 flex-1">
+                              <label className="mb-1 block text-[11px] font-semibold text-[#6E6E73]">
+                                {copy.decisionNoteLabel}
+                              </label>
+                              <input
+                                type="text"
+                                value={decisionNotes[j.id] ?? ''}
+                                onChange={(e) =>
+                                  setDecisionNotes((prev) => ({
+                                    ...prev,
+                                    [j.id]: e.target.value,
+                                  }))
+                                }
+                                placeholder={copy.decisionNotePlaceholder}
+                                className="w-full rounded-xl border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-2 text-xs text-[#1D1D1F]"
+                              />
+                            </div>
+
+                            <div className="flex shrink-0 gap-2">
+                              <button
+                                type="button"
+                                onClick={() => void handleChefDecision(j.id, 'ACCEPTE')}
+                                disabled={isBusy}
+                                className="inline-flex items-center gap-1.5 rounded-full bg-[#00752E] px-4 py-2 text-xs font-semibold text-white hover:bg-[#005C24] disabled:opacity-60 cursor-pointer"
+                              >
                                 <CheckCircle2 className="h-3.5 w-3.5" />
-                              )}
-                              <span>{copy.acceptBtn}</span>
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => void handleChefDecision(j.id, 'REFUSE')}
-                              disabled={isBusy}
-                              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-[#DC220B]/30 bg-[#FDECEB] px-3.5 py-2 text-xs font-semibold text-[#DC220B] transition-colors hover:bg-[#DC220B] hover:text-white disabled:opacity-60 sm:flex-initial"
-                            >
-                              {isBusy ? (
-                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                              ) : (
+                                <span>{copy.acceptBtn}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleChefDecision(j.id, 'REFUSE')}
+                                disabled={isBusy}
+                                className="inline-flex items-center gap-1.5 rounded-full border border-[#DC220B]/30 bg-[#FDECEB] px-4 py-2 text-xs font-semibold text-[#DC220B] hover:bg-[#DC220B] hover:text-white disabled:opacity-60 cursor-pointer"
+                              >
                                 <XCircle className="h-3.5 w-3.5" />
-                              )}
-                              <span>{copy.rejectBtn}</span>
-                            </button>
+                                <span>{copy.rejectBtn}</span>
+                              </button>
+                            </div>
                           </div>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          )}
 
-          {/* Chef Overview of Recent Attendance */}
-          <PresencesListCard presences={presences} copy={copy} lang={lang} />
+          {chefTab === 'thresholds' && summaryData && (
+            <div className="space-y-5">
+              {/* University Rule Summary Card (3 Unjustified / 5 Total) */}
+              <section className="rounded-3xl border border-[#E5E5EA] bg-[#FFFFFF] p-5">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="h-4 w-4 text-[#00752E]" />
+                  <h3 className="text-sm font-bold text-[#1D1D1F]">{copy.thresholdConfigTitle}</h3>
+                </div>
+                <p className="mt-1 text-xs leading-relaxed text-[#6E6E73]">
+                  {copy.thresholdConfigDesc}
+                </p>
+
+                <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="flex items-center justify-between rounded-2xl border border-[#DC220B]/20 bg-[#FDECEB]/45 px-4 py-3">
+                    <span className="text-xs font-semibold text-[#1D1D1F]">
+                      {copy.unjustifiedShortLabel}
+                    </span>
+                    <span className="font-mono text-sm font-bold text-[#DC220B]">3 max</span>
+                  </div>
+                  <div className="flex items-center justify-between rounded-2xl border border-[#D97706]/25 bg-[#FEF3C7]/45 px-4 py-3">
+                    <span className="text-xs font-semibold text-[#1D1D1F]">
+                      {copy.totalAbsLabel}
+                    </span>
+                    <span className="font-mono text-sm font-bold text-[#92400E]">5 max</span>
+                  </div>
+                </div>
+              </section>
+
+              {/* Jury Export (P-06) + PROGRES Sync (P-08) */}
+              <JuryExportCard
+                summaryData={summaryData}
+                exportGroupId={exportGroupId}
+                onGroupChange={setExportGroupId}
+                exportModuleId={exportModuleId}
+                onModuleChange={setExportModuleId}
+                exportBusy={exportBusy}
+                onExport={handleExportReport}
+                syncBusy={syncBusy}
+                onSyncProgres={handleSyncProgres}
+                syncResultMsg={syncResultMsg}
+                canSyncProgres
+                copy={copy}
+              />
+
+              {/* Flagged Students Exceeding Threshold */}
+              <FlaggedStudentsCard studentStats={summaryData.studentStats} copy={copy} />
+            </div>
+          )}
+
+          {chefTab === 'roster' && (
+            <div className="space-y-4">
+              <div className="rounded-3xl border border-[#E5E5EA] bg-[#FFFFFF] p-4">
+                <label className="mb-1 block text-[11px] font-semibold text-[#6E6E73]">
+                  {copy.selectSeanceLabel}
+                </label>
+                <select
+                  value={activeSeanceId}
+                  onChange={(e) => {
+                    setSelectedSeanceId(e.target.value);
+                    setSelectedOccId('');
+                  }}
+                  className="w-full rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7] px-3.5 py-2.5 text-xs font-medium text-[#1D1D1F]"
+                >
+                  {teacherSeances.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {formatSeanceLabel(s, copy)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <RosterSection
+                roster={roster}
+                rosterLoading={rosterLoading}
+                filteredStudents={filteredRosterStudents}
+                rosterSearch={rosterSearch}
+                onSearchChange={setRosterSearch}
+                rosterFilter={rosterFilter}
+                onFilterChange={setRosterFilter}
+                rowBusyId={rowBusyId}
+                onStatusChange={handleRowStatusChange}
+                copy={copy}
+              />
+            </div>
+          )}
         </div>
       )}
 
       {/* =================================================================== */}
-      {/* ADMIN / FALLBACK OVERVIEW (N2_ADMIN)                                */}
+      {/* GOVERNANCE READ-ONLY VIEW (N2_DOYEN / N3_RECTORAT)                  */}
       {/* =================================================================== */}
-      {roleKind === 'ADMIN' && (
+      {roleKind === 'GOVERNANCE' && (
         <div className="space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-[#E5E5EA] bg-[#FFFFFF] p-5">
+            <div>
+              <h2 className="text-base font-bold text-[#1D1D1F]">{copy.govTitle}</h2>
+              <p className="mt-0.5 text-xs text-[#6E6E73]">{copy.govSubtitle}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void loadAllData(true)}
+              disabled={refreshing}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#E5E5EA] bg-[#F5F5F7] px-3.5 py-1.5 text-xs font-semibold text-[#1D1D1F] cursor-pointer"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+              <span>{copy.refreshBtn}</span>
+            </button>
+          </div>
+
+          {summaryData && (
+            <>
+              <JuryExportCard
+                summaryData={summaryData}
+                exportGroupId={exportGroupId}
+                onGroupChange={setExportGroupId}
+                exportModuleId={exportModuleId}
+                onModuleChange={setExportModuleId}
+                exportBusy={exportBusy}
+                onExport={handleExportReport}
+                syncBusy={syncBusy}
+                onSyncProgres={handleSyncProgres}
+                syncResultMsg={syncResultMsg}
+                canSyncProgres={userRole === 'N2_DOYEN'}
+                copy={copy}
+              />
+              <FlaggedStudentsCard studentStats={summaryData.studentStats} copy={copy} />
+            </>
+          )}
+
           <PresencesListCard presences={presences} copy={copy} lang={lang} />
         </div>
       )}
     </div>
+  );
+}
+
+function RosterSection({
+  roster,
+  rosterLoading,
+  filteredStudents,
+  rosterSearch,
+  onSearchChange,
+  rosterFilter,
+  onFilterChange,
+  rowBusyId,
+  onStatusChange,
+  copy,
+}: {
+  roster: RosterResponse | null;
+  rosterLoading: boolean;
+  filteredStudents: RosterStudentItem[];
+  rosterSearch: string;
+  onSearchChange: (val: string) => void;
+  rosterFilter: RosterFilter;
+  onFilterChange: (val: RosterFilter) => void;
+  rowBusyId: string | null;
+  onStatusChange: (etudiantId: string, statut: 'PRESENT' | 'ABSENT' | 'PENDING') => void;
+  copy: LocalizedCopy;
+}) {
+  return (
+    <section className="rounded-3xl border border-[#E5E5EA] bg-[#FFFFFF] p-5 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h3 className="text-sm font-bold text-[#1D1D1F] sm:text-base">{copy.rosterTitle}</h3>
+          <p className="mt-0.5 text-xs text-[#6E6E73]">{copy.rosterSubtitle}</p>
+        </div>
+
+        {roster && (
+          <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px]">
+            <span className="rounded-full bg-[#EAF6EE] px-2.5 py-1 font-bold text-[#00752E]">
+              {roster.summary.present} {copy.presentLabel}
+            </span>
+            <span className="rounded-full bg-[#FDECEB] px-2.5 py-1 font-bold text-[#DC220B]">
+              {roster.summary.absent} {copy.absentLabel}
+            </span>
+            <span className="rounded-full bg-[#F5F5F7] px-2.5 py-1 font-semibold text-[#6E6E73]">
+              {roster.summary.pending} {copy.pendingLabel}
+            </span>
+          </div>
+        )}
+      </div>
+
+      {/* Search + Filter */}
+      <div className="mt-4 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+        <div className="relative flex-1 sm:max-w-xs">
+          <Search className="pointer-events-none absolute top-1/2 start-3 h-3.5 w-3.5 -translate-y-1/2 text-[#6E6E73]" />
+          <input
+            type="text"
+            value={rosterSearch}
+            onChange={(e) => onSearchChange(e.target.value)}
+            placeholder={copy.searchPlaceholder}
+            className="w-full rounded-full border border-[#E5E5EA] bg-[#F5F5F7] py-1.5 ps-8 pe-3 text-xs text-[#1D1D1F] focus:border-[#00752E] focus:bg-[#FFFFFF] focus:outline-none"
+          />
+        </div>
+
+        <div className="inline-flex rounded-xl border border-[#E5E5EA] bg-[#F5F5F7] p-0.5">
+          {(
+            [
+              { id: 'ALL', label: copy.filterAll },
+              { id: 'PENDING', label: copy.filterPendingOnly },
+              { id: 'PRESENT', label: copy.presentLabel },
+              { id: 'ABSENT', label: copy.absentLabel },
+            ] as const
+          ).map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              onClick={() => onFilterChange(f.id)}
+              className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
+                rosterFilter === f.id
+                  ? 'bg-[#FFFFFF] text-[#1D1D1F] shadow-2xs'
+                  : 'text-[#6E6E73] hover:text-[#1D1D1F]'
+              }`}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Clean Multi-Column Apple Roster */}
+      <div className="mt-4 overflow-hidden rounded-2xl border border-[#E5E5EA]">
+        {/* Desktop Column Headers */}
+        <div className="hidden md:grid md:grid-cols-12 md:items-center md:gap-3 border-b border-[#E5E5EA] bg-[#F5F5F7] px-4 py-2.5 text-[11px] font-semibold uppercase tracking-wide text-[#6E6E73]">
+          <div className="col-span-4">{copy.rosterTitle}</div>
+          <div className="col-span-1 flex items-center justify-center gap-1">
+            <UserCheck className="h-3.5 w-3.5 text-[#00752E]" />
+            <span>{copy.presencesShort}</span>
+          </div>
+          <div className="col-span-2 flex items-center justify-center gap-1.5">
+            <UserX className="h-3.5 w-3.5 text-[#DC220B]" />
+            <span>{copy.absencesShort}</span>
+          </div>
+          <div className="col-span-2 flex items-center justify-center gap-1.5">
+            <FileCheck2 className="h-3.5 w-3.5 text-[#6E6E73]" />
+            <span>{copy.totalAbsShort}</span>
+          </div>
+          <div className="col-span-3 text-end">{copy.attendanceMetricsLabel}</div>
+        </div>
+
+        {rosterLoading && !roster ? (
+          <div className="flex items-center justify-center py-10 text-xs text-[#6E6E73]">
+            <Loader2 className="me-2 h-4 w-4 animate-spin text-[#00752E]" />
+            <span>{copy.loadingLabel}</span>
+          </div>
+        ) : filteredStudents.length === 0 ? (
+          <div className="py-8 text-center text-xs text-[#6E6E73]">{copy.noPresences}</div>
+        ) : (
+          <div className="divide-y divide-[#E5E5EA]">
+            {filteredStudents.map((st) => {
+              const isPresent = st.statut === 'PRESENT';
+              const isAbsent = st.statut === 'ABSENT';
+              const isJustified = st.statut === 'JUSTIFIE';
+              const isBusy = rowBusyId === st.etudiant_id;
+              const presCount = st.moduleStats.presentCount ?? 0;
+              const absCount = st.moduleStats.absentCount;
+              const justCount = st.moduleStats.justifiedCount ?? 0;
+              const totalAbs = st.moduleStats.totalAbsencesCount ?? absCount + justCount;
+              const maxUnj = st.moduleStats.maxUnjustified ?? 3;
+              const maxTot = st.moduleStats.maxTotalAbsences ?? 5;
+              const nearLimit =
+                !st.moduleStats.thresholdExceeded &&
+                (absCount >= maxUnj - 1 || totalAbs >= maxTot - 1);
+
+              const limitBadgeClass = st.moduleStats.thresholdExceeded
+                ? 'border-[#DC220B]/25 bg-[#FDECEB] text-[#DC220B]'
+                : nearLimit
+                  ? 'border-[#D97706]/25 bg-[#FEF3C7] text-[#92400E]'
+                  : 'border-[#00752E]/20 bg-[#EAF6EE] text-[#00752E]';
+
+              return (
+                <div
+                  key={st.etudiant_id}
+                  className={`grid grid-cols-1 gap-3 px-4 py-3 transition-colors md:grid-cols-12 md:items-center ${
+                    isPresent ? 'bg-[#F5F5F7]/75 opacity-75' : 'bg-[#FFFFFF]'
+                  }`}
+                >
+                  {/* Column 1: Student Identity */}
+                  <div className="flex min-w-0 items-center gap-3 md:col-span-4">
+                    <span
+                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full font-mono text-xs font-bold ${
+                        isPresent
+                          ? 'bg-[#EAF6EE] text-[#00752E]'
+                          : isAbsent
+                            ? 'bg-[#FDECEB] text-[#DC220B]'
+                            : 'bg-[#F5F5F7] text-[#6E6E73]'
+                      }`}
+                    >
+                      {getInitials(st.nom_complet)}
+                    </span>
+
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="truncate text-xs font-bold text-[#1D1D1F] sm:text-sm">
+                          {st.nom_complet}
+                        </span>
+                        {st.groupe_code && (
+                          <span className="rounded-md bg-[#F5F5F7] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#6E6E73]">
+                            {st.groupe_code}
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-0.5 font-mono text-[11px] text-[#6E6E73]">
+                        {st.matricule}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Mobile 3-Column Metrics Wrapper / Desktop Individual Columns */}
+                  <div className="grid grid-cols-3 gap-2 md:contents">
+                    {/* Column 2: Presences */}
+                    <div className="flex items-center justify-center rounded-xl border border-[#E5E5EA]/70 bg-[#FBFBFD] px-2.5 py-1.5 md:col-span-1 md:border-0 md:bg-transparent md:p-0">
+                      <span className="inline-flex items-center gap-1.5 font-mono text-xs font-bold text-[#00752E]">
+                        <UserCheck className="h-3.5 w-3.5 shrink-0" />
+                        <span>{presCount}</span>
+                      </span>
+                    </div>
+
+                    {/* Column 3: Unjustified Absences (/3) */}
+                    <div className="flex items-center justify-center rounded-xl border border-[#E5E5EA]/70 bg-[#FBFBFD] px-2.5 py-1.5 md:col-span-2 md:border-0 md:bg-transparent md:p-0">
+                      <span
+                        className={`inline-flex items-center gap-1.5 font-mono text-xs font-bold ${
+                          absCount >= maxUnj
+                            ? 'text-[#DC220B]'
+                            : absCount > 0
+                              ? 'text-[#D97706]'
+                              : 'text-[#6E6E73]'
+                        }`}
+                      >
+                        <UserX className="h-3.5 w-3.5 shrink-0" />
+                        <span>
+                          {absCount}/{maxUnj}
+                        </span>
+                      </span>
+                    </div>
+
+                    {/* Column 4: Total Absences (/5) */}
+                    <div className="flex items-center justify-center md:col-span-2">
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-bold ${limitBadgeClass}`}
+                      >
+                        {st.moduleStats.thresholdExceeded ? (
+                          <AlertTriangle className="h-3 w-3 shrink-0" />
+                        ) : (
+                          <FileCheck2 className="h-3 w-3 shrink-0" />
+                        )}
+                        <span>
+                          {totalAbs}/{maxTot}
+                        </span>
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Column 5: Action Buttons */}
+                  <div className="flex flex-wrap items-center justify-end gap-2 md:col-span-3">
+                    {isPresent ? (
+                      <>
+                        <StatusBadge variant="green">{copy.presentLabel}</StatusBadge>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void onStatusChange(st.etudiant_id, 'PENDING')}
+                          className="inline-flex items-center gap-1 rounded-full border border-[#E5E5EA] bg-[#FFFFFF] px-3 py-1.5 text-[11px] font-semibold text-[#6E6E73] transition-colors hover:border-[#DC220B]/40 hover:text-[#DC220B] disabled:opacity-50 cursor-pointer"
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                          <span>{copy.withdrawBtn}</span>
+                        </button>
+                      </>
+                    ) : isJustified ? (
+                      <StatusBadge variant="orange">{copy.justifiedLabel}</StatusBadge>
+                    ) : (
+                      <>
+                        {isAbsent && (
+                          <StatusBadge variant="red">{copy.absentLabel}</StatusBadge>
+                        )}
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void onStatusChange(st.etudiant_id, 'PRESENT')}
+                          className="inline-flex items-center gap-1 rounded-full bg-[#00752E] px-3.5 py-1.5 text-[11px] font-semibold text-white transition-colors hover:bg-[#005C24] disabled:opacity-50 cursor-pointer"
+                        >
+                          <Check className="h-3 w-3" />
+                          <span>{copy.markPresentBtn}</span>
+                        </button>
+                        {!isAbsent && (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void onStatusChange(st.etudiant_id, 'ABSENT')}
+                            className="inline-flex items-center gap-1 rounded-full border border-[#DC220B]/25 bg-[#FDECEB] px-3.5 py-1.5 text-[11px] font-semibold text-[#DC220B] transition-colors hover:bg-[#DC220B] hover:text-white disabled:opacity-50 cursor-pointer"
+                          >
+                            <XCircle className="h-3 w-3" />
+                            <span>{copy.markAbsentBtn}</span>
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function JuryExportCard({
+  summaryData,
+  exportGroupId,
+  onGroupChange,
+  exportModuleId,
+  onModuleChange,
+  exportBusy,
+  onExport,
+  syncBusy,
+  onSyncProgres,
+  syncResultMsg,
+  canSyncProgres,
+  copy,
+}: {
+  summaryData: SummaryResponse;
+  exportGroupId: string;
+  onGroupChange: (id: string) => void;
+  exportModuleId: string;
+  onModuleChange: (id: string) => void;
+  exportBusy: boolean;
+  onExport: (format: 'pdf' | 'csv') => void;
+  syncBusy: boolean;
+  onSyncProgres: () => void;
+  syncResultMsg: string | null;
+  canSyncProgres: boolean;
+  copy: LocalizedCopy;
+}) {
+  return (
+    <section className="rounded-3xl border border-[#E5E5EA] bg-[#FFFFFF] p-5">
+      <h3 className="text-sm font-bold text-[#1D1D1F]">{copy.juryExportTitle}</h3>
+      <p className="mt-1 text-xs text-[#6E6E73]">{copy.juryExportDesc}</p>
+
+      <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div>
+          <label className="mb-1 block text-[11px] font-semibold text-[#6E6E73]">
+            {copy.groupLabel}
+          </label>
+          <select
+            value={exportGroupId}
+            onChange={(e) => onGroupChange(e.target.value)}
+            className="w-full rounded-xl border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-2 text-xs text-[#1D1D1F]"
+          >
+            {summaryData.groupes.map((g) => (
+              <option key={g.id} value={g.id}>
+                {g.code} — {g.nom}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label className="mb-1 block text-[11px] font-semibold text-[#6E6E73]">
+            {copy.moduleLabel}
+          </label>
+          <select
+            value={exportModuleId}
+            onChange={(e) => onModuleChange(e.target.value)}
+            className="w-full rounded-xl border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-2 text-xs text-[#1D1D1F]"
+          >
+            <option value="">{copy.allModulesOption}</option>
+            {summaryData.modules.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.code} — {m.nom}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={() => void onExport('pdf')}
+          disabled={exportBusy}
+          className="inline-flex items-center gap-1.5 rounded-full bg-[#1D1D1F] px-4 py-2 text-xs font-semibold text-white hover:bg-black/85 disabled:opacity-60 cursor-pointer"
+        >
+          <FileText className="h-3.5 w-3.5" />
+          <span>{copy.exportPdfBtn}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => void onExport('csv')}
+          disabled={exportBusy}
+          className="inline-flex items-center gap-1.5 rounded-full border border-[#E5E5EA] bg-[#F5F5F7] px-4 py-2 text-xs font-semibold text-[#1D1D1F] hover:bg-[#E5E5EA]/70 disabled:opacity-60 cursor-pointer"
+        >
+          <FileSpreadsheet className="h-3.5 w-3.5 text-[#00752E]" />
+          <span>{copy.exportCsvBtn}</span>
+        </button>
+
+        {canSyncProgres && (
+          <button
+            type="button"
+            onClick={() => void onSyncProgres()}
+            disabled={syncBusy}
+            className="inline-flex items-center gap-1.5 rounded-full border border-[#00752E]/30 bg-[#EAF6EE] px-4 py-2 text-xs font-semibold text-[#00752E] hover:bg-[#00752E] hover:text-white disabled:opacity-60 cursor-pointer"
+          >
+            <Send className="h-3.5 w-3.5" />
+            <span>{copy.syncProgresBtn}</span>
+          </button>
+        )}
+      </div>
+
+      {syncResultMsg && (
+        <p className="mt-3 rounded-xl border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-2 font-mono text-[11px] text-[#1D1D1F]">
+          {syncResultMsg}
+        </p>
+      )}
+    </section>
+  );
+}
+
+function FlaggedStudentsCard({
+  studentStats,
+  copy,
+}: {
+  studentStats: SummaryStudentAlert[];
+  copy: LocalizedCopy;
+}) {
+  const flagged = studentStats.filter((s) => s.thresholdExceeded);
+  return (
+    <section className="rounded-3xl border border-[#E5E5EA] bg-[#FFFFFF] p-5">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-sm font-bold text-[#1D1D1F]">{copy.flaggedTitle}</h3>
+        <StatusBadge variant={flagged.length > 0 ? 'red' : 'green'} mono>
+          {flagged.length}
+        </StatusBadge>
+      </div>
+
+      {flagged.length === 0 ? (
+        <p className="mt-3 text-xs text-[#6E6E73]">{copy.flaggedEmpty}</p>
+      ) : (
+        <div className="mt-3 grid grid-cols-1 gap-2.5 md:grid-cols-2">
+          {flagged.map((st) => (
+            <div
+              key={`${st.etudiant_id}-${st.module_id}`}
+              className="flex items-center justify-between gap-2 rounded-2xl border border-[#DC220B]/25 bg-[#FDECEB]/45 px-3.5 py-2.5"
+            >
+              <div className="min-w-0">
+                <div className="truncate text-xs font-bold text-[#1D1D1F]">
+                  {st.etudiant_nom}{' '}
+                  {st.groupe_code && (
+                    <span className="font-mono text-[10px] text-[#6E6E73]">
+                      ({st.groupe_code})
+                    </span>
+                  )}
+                </div>
+                <div className="font-mono text-[11px] text-[#6E6E73]">
+                  {st.module_code} · {st.justifiedCount ?? 0} {copy.justifiedCountLabel}
+                </div>
+              </div>
+              <StatusBadge variant="red" mono>
+                {st.absentCount}/{st.maxUnjustified ?? 3} · {st.totalAbsencesCount ?? st.absentCount}/{st.maxTotalAbsences ?? 5}
+              </StatusBadge>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -2371,9 +3288,9 @@ function PresencesListCard({
   lang: Lang;
 }) {
   return (
-    <section className="rounded-3xl border border-[#E5E5EA] bg-[#FFFFFF] p-4 shadow-[0_1px_2px_rgba(0,0,0,0.04)] sm:p-5">
+    <section className="rounded-3xl border border-[#E5E5EA] bg-[#FFFFFF] p-5">
       <div className="flex items-center justify-between gap-2">
-        <h3 className="text-sm font-bold text-[#1D1D1F] sm:text-base">{copy.recordsTitle}</h3>
+        <h3 className="text-sm font-bold text-[#1D1D1F]">{copy.recordsTitle}</h3>
         <span className="rounded-full border border-[#E5E5EA] bg-[#F5F5F7] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[#6E6E73]">
           {presences.length}
         </span>
@@ -2383,7 +3300,7 @@ function PresencesListCard({
         <p className="mt-3 text-xs text-[#6E6E73]">{copy.noPresences}</p>
       ) : (
         <div className="mt-3 grid grid-cols-1 gap-2.5 md:grid-cols-2">
-          {presences.slice(0, 20).map((p) => (
+          {presences.slice(0, 30).map((p) => (
             <div
               key={p.id}
               className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7]/70 px-3.5 py-2.5"
@@ -2400,19 +3317,9 @@ function PresencesListCard({
                 <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-[#6E6E73]">
                   <span className="font-mono font-semibold text-[#00752E]">{p.module_code}</span>
                   <span>·</span>
-                  <span className="font-mono">{p.seance_date}</span>
-                  <span>·</span>
-                  <span>
-                    {copy.modeLabel}: <span className="font-mono">{p.mode_saisie}</span>
-                  </span>
+                  <span className="font-mono">{p.seance_date || formatDateShort(p.horodatage, lang)}</span>
                 </div>
-                {p.horodatage && (
-                  <p className="mt-0.5 font-mono text-[10px] text-[#6E6E73]">
-                    {copy.dateLabel}: {formatDateShort(p.horodatage, lang)}
-                  </p>
-                )}
               </div>
-
               <StatusBadge variant={presenceBadgeVariant(p.statut)}>
                 {presenceStatusLabel(p.statut, copy)}
               </StatusBadge>
