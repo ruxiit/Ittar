@@ -1,0 +1,404 @@
+import { isSupabaseConfigured, supabaseAdmin } from '../../config/supabase.js';
+import type {
+  AuthUser,
+  ChaosState,
+  DecisionExclusion,
+  DemoPreset,
+  RessourceCommentaire,
+  Salle,
+  Utilisateur,
+} from '../types/domain.js';
+import { createDemoDataset, ROLES } from './demo-dataset.js';
+
+export { ROLES };
+
+function getErrorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+export const DEMO_PRESETS: Record<DemoPreset, string> = {
+  N1: 'chef.dept@ubma.dz',
+  A2: 'prof.algo@ubma.dz',
+  A1_G1: 'etudiant.g1@ubma.dz',
+  A1_G2: 'etudiant.g2@ubma.dz',
+  N2: 'doyen@ubma.dz',
+  A3: 'ats@ubma.dz',
+  N3: 'rectorat@ubma.dz',
+};
+
+const initial = createDemoDataset(8);
+const decisions_exclusion: DecisionExclusion[] = [];
+
+export const chaosState: ChaosState = {
+  r13Offline: false,
+  progresOffline: false,
+};
+
+export const progresIdempotencyKeys = new Set<string>();
+
+/** Messages received by the simulated PROGRES test environment (one per idempotency key). */
+export interface ProgresAbsenceMessage {
+  idempotency_key: string;
+  payload: Record<string, unknown>;
+  received_at: string;
+}
+
+/** Outgoing absence cases waiting for a PROGRES retry (PROGRES offline / timeout). */
+export interface ProgresPendingSync {
+  idempotency_key: string;
+  payload: Record<string, unknown>;
+  attempts: number;
+  last_error: string | null;
+  last_attempt_at: string | null;
+  created_at: string;
+}
+
+export const progresAbsenceMessages: ProgresAbsenceMessage[] = [];
+export const progresPendingSyncs = new Map<string, ProgresPendingSync>();
+export const ressource_commentaires: RessourceCommentaire[] = [];
+export const resourceViews = new Map<string, Set<string>>();
+export const resourceDownloads = new Map<string, number>();
+export const resourceDownloaders = new Map<string, Set<string>>();
+
+export const store = {
+  facultes: initial.facultes,
+  departements: initial.departements,
+  sections: initial.sections,
+  groupes: initial.groupes,
+  utilisateurs: initial.utilisateurs,
+  etudiant_groupes: initial.etudiant_groupes,
+  modules: initial.modules,
+  module_enseignants: initial.module_enseignants,
+  module_groupes: initial.module_groupes,
+  salles: initial.salles,
+  emplois_du_temps: initial.emplois_du_temps,
+  seances: initial.seances,
+  seance_occurrences: initial.seance_occurrences,
+  demandes_rattrapage: initial.demandes_rattrapage,
+  sessions_qr: initial.sessions_qr,
+  presences: initial.presences,
+  justificatifs: initial.justificatifs,
+  decisions_exclusion,
+  ressources: initial.ressources,
+  ressource_versions: initial.ressource_versions,
+  ressource_commentaires,
+  resourceViews,
+  resourceDownloads,
+  resourceDownloaders,
+  privateFiles: initial.privateFiles,
+  audit_logs: initial.audit_logs,
+  notifications: initial.notifications,
+  chaosState,
+  progresIdempotencyKeys,
+  progresAbsenceMessages,
+  progresPendingSyncs,
+};
+
+/**
+ * Resets the in-memory store to a fresh copy of the deterministic demo dataset (useful in tests).
+ */
+export function resetStore(): void {
+  const fresh = createDemoDataset(6);
+  store.facultes.splice(0, store.facultes.length, ...fresh.facultes);
+  store.departements.splice(0, store.departements.length, ...fresh.departements);
+  store.sections.splice(0, store.sections.length, ...fresh.sections);
+  store.groupes.splice(0, store.groupes.length, ...fresh.groupes);
+  store.utilisateurs.splice(0, store.utilisateurs.length, ...fresh.utilisateurs);
+  store.etudiant_groupes.splice(0, store.etudiant_groupes.length, ...fresh.etudiant_groupes);
+  store.modules.splice(0, store.modules.length, ...fresh.modules);
+  store.module_enseignants.splice(0, store.module_enseignants.length, ...fresh.module_enseignants);
+  store.module_groupes.splice(0, store.module_groupes.length, ...fresh.module_groupes);
+  store.salles.splice(0, store.salles.length, ...fresh.salles);
+  store.emplois_du_temps.splice(0, store.emplois_du_temps.length, ...fresh.emplois_du_temps);
+  store.seances.splice(0, store.seances.length, ...fresh.seances);
+  store.seance_occurrences.splice(0, store.seance_occurrences.length, ...fresh.seance_occurrences);
+  store.demandes_rattrapage.splice(0, store.demandes_rattrapage.length);
+  store.sessions_qr.splice(0, store.sessions_qr.length, ...fresh.sessions_qr);
+  store.presences.splice(0, store.presences.length, ...fresh.presences);
+  store.justificatifs.splice(0, store.justificatifs.length, ...fresh.justificatifs);
+  store.decisions_exclusion.splice(0, store.decisions_exclusion.length);
+  store.ressources.splice(0, store.ressources.length, ...fresh.ressources);
+  store.ressource_versions.splice(0, store.ressource_versions.length, ...fresh.ressource_versions);
+  store.ressource_commentaires.splice(0, store.ressource_commentaires.length);
+  store.resourceViews.clear();
+  store.resourceDownloads.clear();
+  store.resourceDownloaders.clear();
+  store.privateFiles.clear();
+  for (const [k, v] of fresh.privateFiles.entries()) {
+    store.privateFiles.set(k, v);
+  }
+  store.audit_logs.splice(0, store.audit_logs.length, ...fresh.audit_logs);
+  store.notifications.splice(0, store.notifications.length, ...fresh.notifications);
+  store.chaosState.r13Offline = false;
+  store.chaosState.progresOffline = false;
+  store.progresIdempotencyKeys.clear();
+  store.progresAbsenceMessages.splice(0, store.progresAbsenceMessages.length);
+  store.progresPendingSyncs.clear();
+}
+
+export function isSupabaseActive(): boolean {
+  if (process.env.ITTAR_TEST_MODE === '1') return false;
+  return isSupabaseConfigured() && Boolean(supabaseAdmin);
+}
+
+export function getStorageMode(): 'supabase' | 'memory' {
+  return isSupabaseActive() ? 'supabase' : 'memory';
+}
+
+export function sanitizeUser(user: Utilisateur, groupIds?: string[]): AuthUser;
+export function sanitizeUser(user: Utilisateur | null | undefined, groupIds?: string[]): AuthUser | null;
+export function sanitizeUser(
+  user: Utilisateur | null | undefined,
+  groupIds: string[] = []
+): AuthUser | null {
+  if (!user) return null;
+  return {
+    id: user.id,
+    email: user.email,
+    nom_complet: user.nom_complet,
+    role: user.role,
+    matricule: user.matricule ?? null,
+    departement_id: user.departement_id ?? null,
+    faculte_id: user.faculte_id ?? null,
+    group_ids: groupIds,
+  };
+}
+
+export async function findUserByEmail(email: string): Promise<Utilisateur | null> {
+  if (!email || typeof email !== 'string') return null;
+  const normalized = email.trim().toLowerCase();
+
+  if (isSupabaseActive() && supabaseAdmin) {
+    try {
+      const { data, error } = await supabaseAdmin
+        .from('utilisateurs')
+        .select('*')
+        .ilike('email', normalized)
+        .maybeSingle();
+
+      if (!error && data) return data as Utilisateur;
+    } catch (err) {
+      console.warn('[Store] Supabase findUserByEmail fallback to memory:', getErrorMessage(err));
+    }
+  }
+
+  return store.utilisateurs.find((u) => u.email.toLowerCase() === normalized) || null;
+}
+
+export async function findUserById(id: string): Promise<Utilisateur | null> {
+  if (!id) return null;
+
+  if (isSupabaseActive() && supabaseAdmin) {
+    try {
+      const { data, error } = await supabaseAdmin
+        .from('utilisateurs')
+        .select('*')
+        .eq('id', id)
+        .maybeSingle();
+
+      if (!error && data) return data as Utilisateur;
+    } catch (err) {
+      console.warn('[Store] Supabase findUserById fallback to memory:', getErrorMessage(err));
+    }
+  }
+
+  return store.utilisateurs.find((u) => u.id === id) || null;
+}
+
+export async function getUserGroupIds(userId: string): Promise<string[]> {
+  if (!userId) return [];
+
+  if (isSupabaseActive() && supabaseAdmin) {
+    try {
+      const { data, error } = await supabaseAdmin
+        .from('inscriptions_etudiants')
+        .select('groupe_id')
+        .eq('etudiant_id', userId);
+
+      if (!error && Array.isArray(data)) {
+        return data.map((row: { groupe_id: string }) => row.groupe_id);
+      }
+    } catch (err) {
+      console.warn('[Store] Supabase getUserGroupIds fallback to memory:', getErrorMessage(err));
+    }
+  }
+
+  return store.etudiant_groupes
+    .filter((eg) => eg.etudiant_id === userId)
+    .map((eg) => eg.groupe_id);
+}
+
+export interface EtudiantGroupeLink {
+  etudiant_id: string;
+  groupe_id: string;
+}
+
+/**
+ * Loads every student -> group link in one query (used to scope student pickers
+ * to the group/section of a given séance).
+ */
+export async function loadInscriptionsEtudiantes(): Promise<EtudiantGroupeLink[]> {
+  if (isSupabaseActive() && supabaseAdmin) {
+    try {
+      const { data, error } = await supabaseAdmin
+        .from('inscriptions_etudiants')
+        .select('etudiant_id, groupe_id');
+
+      if (!error && Array.isArray(data) && data.length > 0) {
+        return data as EtudiantGroupeLink[];
+      }
+    } catch (err) {
+      console.warn(
+        '[Store] Supabase loadInscriptionsEtudiantes fallback to memory:',
+        getErrorMessage(err)
+      );
+    }
+  }
+
+  return store.etudiant_groupes.map((eg) => ({
+    etudiant_id: eg.etudiant_id,
+    groupe_id: eg.groupe_id,
+  }));
+}
+
+export async function getUserSectionIds(userId: string, knownGroupIds?: string[]): Promise<string[]> {
+  const groupIds = knownGroupIds && knownGroupIds.length > 0 ? knownGroupIds : await getUserGroupIds(userId);
+  if (groupIds.length === 0) return [];
+
+  if (isSupabaseActive() && supabaseAdmin) {
+    try {
+      const { data, error } = await supabaseAdmin
+        .from('groupes')
+        .select('section_id')
+        .in('id', groupIds);
+      if (!error && Array.isArray(data)) {
+        return Array.from(
+          new Set(
+            (data as Array<{ section_id?: string | null }>)
+              .map((g) => g.section_id)
+              .filter((sid): sid is string => Boolean(sid))
+          )
+        );
+      }
+    } catch (err) {
+      console.warn('[Store] Supabase getUserSectionIds fallback to memory:', getErrorMessage(err));
+    }
+  }
+
+  return Array.from(
+    new Set(
+      store.groupes
+        .filter((g) => groupIds.includes(g.id) && g.section_id)
+        .map((g) => g.section_id)
+    )
+  );
+}
+
+export async function listRooms(): Promise<Salle[]> {
+  if (isSupabaseActive() && supabaseAdmin) {
+    try {
+      const { data, error } = await supabaseAdmin
+        .from('salles')
+        .select('*')
+        .order('code', { ascending: true });
+
+      if (!error && Array.isArray(data) && data.length > 0) {
+        return data as Salle[];
+      }
+    } catch (err) {
+      console.warn('[Store] Supabase listRooms fallback to memory:', getErrorMessage(err));
+    }
+  }
+
+  return store.salles;
+}
+
+export async function findRoomByCode(code: string): Promise<Salle | null> {
+  if (!code || typeof code !== 'string') return null;
+  const normalized = code.trim().toUpperCase();
+  const rooms = await listRooms();
+  return rooms.find((room) => room.code.toUpperCase() === normalized) || null;
+}
+
+export function hasIdempotencyKey(key: string): boolean {
+  return store.progresIdempotencyKeys.has(key);
+}
+
+export function recordIdempotencyKey(key: string): void {
+  store.progresIdempotencyKeys.add(key);
+}
+
+export function getChaosState(): ChaosState {
+  return { ...store.chaosState };
+}
+
+export function setChaosState(updates: Partial<ChaosState> = {}): ChaosState {
+  if (typeof updates.r13Offline === 'boolean') {
+    store.chaosState.r13Offline = updates.r13Offline;
+  }
+  if (typeof updates.progresOffline === 'boolean') {
+    store.chaosState.progresOffline = updates.progresOffline;
+  }
+  return getChaosState();
+}
+
+export async function getStudentModuleIds(studentId: string): Promise<string[]> {
+  const groupIds = await getUserGroupIds(studentId);
+  if (groupIds.length === 0) return [];
+
+  if (isSupabaseActive() && supabaseAdmin) {
+    try {
+      const { data, error } = await supabaseAdmin
+        .from('module_groupes')
+        .select('module_id')
+        .in('groupe_id', groupIds);
+
+      if (!error && Array.isArray(data)) {
+        return Array.from(new Set(data.map((row: { module_id: string }) => row.module_id)));
+      }
+    } catch (err) {
+      console.warn('[Store] Supabase getStudentModuleIds fallback to memory:', getErrorMessage(err));
+    }
+  }
+
+  return Array.from(
+    new Set(
+      store.module_groupes
+        .filter((mg) => groupIds.includes(mg.groupe_id))
+        .map((mg) => mg.module_id)
+    )
+  );
+}
+
+export async function isStudentEnrolledInModule(
+  studentId: string,
+  moduleId: string
+): Promise<boolean> {
+  const enrolledModuleIds = await getStudentModuleIds(studentId);
+  return enrolledModuleIds.includes(moduleId);
+}
+
+export async function getChefDeptUsers(departementId?: string | null): Promise<Utilisateur[]> {
+  if (isSupabaseActive() && supabaseAdmin) {
+    try {
+      let query = supabaseAdmin.from('utilisateurs').select('*').eq('role', ROLES.N1_CHEF_DEPT);
+      if (departementId) {
+        query = query.eq('departement_id', departementId);
+      }
+      const { data, error } = await query;
+      if (!error && Array.isArray(data) && data.length > 0) {
+        return data as Utilisateur[];
+      }
+    } catch (err) {
+      console.warn('[Store] Supabase getChefDeptUsers fallback to memory:', getErrorMessage(err));
+    }
+  }
+
+  return store.utilisateurs.filter(
+    (u) =>
+      u.role === ROLES.N1_CHEF_DEPT &&
+      (!departementId || !u.departement_id || u.departement_id === departementId)
+  );
+}
+
+export default store;

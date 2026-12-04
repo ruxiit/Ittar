@@ -1,0 +1,87 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light;
+  --ittar-canvas: #FBFBFD;
+  --ittar-surface: #FFFFFF;
+  --ittar-bento: #F5F5F7;
+  --ittar-border: #E5E5EA;
+  --ittar-text-primary: #1D1D1F;
+  --ittar-text-secondary: #6E6E73;
+  --ittar-green: #00752E;
+  --ittar-green-hover: #005C24;
+  --ittar-green-tint: #EAF6EE;
+  --ittar-red: #DC220B;
+  --ittar-red-deep: #AC1300;
+  --ittar-red-tint: #FDECEB;
+  --ittar-orange: #D97706;
+  --ittar-orange-tint: #FEF3C7;
+}
+
+@theme inline {
+  --color-background: var(--ittar-canvas);
+  --color-foreground: var(--ittar-text-primary);
+  --font-sans: "IBM Plex Sans Arabic", "IBM Plex Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+html {
+  scroll-behavior: smooth;
+  background-color: var(--ittar-canvas);
+  color: var(--ittar-text-primary);
+  overflow-x: clip;
+}
+
+html[data-lang="fr"],
+html[data-lang="en"] {
+  --font-sans: "IBM Plex Sans", "IBM Plex Sans Arabic", system-ui, -apple-system, sans-serif;
+}
+
+html[data-lang="ar"] {
+  --font-sans: "IBM Plex Sans Arabic", "IBM Plex Sans", system-ui, -apple-system, sans-serif;
+}
+
+body {
+  background-color: var(--ittar-canvas);
+  color: var(--ittar-text-primary);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow-x: clip;
+}
+
+.font-mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle Apple-precision radial tint */
+.ittar-hero-radial {
+  background-image:
+    radial-gradient(60% 55% at 50% 0%, rgba(0, 117, 46, 0.06) 0%, rgba(251, 251, 253, 0) 72%),
+    radial-gradient(35% 30% at 85% 15%, rgba(220, 34, 11, 0.03) 0%, rgba(251, 251, 253, 0) 70%);
+}
+
+/* Hide scrollbar cleanly on horizontal tab strips at 360px */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@media print {
+  @page {
+    size: A4 landscape;
+    margin: 10mm;
+  }
+
+  html,
+  body {
+    background-color: #ffffff !important;
+    color: #1d1d1f !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+}

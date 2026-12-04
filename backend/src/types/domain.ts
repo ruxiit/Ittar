@@ -1,0 +1,428 @@
+import type { SignOptions } from 'jsonwebtoken';
+
+export type Role =
+  | 'A1_ETUDIANT'
+  | 'A2_ENSEIGNANT'
+  | 'A3_ATS'
+  | 'N1_CHEF_DEPT'
+  | 'N2_DOYEN'
+  | 'N3_RECTORAT';
+
+export type DemoPreset =
+  | 'N1'
+  | 'A2'
+  | 'A1_G1'
+  | 'A1_G2'
+  | 'N2'
+  | 'A3'
+  | 'N3';
+
+export interface AuthUser {
+  id: string;
+  email: string;
+  nom_complet: string;
+  role: Role;
+  matricule?: string | null;
+  departement_id: string | null;
+  faculte_id: string | null;
+  group_ids: string[];
+}
+
+export interface Faculte {
+  id: string;
+  code: string;
+  nom: string;
+  universite?: string;
+  created_at?: string;
+}
+
+export interface Departement {
+  id: string;
+  faculte_id: string;
+  code: string;
+  nom: string;
+  created_at?: string;
+}
+
+export interface Section {
+  id: string;
+  departement_id: string;
+  code: string;
+  nom: string;
+  filiere: string;
+  niveau: string;
+  annee_universitaire: string;
+  created_at?: string;
+}
+
+export interface Groupe {
+  id: string;
+  departement_id: string;
+  section_id: string;
+  code: string;
+  nom: string;
+  niveau: string;
+  section?: string | null;
+  filiere?: string | null;
+  annee_universitaire?: string;
+  effectif_max: number;
+  created_at?: string;
+}
+
+export interface InscriptionEtudiant {
+  id: string;
+  etudiant_id: string;
+  groupe_id: string;
+  annee_universitaire?: string;
+  date_inscription?: string;
+}
+
+export interface Utilisateur {
+  id: string;
+  email: string;
+  password_hash?: string;
+  mot_de_passe_hash?: string;
+  nom?: string;
+  prenom?: string;
+  nom_complet: string;
+  role: Role;
+  matricule: string | null;
+  departement_id: string | null;
+  faculte_id: string | null;
+  specialite?: string;
+  actif: boolean;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface Module {
+  id: string;
+  code: string;
+  intitule?: string;
+  nom?: string;
+  departement_id: string;
+  enseignant_id?: string | null;
+  responsable_id?: string | null;
+  niveau?: string;
+  specialite?: string;
+  semestre: string;
+  coefficient: number;
+  credits: number;
+  seuil_absence_pct: number;
+  has_cm?: boolean;
+  has_td?: boolean;
+  has_tp?: boolean;
+  volume_cm?: number;
+  volume_td?: number;
+  volume_tp?: number;
+  created_at?: string;
+}
+
+export interface ModuleEnseignant {
+  id: string;
+  module_id: string;
+  enseignant_id: string;
+  created_at?: string;
+}
+
+export interface ModuleGroupe {
+  id: string;
+  module_id: string;
+  groupe_id: string;
+  enseignant_id?: string | null;
+  created_at?: string;
+}
+
+export type SalleStatut = 'DISPONIBLE' | 'MAINTENANCE' | 'INDISPONIBLE';
+
+export interface Salle {
+  id?: string;
+  code: string;
+  nom: string;
+  batiment: string | null;
+  capacite: number;
+  type: string;
+  equipements: string[];
+  statut_r13?: SalleStatut;
+  statut?: SalleStatut;
+  created_at?: string;
+}
+
+export interface EmploiDuTemps {
+  id: string;
+  code?: string;
+  semestre?: string;
+  periode?: 'AUTOMNE' | 'PRINTEMPS' | string;
+  annee_universitaire?: string;
+  departement_id?: string;
+  section_id?: string;
+  cree_par?: string | null;
+  publie_par?: string | null;
+  module_id?: string;
+  groupe_id?: string;
+  enseignant_id?: string;
+  salle_code?: string;
+  jour_semaine?: string;
+  heure_debut?: string;
+  heure_fin?: string;
+  type_seance?: string;
+  statut: string;
+  est_verrouille?: boolean;
+  date_debut?: string | null;
+  date_fin?: string | null;
+  date_publication?: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface Seance {
+  id: string;
+  emploi_id?: string;
+  emploi_du_temps_id?: string;
+  section_id: string;
+  module_id: string;
+  groupe_id: string | null;
+  enseignant_id: string;
+  salle_code: string;
+  type?: 'CM' | 'TD' | 'TP';
+  jour_semaine?: string;
+  creneau_horaire?: string;
+  date_seance: string | null;
+  heure_debut?: string;
+  heure_fin?: string;
+  statut: string;
+  r13_verifie?: boolean;
+  qr_actif?: boolean;
+  motif_annulation?: string | null;
+  seance_origine_id?: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface SeanceOccurrence {
+  id: string;
+  seance_id: string;
+  date_seance: string;
+  jour_semaine: string;
+  creneau_horaire: string;
+  heure_debut?: string;
+  heure_fin?: string;
+  salle_code: string;
+  enseignant_id: string;
+  statut: 'PLANIFIEE' | 'EFFECTUEE' | 'RATTRAPAGE' | 'ANNULEE' | string;
+  motif_annulation?: string | null;
+  created_at?: string;
+}
+
+export interface DemandeRattrapage {
+  id: string;
+  seance_origine_id: string;
+  emploi_du_temps_id: string;
+  departement_id: string;
+  enseignant_id: string;
+  type_demande: 'RATTRAPAGE' | 'REMPLACEMENT';
+  motif_absence: string;
+  jour_semaine?: string | null;
+  creneau_horaire?: string | null;
+  date_proposee?: string | null;
+  salle_code?: string | null;
+  remplacant_id?: string | null;
+  statut: 'EN_ATTENTE' | 'APPROUVEE' | 'REFUSEE';
+  traite_par?: string | null;
+  commentaire_decision?: string | null;
+  nouvelle_seance_id?: string | null;
+  soumis_a: string;
+  traite_a?: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface SessionQR {
+  id: string;
+  seance_id: string;
+  occurrence_id?: string | null;
+  enseignant_id: string;
+  nonce_secret: string;
+  active: boolean;
+  demarre_a: string;
+  expire_a: string;
+  cloture_a: string | null;
+  created_at?: string;
+}
+
+export interface Presence {
+  id: string;
+  seance_id: string;
+  occurrence_id?: string | null;
+  etudiant_id: string;
+  statut: 'PRESENT' | 'ABSENT' | 'JUSTIFIE';
+  mode_saisie?: string;
+  mode?: 'WEB' | 'QR_CODE';
+  session_qr_id?: string | null;
+  horodatage: string;
+  marque_par?: string | null;
+  remarque?: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface Justificatif {
+  id: string;
+  etudiant_id: string;
+  presence_id: string | null;
+  seance_id?: string;
+  motif: string;
+  fichier_url?: string;
+  fichier_path?: string;
+  fichier_nom?: string | null;
+  fichier_mime?: string | null;
+  statut: 'EN_ATTENTE' | 'VALIDE' | 'ACCEPTE' | 'REFUSE';
+  soumis_le?: string;
+  soumis_a?: string;
+  traite_par: string | null;
+  traite_a?: string | null;
+  commentaire_validation?: string | null;
+  commentaire_decision?: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface DecisionExclusion {
+  id: string;
+  etudiant_id: string;
+  module_id: string;
+  taux_absence_pct: number;
+  nb_absences_non_justifiees: number;
+  nb_total_seances: number;
+  statut: 'PROPOSEE' | 'CONFIRMEE' | 'REFUSEE';
+  proposee_par: string | null;
+  validee_par: string | null;
+  motif: string | null;
+  commentaire_decision: string | null;
+  pdf_verification_code?: string | null;
+  progres_synced?: boolean;
+  date_proposition: string;
+  date_decision: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface Ressource {
+  id: string;
+  module_id: string;
+  enseignant_id: string;
+  titre: string;
+  description?: string | null;
+  type?: string;
+  type_ressource?: string;
+  storage_path?: string;
+  taille_octets?: number;
+  publie_le?: string;
+  version_courante?: number;
+  visibilite?: string;
+  nombre_telechargements?: number;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface RessourceVersion {
+  id: string;
+  ressource_id: string;
+  numero_version: number;
+  fichier_path: string;
+  fichier_nom: string;
+  fichier_mime: string | null;
+  taille_octets: number | null;
+  checksum_sha256: string | null;
+  note_version: string | null;
+  televerse_par: string | null;
+  created_at?: string;
+}
+
+export interface RessourceCommentaire {
+  id: string;
+  ressource_id: string;
+  parent_id: string | null;
+  auteur_id: string;
+  contenu: string;
+  created_at: string;
+  updated_at?: string;
+}
+
+export interface AuditLog {
+  id: string;
+  entite_type: string;
+  entite_id: string | null;
+  action: string;
+  acteur_id: string | null;
+  acteur_role?: Role | null;
+  details: Record<string, unknown>;
+  ip_adresse?: string | null;
+  created_at: string;
+}
+
+export interface Notification {
+  id: string;
+  destinataire_id: string;
+  titre: string;
+  message: string;
+  type?: string;
+  severite?: 'INFO' | 'WARNING' | 'URGENT';
+  lu?: boolean;
+  lue?: boolean;
+  lien_action?: string | null;
+  metadata?: Record<string, unknown>;
+  lue_a?: string | null;
+  created_at: string;
+}
+
+export interface PrivateFileEntry {
+  buffer: Buffer;
+  mimeType: string;
+  fileName: string;
+}
+
+export interface ChaosState {
+  r13Offline: boolean;
+  progresOffline: boolean;
+}
+
+export interface AppConfig {
+  app: {
+    name: string;
+    port: number;
+    env: string;
+    corsOrigin: string;
+  };
+  supabase: {
+    url: string;
+    anonKey: string;
+    serviceRoleKey: string;
+  };
+  auth: {
+    jwtSecret: string;
+    jwtExpiresIn: NonNullable<SignOptions['expiresIn']>;
+    qrHmacSecret: string;
+    qrWindowSeconds: number;
+    qrGraceSeconds: number;
+    enforceQrTimeWindow: boolean;
+  };
+  storage: {
+    resourcesBucket: string;
+    justificationsBucket: string;
+    signedUrlTtlSeconds: number;
+  };
+  externalMocks: {
+    timeoutMs: number;
+    r13BaseUrl: string;
+    progresBaseUrl: string;
+  };
+}
+
+declare global {
+  namespace Express {
+    interface Request {
+      user?: AuthUser;
+    }
+  }
+}

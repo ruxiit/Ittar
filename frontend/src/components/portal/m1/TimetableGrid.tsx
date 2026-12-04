@@ -1,0 +1,714 @@
+'use client';
+
+import React, { useEffect, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { ArrowLeftRight, Check, Plus, X } from 'lucide-react';
+import { StatusBadge } from '@/components/ui/StatusBadge';
+import type { M1Labels } from './labels';
+import { WORKING_DAYS } from './labels';
+import type { DemandeRattrapageItem, EdtItem, EdtMetaResponse, SeanceItem } from './types';
+import { SeanceDetailModal } from './SeanceDetailModal';
+
+interface TimetableGridProps {
+  seances: SeanceItem[];
+  slots: string[];
+  edt?: EdtItem | null;
+  meta?: EdtMetaResponse | null;
+  labels: M1Labels;
+  editable: boolean;
+  isTeacher: boolean;
+  mutatingId: string | null;
+  pendingRattrapages?: DemandeRattrapageItem[];
+  canDecideRattrapage?: boolean;
+  decidingRattrapageId?: string | null;
+  onDecideRattrapage?: (id: string, statut: 'APPROUVEE' | 'REFUSEE') => void;
+  onCellAdd: (day: string, slot: string) => void;
+  onCancelSeance: (seanceId: string) => void;
+  onRequestRattrapage?: (seance: SeanceItem) => void;
+  onMoveSeance?: (seanceId: string, day: string, slot: string) => void;
+  onSwapSeances?: (sourceId: string, targetId: string) => void;
+  onSeanceUpdated?: (updated: SeanceItem, warning?: string | null) => void;
+  onError?: (err: unknown) => void;
+}
+
+type ExpandedItem =
+  | { kind: 'seance'; item: SeanceItem }
+  | { kind: 'rattrapage'; item: DemandeRattrapageItem }
+  | null;
+
+function normalizeSlot(slot: string): string {
+  return slot.replace(/\s+/g, '');
+}
+
+function getTypeStyle(type: string): { card: string; pill: string } {
+  const upper = type.toUpperCase();
+  if (upper === 'CM') {
+    return {
+      card: 'bg-[#F0F9F3] border-[#00752E]/20',
+      pill: 'bg-[#00752E] text-white',
+    };
+  }
+  if (upper === 'TP') {
+    return {
+      card: 'bg-[#FFF8EB] border-[#D97706]/25',
+      pill: 'bg-[#D97706] text-white',
+    };
+  }
+  return {
+    card: 'bg-[#F0F7FF] border-[#0284C7]/25',
+    pill: 'bg-[#0284C7] text-white',
+  };
+}
+
+export function TimetableGrid({
+  seances,
+  slots,
+  edt = null,
+  meta = null,
+  labels,
+  editable,
+  isTeacher,
+  mutatingId,
+  pendingRattrapages = [],
+  canDecideRattrapage = false,
+  decidingRattrapageId = null,
+  onDecideRattrapage,
+  onCellAdd,
+  onCancelSeance,
+  onRequestRattrapage,
+  onMoveSeance,
+  onSwapSeances,
+  onSeanceUpdated,
+  onError,
+}: TimetableGridProps) {
+  const [mobileDay, setMobileDay] = useState<string>(WORKING_DAYS[0]);
+  const [expanded, setExpanded] = useState<ExpandedItem>(null);
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [dropTargetCell, setDropTargetCell] = useState<string | null>(null);
+  const [dropTargetCardId, setDropTargetCardId] = useState<string | null>(null);
+
+  const draggedSeance = draggingId ? seances.find((x) => x.id === draggingId) : undefined;
+
+  useEffect(() => {
+    if (!expanded) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setExpanded(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [expanded]);
+
+  const getCellSeances = (day: string, slot: string) =>
+    seances.filter(
+      (s) =>
+        (s.jour_semaine ?? '').trim().toUpperCase() === day &&
+        normalizeSlot(s.creneau_horaire ?? '') === normalizeSlot(slot)
+    );
+
+  const getCellRattrapages = (day: string, slot: string) =>
+    pendingRattrapages.filter((d) => {
+      if (d.statut !== 'EN_ATTENTE') return false;
+      const targetDay = (
+        d.type_demande === 'RATTRAPAGE' ? d.jour_semaine : d.origine_jour
+      )
+        ?.trim()
+        .toUpperCase();
+      const targetSlot = normalizeSlot(
+        (d.type_demande === 'RATTRAPAGE' ? d.creneau_horaire : d.origine_creneau) ?? ''
+      );
+      return targetDay === day && targetSlot === normalizeSlot(slot);
+    });
+
+  const handleCellKeyDown = (
+    e: React.KeyboardEvent<HTMLDivElement>,
+    dayIdx: number,
+    slotIdx: number,
+    day: string,
+    slot: string,
+    canAdd: boolean
+  ) => {
+    if (e.key === 'Enter' && canAdd && editable) {
+      e.preventDefault();
+      onCellAdd(day, slot);
+      return;
+    }
+    let nextDay = dayIdx;
+    let nextSlot = slotIdx;
+    if (e.key === 'ArrowRight') nextSlot = Math.min(slots.length - 1, slotIdx + 1);
+    else if (e.key === 'ArrowLeft') nextSlot = Math.max(0, slotIdx - 1);
+    else if (e.key === 'ArrowDown') nextDay = Math.min(WORKING_DAYS.length - 1, dayIdx + 1);
+    else if (e.key === 'ArrowUp') nextDay = Math.max(0, dayIdx - 1);
+    else return;
+
+    e.preventDefault();
+    const target = document.querySelector<HTMLElement>(
+      `[data-grid-cell="${WORKING_DAYS[nextDay]}|${slots[nextSlot]}"]`
+    );
+    target?.focus();
+  };
+
+  const renderSeanceChip = (s: SeanceItem) => {
+    const typeKey = (s.type ?? 'CM').toUpperCase() as 'CM' | 'TD' | 'TP';
+    const style = getTypeStyle(typeKey);
+    const isCm = typeKey === 'CM' || !s.groupe_id;
+    const typeLabel = labels.sessionTypes[typeKey] ?? s.type;
+    const groupLabel = !isCm ? (s.groupe_code ?? s.groupe_nom ?? '') : '';
+    const isDragging = draggingId === s.id;
+    const isSwapTarget = dropTargetCardId === s.id;
+    const sameSlotAsDragged = Boolean(
+      draggedSeance &&
+        (draggedSeance.jour_semaine ?? '').trim().toUpperCase() ===
+          (s.jour_semaine ?? '').trim().toUpperCase() &&
+        normalizeSlot(draggedSeance.creneau_horaire ?? '') ===
+          normalizeSlot(s.creneau_horaire ?? '')
+    );
+    const canSwapHere = Boolean(
+      editable && draggingId && draggingId !== s.id && !sameSlotAsDragged
+    );
+
+    return (
+      <div
+        key={s.id}
+        role="button"
+        tabIndex={0}
+        draggable={editable && mutatingId !== s.id}
+        onDragStart={(e) => {
+          if (!editable) return;
+          e.dataTransfer.effectAllowed = 'move';
+          e.dataTransfer.setData('text/plain', s.id);
+          setDraggingId(s.id);
+        }}
+        onDragEnd={() => {
+          setDraggingId(null);
+          setDropTargetCell(null);
+          setDropTargetCardId(null);
+        }}
+        onDragOver={(e) => {
+          if (!canSwapHere) return;
+          e.preventDefault();
+          e.stopPropagation();
+          e.dataTransfer.dropEffect = 'move';
+          if (dropTargetCardId !== s.id) setDropTargetCardId(s.id);
+          if (dropTargetCell !== null) setDropTargetCell(null);
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null) && dropTargetCardId === s.id) {
+            setDropTargetCardId(null);
+          }
+        }}
+        onDrop={(e) => {
+          if (!canSwapHere) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const sourceId = draggingId || e.dataTransfer.getData('text/plain');
+          setDraggingId(null);
+          setDropTargetCell(null);
+          setDropTargetCardId(null);
+          if (sourceId && sourceId !== s.id) {
+            onSwapSeances?.(sourceId, s.id);
+          }
+        }}
+        onClick={() => setExpanded({ kind: 'seance', item: s })}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            e.stopPropagation();
+            setExpanded({ kind: 'seance', item: s });
+          }
+        }}
+        className={`group relative flex flex-col justify-between rounded-xl border px-2.5 py-2 transition-all ${
+          isCm ? 'flex-1' : ''
+        } ${
+          editable ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
+        } ${
+          isDragging
+            ? 'scale-[0.98] opacity-40'
+            : isSwapTarget
+              ? 'scale-[1.02] border-[#0284C7] bg-[#EFF6FF] ring-2 ring-[#0284C7]/60 shadow-md'
+              : `${style.card} hover:-translate-y-0.5 hover:shadow-sm`
+        }`}
+      >
+        <div className="flex items-center justify-between gap-1.5">
+          <span className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-bold ${style.pill}`}>
+            {typeLabel}
+          </span>
+          {isSwapTarget ? (
+            <span className="inline-flex items-center gap-0.5 rounded-md bg-[#0284C7] px-1.5 py-0.5 text-[9px] font-bold text-white">
+              <ArrowLeftRight className="h-2.5 w-2.5" />
+              <span>{labels.swapHint}</span>
+            </span>
+          ) : (
+            groupLabel && (
+              <span className="truncate font-mono text-[10px] font-bold text-[#1D1D1F]">
+                {groupLabel}
+              </span>
+            )
+          )}
+          {s.statut === 'RATTRAPAGE' && s.date_seance && (
+            <span className="shrink-0 rounded-md bg-[#FEF3C7] px-1 py-0.5 font-mono text-[9px] font-bold text-[#92400E]">
+              {s.date_seance.slice(5)}
+            </span>
+          )}
+        </div>
+
+        <div className="mt-1.5 truncate text-xs font-bold text-[#1D1D1F]">
+          {s.module_nom ?? s.module_code}
+        </div>
+
+        <div className="mt-1 flex items-center justify-between gap-1.5 text-[10px] text-[#6E6E73]">
+          <span className="truncate">{s.enseignant_nom}</span>
+          <span className="shrink-0 font-mono font-semibold text-[#1D1D1F]">{s.salle_code}</span>
+        </div>
+      </div>
+    );
+  };
+
+  const renderPendingRattrapageCard = (d: DemandeRattrapageItem) => {
+    const busy = decidingRattrapageId === d.id;
+    const isReplacement = d.type_demande === 'REMPLACEMENT';
+    const targetLabel = d.groupe_code ?? labels.sectionWide;
+    const teacherLabel = d.enseignant_nom;
+    const roomLabel = d.salle_code ?? d.origine_salle ?? '';
+
+    return (
+      <div
+        key={`rat-${d.id}`}
+        role="button"
+        tabIndex={0}
+        onClick={() => setExpanded({ kind: 'rattrapage', item: d })}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            e.stopPropagation();
+            setExpanded({ kind: 'rattrapage', item: d });
+          }
+        }}
+        className="relative mt-3.5 cursor-pointer rounded-xl border border-dashed border-[#D97706]/70 bg-[#FFFBEB] px-2.5 py-2 pt-3 transition-all hover:-translate-y-0.5 hover:shadow-sm print:hidden"
+      >
+        {canDecideRattrapage && onDecideRattrapage && (
+          <div className="absolute -top-3.5 inset-x-0 z-10 flex justify-center">
+            <div className="inline-flex items-center gap-1 rounded-full border border-[#E5E5EA] bg-white px-1.5 py-0.5 shadow-md">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onDecideRattrapage(d.id, 'APPROUVEE');
+                }}
+                aria-label={labels.approve}
+                className="inline-flex items-center gap-0.5 rounded-full bg-[#00752E] px-2 py-0.5 text-[10px] font-semibold text-white transition-colors hover:bg-[#005C24] disabled:opacity-50"
+              >
+                <Check className="h-3 w-3" />
+                <span>{labels.approve}</span>
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onDecideRattrapage(d.id, 'REFUSEE');
+                }}
+                aria-label={labels.reject}
+                className="inline-flex items-center gap-0.5 rounded-full bg-[#FDECEB] px-2 py-0.5 text-[10px] font-semibold text-[#DC220B] transition-colors hover:bg-[#FAD2CF] disabled:opacity-50"
+              >
+                <X className="h-3 w-3" />
+                <span>{labels.reject}</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div className="flex items-center justify-between gap-1.5">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span className="shrink-0 rounded bg-[#D97706] px-1.5 py-0.5 font-mono text-[9px] font-bold text-white">
+              {isReplacement ? labels.typeRemplacement : labels.statuses.RATTRAPAGE}
+            </span>
+            <span className="truncate font-mono text-[11px] font-bold text-[#1D1D1F]">
+              {d.module_code ?? d.module_nom}
+            </span>
+          </div>
+          {d.date_proposee && (
+            <span className="shrink-0 font-mono text-[9px] font-semibold text-[#92400E]">
+              {d.date_proposee.slice(5)}
+            </span>
+          )}
+        </div>
+
+        <div className="mt-1 truncate text-[11px] font-medium text-[#78350F]">
+          {targetLabel}
+        </div>
+        <div className="mt-0.5 flex items-center justify-between gap-1 text-[10px] text-[#92400E]">
+          <span className="truncate">{teacherLabel}</span>
+          <span className="shrink-0 font-mono font-semibold text-[#78350F]">{roomLabel}</span>
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <>
+      {/* Mobile View (< 640px): Day Tabs, Zero Horizontal Scroll at 360px */}
+      <div className="space-y-3 sm:hidden print:hidden">
+        <div className="flex gap-1.5 overflow-x-auto pb-1">
+          {WORKING_DAYS.map((day) => {
+            const count =
+              seances.filter((s) => (s.jour_semaine ?? '').trim().toUpperCase() === day).length +
+              slots.reduce((acc, sl) => acc + getCellRattrapages(day, sl).length, 0);
+            const active = mobileDay === day;
+            return (
+              <button
+                key={day}
+                type="button"
+                onClick={() => setMobileDay(day)}
+                className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  active
+                    ? 'bg-[#1D1D1F] text-white'
+                    : 'bg-[#F5F5F7] text-[#6E6E73]'
+                }`}
+              >
+                {labels.days[day] ?? day}
+                {count > 0 ? ` (${count})` : ''}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="space-y-2">
+          {slots.map((slot) => {
+            const items = getCellSeances(mobileDay, slot);
+            const pendingItems = getCellRattrapages(mobileDay, slot);
+            const hasCm = items.some((s) => (s.type ?? '').toUpperCase() === 'CM' || !s.groupe_id);
+            if (!editable && items.length === 0 && pendingItems.length === 0) return null;
+
+            return (
+              <div
+                key={slot}
+                className="rounded-2xl border border-[#E5E5EA] bg-[#FBFBFD] p-3"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-mono text-xs font-bold text-[#1D1D1F]">{slot}</span>
+                  {editable && !hasCm && (
+                    <button
+                      type="button"
+                      onClick={() => onCellAdd(mobileDay, slot)}
+                      className="inline-flex items-center gap-1 rounded-full bg-[#EAF6EE] px-2.5 py-1 text-[11px] font-semibold text-[#00752E]"
+                    >
+                      <Plus className="h-3 w-3" />
+                      <span>{labels.emptyCellAdd}</span>
+                    </button>
+                  )}
+                </div>
+                {(items.length > 0 || pendingItems.length > 0) && (
+                  <div className="mt-2 space-y-2">
+                    {items.map(renderSeanceChip)}
+                    {pendingItems.map(renderPendingRattrapageCard)}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Desktop & Print Matrix (Rows: Saturday -> Thursday, Columns: Time Slots) */}
+      <div className="hidden overflow-x-auto rounded-3xl border border-[#E5E5EA] bg-white sm:block print:block print:overflow-visible print:rounded-xl">
+        <table className="w-full border-collapse text-start">
+          <thead>
+            <tr className="border-b border-[#E5E5EA] bg-[#FBFBFD]">
+              <th className="w-28 px-3 py-3 text-start text-xs font-bold text-[#6E6E73]">
+                {labels.colDay}
+              </th>
+              {slots.map((slot) => (
+                <th
+                  key={slot}
+                  className="min-w-[140px] border-s border-[#F0F0F5] px-2.5 py-3 text-center font-mono text-[11px] font-bold text-[#1D1D1F] print:min-w-0"
+                >
+                  {slot}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-[#F0F0F5]">
+            {WORKING_DAYS.map((day, dayIdx) => (
+              <tr key={day} className="align-top">
+                <th className="bg-[#FBFBFD] px-3 py-3 text-start text-xs font-bold text-[#1D1D1F]">
+                  {labels.days[day] ?? day}
+                </th>
+                {slots.map((slot, slotIdx) => {
+                  const items = getCellSeances(day, slot);
+                  const pendingItems = getCellRattrapages(day, slot);
+                  const hasCm = items.some(
+                    (s) => (s.type ?? '').toUpperCase() === 'CM' || !s.groupe_id
+                  );
+                  const canAdd = editable && !hasCm;
+                  const cellKey = `${day}|${slot}`;
+                  const isCellDropActive = dropTargetCell === cellKey && !dropTargetCardId;
+
+                  return (
+                    <td
+                      key={cellKey}
+                      className="h-px border-s border-[#F0F0F5] p-1.5 align-top"
+                    >
+                      <div
+                        data-grid-cell={cellKey}
+                        tabIndex={0}
+                        onDragOver={(e) => {
+                          if (!editable || !draggingId) return;
+                          e.preventDefault();
+                          e.dataTransfer.dropEffect = 'move';
+                          if (dropTargetCell !== cellKey) setDropTargetCell(cellKey);
+                        }}
+                        onDragLeave={(e) => {
+                          if (
+                            !e.currentTarget.contains(e.relatedTarget as Node | null) &&
+                            dropTargetCell === cellKey
+                          ) {
+                            setDropTargetCell(null);
+                          }
+                        }}
+                        onDrop={(e) => {
+                          if (!editable) return;
+                          e.preventDefault();
+                          const sourceId = draggingId || e.dataTransfer.getData('text/plain');
+                          setDraggingId(null);
+                          setDropTargetCell(null);
+                          setDropTargetCardId(null);
+                          if (!sourceId) return;
+                          const source = seances.find((x) => x.id === sourceId);
+                          if (!source) return;
+                          if (
+                            (source.jour_semaine ?? '').trim().toUpperCase() === day &&
+                            normalizeSlot(source.creneau_horaire ?? '') === normalizeSlot(slot)
+                          ) {
+                            return;
+                          }
+                          onMoveSeance?.(sourceId, day, slot);
+                        }}
+                        onKeyDown={(e) =>
+                          handleCellKeyDown(e, dayIdx, slotIdx, day, slot, canAdd)
+                        }
+                        className={`group/cell flex h-full min-h-[84px] flex-col justify-between gap-1.5 rounded-2xl p-1 outline-none transition-colors focus:ring-2 focus:ring-[#00752E]/40 ${
+                          isCellDropActive
+                            ? 'bg-[#EAF6EE]/70 ring-2 ring-dashed ring-[#00752E]/60'
+                            : ''
+                        }`}
+                      >
+                        {(items.length > 0 || pendingItems.length > 0) && (
+                          <div className={`flex flex-col gap-1.5 ${hasCm ? 'flex-1' : ''}`}>
+                            {items.map(renderSeanceChip)}
+                            {pendingItems.map(renderPendingRattrapageCard)}
+                          </div>
+                        )}
+
+                        {canAdd && (
+                          <button
+                            type="button"
+                            onClick={() => onCellAdd(day, slot)}
+                            className={`flex w-full items-center justify-center gap-1 rounded-xl border border-dashed py-1.5 text-[11px] font-semibold transition-all print:hidden ${
+                              items.length === 0 && pendingItems.length === 0
+                                ? 'min-h-[72px] border-[#E5E5EA] text-[#8E8E93] opacity-60 hover:border-[#00752E] hover:bg-[#EAF6EE]/40 hover:text-[#00752E] hover:opacity-100'
+                                : 'border-[#E5E5EA] text-[#6E6E73] opacity-0 group-hover/cell:opacity-100 hover:border-[#00752E] hover:text-[#00752E]'
+                            }`}
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                            {items.length === 0 && pendingItems.length === 0 && (
+                              <span>{labels.emptyCellAdd}</span>
+                            )}
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {/* Floating Expanded Detail Card */}
+      <AnimatePresence>
+        {expanded && expanded.kind === 'seance' && (
+          <SeanceDetailModal
+            key={expanded.item.id}
+            seance={expanded.item}
+            edt={edt}
+            meta={meta}
+            labels={labels}
+            editable={editable}
+            isTeacher={isTeacher}
+            mutating={mutatingId === expanded.item.id}
+            onClose={() => setExpanded(null)}
+            onCancelSeance={onCancelSeance}
+            onRequestRattrapage={onRequestRattrapage}
+            onUpdated={(updated, warning) => {
+              setExpanded({ kind: 'seance', item: updated });
+              onSeanceUpdated?.(updated, warning);
+            }}
+            onError={(err) => onError?.(err)}
+          />
+        )}
+        {expanded && expanded.kind === 'rattrapage' && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            onClick={() => setExpanded(null)}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/25 p-4 backdrop-blur-[3px] print:hidden"
+            role="dialog"
+            aria-modal="true"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.94, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 6 }}
+              transition={{ type: 'spring', stiffness: 360, damping: 28 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md overflow-hidden rounded-3xl border border-[#D97706]/40 bg-white p-5 shadow-2xl"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0 space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="rounded-md bg-[#D97706] px-2 py-0.5 font-mono text-[11px] font-bold text-white">
+                      {expanded.item.type_demande === 'REMPLACEMENT'
+                        ? labels.typeRemplacement
+                        : labels.statuses.RATTRAPAGE}
+                    </span>
+                    <StatusBadge variant="orange">
+                      {labels.statuses[expanded.item.statut] ?? expanded.item.statut}
+                    </StatusBadge>
+                    <span className="font-mono text-xs font-bold text-[#1D1D1F]">
+                      {expanded.item.module_code}
+                    </span>
+                  </div>
+                  <h3 className="text-base font-bold text-[#1D1D1F]">
+                    {expanded.item.module_nom ?? expanded.item.module_code}
+                  </h3>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setExpanded(null)}
+                  aria-label={labels.close}
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#F5F5F7] text-[#6E6E73] hover:text-[#1D1D1F]"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="mt-4 grid grid-cols-2 gap-2.5">
+                <div className="rounded-2xl bg-[#FFFBEB] px-3.5 py-2.5">
+                  <div className="text-[10px] font-medium text-[#92400E]">{labels.colDay}</div>
+                  <div className="mt-0.5 text-xs font-bold text-[#1D1D1F]">
+                    {labels.days[
+                      (expanded.item.type_demande === 'RATTRAPAGE'
+                        ? expanded.item.jour_semaine
+                        : expanded.item.origine_jour) ?? ''
+                    ] ??
+                      expanded.item.jour_semaine ??
+                      expanded.item.origine_jour}
+                  </div>
+                  {expanded.item.date_proposee && (
+                    <div className="mt-0.5 font-mono text-[10px] text-[#92400E]">
+                      {expanded.item.date_proposee}
+                    </div>
+                  )}
+                </div>
+
+                <div className="rounded-2xl bg-[#FFFBEB] px-3.5 py-2.5">
+                  <div className="text-[10px] font-medium text-[#92400E]">{labels.colTime}</div>
+                  <div className="mt-0.5 font-mono text-xs font-bold text-[#1D1D1F]">
+                    {expanded.item.creneau_horaire ?? expanded.item.origine_creneau}
+                  </div>
+                </div>
+
+                <div className="rounded-2xl bg-[#FBFBFD] px-3.5 py-2.5">
+                  <div className="text-[10px] font-medium text-[#8E8E93]">{labels.colTeacher}</div>
+                  <div className="mt-0.5 text-xs font-bold text-[#1D1D1F]">
+                    {expanded.item.enseignant_nom}
+                  </div>
+                  {expanded.item.remplacant_nom && (
+                    <div className="mt-0.5 text-[10px] text-[#00752E]">
+                      → {expanded.item.remplacant_nom}
+                    </div>
+                  )}
+                </div>
+
+                <div className="rounded-2xl bg-[#FBFBFD] px-3.5 py-2.5">
+                  <div className="text-[10px] font-medium text-[#8E8E93]">{labels.colRoom}</div>
+                  <div className="mt-0.5 font-mono text-xs font-bold text-[#1D1D1F]">
+                    {expanded.item.salle_code ?? expanded.item.origine_salle}
+                  </div>
+                  <div className="mt-0.5 text-[10px] text-[#6E6E73]">
+                    {expanded.item.groupe_code ?? labels.sectionWide}
+                  </div>
+                </div>
+
+                <div className="col-span-2 rounded-2xl bg-[#FBFBFD] px-3.5 py-2.5">
+                  <div className="text-[10px] font-medium text-[#8E8E93]">
+                    {labels.motifAbsenceLabel}
+                  </div>
+                  <div className="mt-0.5 text-xs font-medium text-[#1D1D1F]">
+                    {expanded.item.motif_absence}
+                  </div>
+                </div>
+              </div>
+
+              {expanded.item.timeline.length > 0 && (
+                <div className="mt-3 flex flex-wrap items-center gap-2 rounded-2xl bg-[#FBFBFD] px-3.5 py-2">
+                  {expanded.item.timeline.map((step, idx) => (
+                    <span
+                      key={step.step}
+                      className={`inline-flex items-center gap-1 text-[10px] font-medium ${
+                        step.status === 'completed'
+                          ? 'text-[#00752E]'
+                          : step.status === 'rejected'
+                            ? 'text-[#DC220B]'
+                            : 'text-[#D97706]'
+                      }`}
+                    >
+                      {idx > 0 && <span className="text-[#D1D5DB]">→</span>}
+                      <span>{step.label}</span>
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {canDecideRattrapage && onDecideRattrapage && (
+                <div className="mt-4 flex justify-end gap-2 border-t border-[#F0F0F5] pt-3">
+                  <button
+                    type="button"
+                    disabled={decidingRattrapageId === expanded.item.id}
+                    onClick={() => {
+                      const id = expanded.item.id;
+                      setExpanded(null);
+                      onDecideRattrapage(id, 'REFUSEE');
+                    }}
+                    className="inline-flex items-center gap-1 rounded-full bg-[#FDECEB] px-4 py-1.5 text-xs font-semibold text-[#DC220B] hover:bg-[#FAD2CF]"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    <span>{labels.reject}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={decidingRattrapageId === expanded.item.id}
+                    onClick={() => {
+                      const id = expanded.item.id;
+                      setExpanded(null);
+                      onDecideRattrapage(id, 'APPROUVEE');
+                    }}
+                    className="inline-flex items-center gap-1 rounded-full bg-[#00752E] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#005C24]"
+                  >
+                    <Check className="h-3.5 w-3.5" />
+                    <span>{labels.approve}</span>
+                  </button>
+                </div>
+              )}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </>
+  );
+}

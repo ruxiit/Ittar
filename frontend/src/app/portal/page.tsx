@@ -1,0 +1,349 @@
+'use client';
+
+import React, { Suspense, useCallback, useEffect, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { AlertTriangle, Loader2, Menu, ShieldAlert } from 'lucide-react';
+import { useLanguage } from '@/i18n/LanguageProvider';
+import type { DemoPreset, PortalTabId } from '@/i18n/dictionaries';
+import { StatusBadge } from '@/components/ui/StatusBadge';
+import { LanguageSwitcher } from '@/components/ui/LanguageSwitcher';
+import { NotificationBell } from '@/components/ui/NotificationBell';
+import { IttarLogo } from '@/components/brand/IttarLogo';
+import {
+  DemoControlBar,
+  switchDemoPresetApi,
+  type ChaosState,
+  type DemoUser,
+} from '@/components/ui/DemoControlBar';
+import {
+  logoutSession,
+  roleToDemoPreset,
+  verifyCurrentSession,
+  type AuthSessionUser,
+} from '@/lib/auth';
+import {
+  ROLE_ALLOWED_TABS,
+  ROLE_SIDEBAR_CONFIG,
+  RoleSidebar,
+} from '@/components/portal/RoleSidebar';
+import { M1TimetablePanel } from '@/components/portal/M1TimetablePanel';
+import { M2AttendancePanel } from '@/components/portal/M2AttendancePanel';
+import { M3ResourcesPanel } from '@/components/portal/M3ResourcesPanel';
+import { ProgresReadOnlyPanel } from '@/components/portal/ProgresReadOnlyPanel';
+import { W3ExclusionsAuditPanel } from '@/components/portal/W3ExclusionsAuditPanel';
+
+const VALID_PRESETS: DemoPreset[] = ['N1', 'A2', 'A1_G1', 'A1_G2', 'N2'];
+
+function isValidPreset(value: string | null): value is DemoPreset {
+  return Boolean(value && VALID_PRESETS.includes(value as DemoPreset));
+}
+
+function demoUserToAuthUser(demoUser: DemoUser): AuthSessionUser {
+  return {
+    id: demoUser.id,
+    email: demoUser.email ?? '',
+    nom_complet: demoUser.nom_complet || demoUser.name,
+    role: demoUser.backendRole,
+    matricule: demoUser.matricule ?? null,
+    departement_id: demoUser.departement_id ?? null,
+    group_ids: demoUser.group_ids ?? [],
+  };
+}
+
+function PortalWorkspace() {
+  const { t, lang, dir } = useLanguage();
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const roleParam = searchParams.get('role');
+  const tabParam = searchParams.get('tab') as PortalTabId | null;
+
+  const [authUser, setAuthUser] = useState<AuthSessionUser | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [selectedTab, setSelectedTab] = useState<PortalTabId>('timetable');
+  const [notifRefreshTick, setNotifRefreshTick] = useState(0);
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [chaos, setChaos] = useState<ChaosState>({
+    r13Offline: false,
+    progresOffline: false,
+  });
+
+  // Enforce real JWT verification on mount (or handle explicit ?role= preset shortcut)
+  useEffect(() => {
+    let cancelled = false;
+
+    async function initAuth() {
+      if (isValidPreset(roleParam)) {
+        const roleMeta = t.portal.roles[roleParam];
+        const { user } = await switchDemoPresetApi(roleParam, roleMeta);
+        if (cancelled) return;
+        const normalized = demoUserToAuthUser(user);
+        setAuthUser(normalized);
+        const allowed = ROLE_ALLOWED_TABS[normalized.role];
+        setSelectedTab(tabParam && allowed.includes(tabParam) ? tabParam : allowed[0]);
+        setAuthReady(true);
+        return;
+      }
+
+      const verified = await verifyCurrentSession();
+      if (cancelled) return;
+
+      if (!verified) {
+        router.replace('/login?next=/portal');
+        return;
+      }
+
+      setAuthUser(verified);
+      const allowed = ROLE_ALLOWED_TABS[verified.role];
+      setSelectedTab(tabParam && allowed.includes(tabParam) ? tabParam : allowed[0]);
+      setAuthReady(true);
+    }
+
+    void initAuth();
+    return () => {
+      cancelled = true;
+    };
+    // Run on initial mount and if ?role= changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [roleParam]);
+
+  const handleUserChange = useCallback((nextUser: DemoUser) => {
+    const normalized = demoUserToAuthUser(nextUser);
+    setAuthUser(normalized);
+    const nextAllowed = ROLE_ALLOWED_TABS[normalized.role];
+    setSelectedTab((prev) => (nextAllowed.includes(prev) ? prev : nextAllowed[0]));
+  }, []);
+
+  const handleChaosChange = useCallback((nextChaos: ChaosState) => {
+    setChaos(nextChaos);
+  }, []);
+
+  const handleDataChanged = useCallback(() => {
+    setNotifRefreshTick((n) => n + 1);
+  }, []);
+
+  const handleLogout = useCallback(() => {
+    logoutSession();
+    setMobileDrawerOpen(false);
+    router.replace('/login');
+  }, [router]);
+
+  if (!authReady || !authUser) {
+    return (
+      <div
+        dir={dir}
+        className="flex min-h-screen flex-col items-center justify-center bg-[#FBFBFD] px-4 text-center"
+      >
+        <Loader2 className="h-7 w-7 animate-spin text-[#00752E]" />
+        <p className="mt-3 text-sm font-medium text-[#6E6E73]">
+          {lang === 'ar'
+            ? 'جارٍ التحقق من الجلسة...'
+            : lang === 'fr'
+              ? 'Vérification de la session...'
+              : 'Verifying session...'}
+        </p>
+      </div>
+    );
+  }
+
+  const allowedTabs = ROLE_ALLOWED_TABS[authUser.role];
+  const activeTab = allowedTabs.includes(selectedTab) ? selectedTab : allowedTabs[0];
+  const activePreset = roleToDemoPreset(authUser);
+  const roleTheme = ROLE_SIDEBAR_CONFIG[authUser.role];
+  const activeSectionMeta = roleTheme.items[activeTab];
+
+  return (
+    <div dir={dir} className="flex min-h-screen bg-[#FBFBFD] text-[#1D1D1F]">
+      {/* Role-Tailored Sidebar (Desktop Sticky + Mobile Drawer) */}
+      <RoleSidebar
+        user={authUser}
+        activeTab={activeTab}
+        onSelectTab={setSelectedTab}
+        onLogout={handleLogout}
+        mobileOpen={mobileDrawerOpen}
+        onCloseMobile={() => setMobileDrawerOpen(false)}
+      />
+
+      {/* Main Content Area */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* Compact Mobile Top Bar */}
+        <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-2 border-b border-[#E5E5EA] bg-white/90 px-3 backdrop-blur-xl lg:hidden print:hidden">
+          <div className="flex min-w-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setMobileDrawerOpen(true)}
+              aria-label="Open navigation menu"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#E5E5EA] bg-[#F5F5F7] text-[#1D1D1F]"
+            >
+              <Menu className="h-4 w-4" />
+            </button>
+            <IttarLogo variant="lockup" size="sm" />
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2">
+            <span className={`rounded-full px-2.5 py-0.5 font-mono text-[10px] font-bold ${roleTheme.badgeBg}`}>
+              {roleTheme.shortCode}
+            </span>
+            <NotificationBell
+              lang={lang}
+              userId={authUser.id}
+              allowedTabs={allowedTabs}
+              onNavigateTab={setSelectedTab}
+              refreshSignal={notifRefreshTick}
+            />
+            <LanguageSwitcher compact />
+          </div>
+        </header>
+
+        <main className="mx-auto w-full max-w-6xl flex-1 space-y-5 px-3 py-5 pb-20 sm:px-6 sm:py-7 print:max-w-none print:space-y-0 print:p-0">
+          {/* Mode Dégradé Banner (R13 Chaos ON) */}
+          {chaos.r13Offline && (
+            <div
+              role="status"
+              className="flex items-start gap-3 rounded-2xl border border-[#D97706]/35 bg-[#FEF3C7] p-4 text-[#92400E] print:hidden"
+            >
+              <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-[#D97706]" />
+              <div className="min-w-0 flex-1">
+                <div className="text-sm font-bold text-[#78350F]">
+                  {t.portal.degradedBannerTitle}
+                </div>
+                <p className="mt-1 text-xs leading-relaxed text-[#92400E] sm:text-sm">
+                  {t.portal.degradedBannerDesc}
+                </p>
+              </div>
+              <StatusBadge variant="orange" mono>
+                Mode Dégradé
+              </StatusBadge>
+            </div>
+          )}
+
+          {/* PROGRES Offline Banner (PROGRES Chaos ON) */}
+          {chaos.progresOffline && (
+            <div
+              role="status"
+              className="flex items-start gap-3 rounded-2xl border border-[#DC220B]/30 bg-[#FDECEB] p-4 text-[#AC1300] print:hidden"
+            >
+              <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-[#DC220B]" />
+              <div className="min-w-0 flex-1">
+                <div className="text-sm font-bold">{t.portal.progresOfflineTitle}</div>
+                <p className="mt-1 text-xs leading-relaxed sm:text-sm">
+                  {t.portal.progresOfflineDesc}
+                </p>
+              </div>
+              <StatusBadge variant="red" mono>
+                PROGRES 503
+              </StatusBadge>
+            </div>
+          )}
+
+          {/* Clean Workspace Context Header */}
+          <section className="flex flex-col justify-between gap-3 rounded-3xl border border-[#E5E5EA] bg-white p-4 shadow-2xs sm:flex-row sm:items-center sm:p-5 print:hidden">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <StatusBadge variant="green" pulse>
+                  {t.portal.activeSessionBadge}
+                </StatusBadge>
+                <span className={`rounded-full px-2.5 py-0.5 font-mono text-[10px] font-bold ${roleTheme.softBg} ${roleTheme.accentText}`}>
+                  {roleTheme.title[lang]}
+                </span>
+                {authUser.matricule && (
+                  <span className="font-mono text-[11px] text-[#6E6E73]">
+                    {authUser.matricule}
+                  </span>
+                )}
+              </div>
+              <h1 className="mt-2 text-lg font-bold tracking-tight text-[#1D1D1F] sm:text-xl">
+                {activeSectionMeta?.label[lang] ?? t.portal.tabs[activeTab]}
+              </h1>
+              <p className="mt-0.5 text-xs text-[#6E6E73] sm:text-sm">
+                {activeSectionMeta?.desc[lang] ?? roleTheme.scopeSubtitle[lang]}
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2.5">
+              <NotificationBell
+                lang={lang}
+                userId={authUser.id}
+                allowedTabs={allowedTabs}
+                onNavigateTab={setSelectedTab}
+                refreshSignal={notifRefreshTick}
+              />
+              <div className="shrink-0 rounded-2xl bg-[#F5F5F7] px-3.5 py-2.5 text-xs">
+                <div className="font-semibold text-[#1D1D1F]">{authUser.nom_complet}</div>
+                <div className="mt-0.5 font-mono text-[11px] text-[#6E6E73]">
+                  {t.brand.university}
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* Active Module Panel */}
+          <div key={`${authUser.id}-${authUser.role}-${activeTab}`}>
+            {activeTab === 'timetable' && (
+              <M1TimetablePanel
+                userRole={authUser.role}
+                userId={authUser.id}
+                userGroupIds={authUser.group_ids}
+                r13Offline={chaos.r13Offline}
+                onDataChanged={handleDataChanged}
+              />
+            )}
+
+            {activeTab === 'attendance' && (
+              <M2AttendancePanel
+                userRole={authUser.role}
+                userId={authUser.id}
+                onDataChanged={handleDataChanged}
+              />
+            )}
+
+            {activeTab === 'resources' && (
+              <M3ResourcesPanel
+                userId={authUser.id}
+                userRole={authUser.role}
+              />
+            )}
+
+            {activeTab === 'progres' && (
+              <ProgresReadOnlyPanel
+                userId={authUser.id}
+                userRole={authUser.role}
+                progresOffline={chaos.progresOffline}
+                refreshSignal={notifRefreshTick}
+              />
+            )}
+
+            {activeTab === 'audit' && (
+              <W3ExclusionsAuditPanel
+                userId={authUser.id}
+                userRole={authUser.role}
+                onDataChanged={handleDataChanged}
+              />
+            )}
+          </div>
+        </main>
+
+        {/* Floating Demo Switcher Bar (Sticky bottom inside content column, Hidden in Print) */}
+        <DemoControlBar
+          activePreset={activePreset}
+          chaos={chaos}
+          onUserChange={handleUserChange}
+          onChaosChange={handleChaosChange}
+        />
+      </div>
+    </div>
+  );
+}
+
+export default function PortalPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex min-h-screen items-center justify-center bg-[#FBFBFD] text-sm text-[#6E6E73]">
+          …
+        </div>
+      }
+    >
+      <PortalWorkspace />
+    </Suspense>
+  );
+}
