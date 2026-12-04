@@ -8,11 +8,13 @@ import {
 import store from '../data/store.js';
 import type {
   EmploiDuTemps,
+  GradeEnseignant,
   Groupe,
   Module as CourseModule,
   ModuleEnseignant,
   Salle,
   Seance,
+  SeanceOccurrence,
   Section,
   Utilisateur,
 } from '../types/domain.js';
@@ -64,6 +66,132 @@ export interface ResolutionProposal {
   salle_code: string;
   label: string;
   preferredByTeacher: boolean;
+}
+
+export type TeacherRankKey = GradeEnseignant;
+
+export interface TeacherRankRule {
+  code: TeacherRankKey;
+  labelFr: string;
+  labelAr: string;
+  labelEn: string;
+  allowedTypes: Array<'CM' | 'TD' | 'TP'>;
+  allowCmByException: boolean;
+}
+
+export const TEACHER_RANK_RULES: Record<TeacherRankKey, TeacherRankRule> = {
+  PR: {
+    code: 'PR',
+    labelFr: 'Professeur',
+    labelAr: 'أستاذ التعليم العالي',
+    labelEn: 'Professor',
+    allowedTypes: ['CM', 'TD', 'TP'],
+    allowCmByException: false,
+  },
+  MCA: {
+    code: 'MCA',
+    labelFr: 'Maître de Conférences A',
+    labelAr: 'أستاذ محاضر أ',
+    labelEn: 'Associate Professor A',
+    allowedTypes: ['CM', 'TD', 'TP'],
+    allowCmByException: false,
+  },
+  MCB: {
+    code: 'MCB',
+    labelFr: 'Maître de Conférences B',
+    labelAr: 'أستاذ محاضر ب',
+    labelEn: 'Associate Professor B',
+    allowedTypes: ['CM', 'TD', 'TP'],
+    allowCmByException: false,
+  },
+  MAA: {
+    code: 'MAA',
+    labelFr: 'Maître-Assistant A',
+    labelAr: 'أستاذ مساعد أ',
+    labelEn: 'Assistant Professor A',
+    allowedTypes: ['TD', 'TP'],
+    allowCmByException: true,
+  },
+  MAB: {
+    code: 'MAB',
+    labelFr: 'Maître-Assistant B',
+    labelAr: 'أستاذ مساعد ب',
+    labelEn: 'Assistant Professor B',
+    allowedTypes: ['TD', 'TP'],
+    allowCmByException: false,
+  },
+  VACATAIRE: {
+    code: 'VACATAIRE',
+    labelFr: 'Enseignant Vacataire',
+    labelAr: 'أستاذ متعاقد',
+    labelEn: 'Contract Lecturer',
+    allowedTypes: ['TD', 'TP'],
+    allowCmByException: false,
+  },
+};
+
+export function resolveTeacherRank(teacher: Utilisateur): TeacherRankKey {
+  const raw = (teacher.grade ?? '').trim().toUpperCase();
+  if (raw === 'PR' || raw === 'PROFESSEUR') return 'PR';
+  if (raw === 'MCA') return 'MCA';
+  if (raw === 'MCB') return 'MCB';
+  if (raw === 'MAA') return 'MAA';
+  if (raw === 'MAB') return 'MAB';
+  if (raw === 'VACATAIRE' || teacher.statut_enseignant === 'VACATAIRE') return 'VACATAIRE';
+  return 'MCB';
+}
+
+export function canTeacherTeachSeanceType(
+  teacher: Utilisateur,
+  seanceType: 'CM' | 'TD' | 'TP' | 'EMD',
+  moduleLink?: ModuleEnseignant | null
+): { ok: boolean; reason: string | null; isException?: boolean } {
+  if (seanceType === 'EMD') {
+    return { ok: true, reason: null };
+  }
+  const rank = resolveTeacherRank(teacher);
+  const rule = TEACHER_RANK_RULES[rank];
+
+  if (seanceType === 'CM') {
+    const allowedByRank = rule.allowedTypes.includes('CM');
+    const allowedByException =
+      rule.allowCmByException && Boolean(teacher.peut_assurer_cm_exception);
+    if (!allowedByRank && !allowedByException) {
+      return {
+        ok: false,
+        reason: `${teacher.nom_complet} (${rule.labelFr}) ne peut assurer que des séances TD/TP (CM réservé aux PR/MCA/MCB ou MAA avec dérogation).`,
+      };
+    }
+    if (moduleLink && moduleLink.peut_cm === false) {
+      return {
+        ok: false,
+        reason: `${teacher.nom_complet} n'est pas habilité(e) pour les CM sur ce module.`,
+      };
+    }
+    return { ok: true, reason: null, isException: allowedByException && !allowedByRank };
+  }
+
+  if (!rule.allowedTypes.includes(seanceType)) {
+    return {
+      ok: false,
+      reason: `${teacher.nom_complet} (${rule.labelFr}) n'est pas autorisé(e) à assurer des séances ${seanceType}.`,
+    };
+  }
+  if (moduleLink) {
+    if (seanceType === 'TD' && moduleLink.peut_td === false) {
+      return {
+        ok: false,
+        reason: `${teacher.nom_complet} n'est pas habilité(e) pour les TD sur ce module.`,
+      };
+    }
+    if (seanceType === 'TP' && moduleLink.peut_tp === false) {
+      return {
+        ok: false,
+        reason: `${teacher.nom_complet} n'est pas habilité(e) pour les TP sur ce module.`,
+      };
+    }
+  }
+  return { ok: true, reason: null };
 }
 
 export interface EngineMaps {
@@ -135,6 +263,7 @@ export function detectConflicts(
 
   for (const existing of seances) {
     if (existing.statut === 'ANNULEE' || existing.archivee) continue;
+    if (existing.est_ponctuelle) continue;
     if (excludedIds.has(existing.id)) continue;
 
     const existingEdtId = getSeanceEdtId(existing);
@@ -223,6 +352,106 @@ export function detectConflicts(
   }
 
   return conflicts;
+}
+
+export interface OccurrenceConflictCandidate extends ConflictCandidate {
+  date_seance: string;
+  excludeOccurrenceId?: string;
+  excludeSeanceId?: string;
+}
+
+/**
+ * Resolves the effective active sessions for a specific calendar date (YYYY-MM-DD),
+ * merging seance_occurrences overrides/cancellations/additions with recurring templates.
+ */
+export function buildEffectiveSeancesForDate(
+  seances: Seance[],
+  occurrences: SeanceOccurrence[],
+  dateSeance: string,
+  maps: EngineMaps,
+  options?: { excludeOccurrenceId?: string; excludeSeanceId?: string }
+): Seance[] {
+  const targetDate = dateSeance.slice(0, 10);
+  const seanceById = new Map(seances.map((s) => [s.id, s]));
+  const handledSeanceIds = new Set<string>();
+  const effectiveForDate: Seance[] = [];
+
+  for (const occ of occurrences) {
+    if (occ.date_seance.slice(0, 10) !== targetDate) continue;
+    handledSeanceIds.add(occ.seance_id);
+    if (options?.excludeOccurrenceId && occ.id === options.excludeOccurrenceId) continue;
+    if (occ.statut === 'ANNULEE') continue;
+
+    const parent = seanceById.get(occ.seance_id);
+    if (parent && parent.archivee) continue;
+    if (options?.excludeSeanceId && occ.seance_id === options.excludeSeanceId) continue;
+
+    const edtId = occ.emploi_du_temps_id ?? (parent ? getSeanceEdtId(parent) : undefined) ?? '';
+    effectiveForDate.push({
+      id: occ.seance_id,
+      emploi_id: edtId,
+      emploi_du_temps_id: edtId,
+      section_id: occ.section_id ?? parent?.section_id ?? '',
+      module_id: occ.module_id ?? parent?.module_id ?? '',
+      groupe_id: occ.groupe_id !== undefined ? occ.groupe_id : (parent?.groupe_id ?? null),
+      enseignant_id: occ.enseignant_id || parent?.enseignant_id || '',
+      salle_code: occ.salle_code || parent?.salle_code || '',
+      type: ((occ.type ?? parent?.type ?? 'CM') as Seance['type']),
+      jour_semaine: occ.jour_semaine,
+      creneau_horaire: occ.creneau_horaire,
+      heure_debut: occ.heure_debut ?? parent?.heure_debut,
+      heure_fin: occ.heure_fin ?? parent?.heure_fin,
+      date_seance: targetDate,
+      statut: occ.statut === 'RATTRAPAGE' ? 'RATTRAPAGE' : 'PUBLIEE',
+      archivee: false,
+      est_ponctuelle: false,
+    });
+  }
+
+  for (const s of seances) {
+    if (s.statut === 'ANNULEE' || s.archivee) continue;
+    if (handledSeanceIds.has(s.id)) continue;
+    if (options?.excludeSeanceId && s.id === options.excludeSeanceId) continue;
+
+    if (s.est_ponctuelle || s.statut === 'RATTRAPAGE') {
+      if (s.date_seance && s.date_seance.slice(0, 10) !== targetDate) continue;
+      effectiveForDate.push({ ...s, est_ponctuelle: false });
+      continue;
+    }
+
+    const sEdtId = getSeanceEdtId(s);
+    const sEdt = sEdtId ? maps.edts.get(sEdtId) : undefined;
+    if (sEdt?.date_debut && targetDate < sEdt.date_debut.slice(0, 10)) continue;
+    if (sEdt?.date_fin && targetDate > sEdt.date_fin.slice(0, 10)) continue;
+
+    effectiveForDate.push(s);
+  }
+
+  return effectiveForDate;
+}
+
+/**
+ * Date-aware conflict detection for a specific calendar date (YYYY-MM-DD):
+ * - Merges seance_occurrences for `date_seance` (overrides, cancellations, punctual additions, rattrapages)
+ * - Falls back to recurring seances whose weekday matches and are not overridden/cancelled on `date_seance`
+ */
+export function detectOccurrenceConflicts(
+  seances: Seance[],
+  occurrences: SeanceOccurrence[],
+  candidate: OccurrenceConflictCandidate,
+  maps: EngineMaps
+): DetailedConflict[] {
+  const effectiveForDate = buildEffectiveSeancesForDate(
+    seances,
+    occurrences,
+    candidate.date_seance,
+    maps,
+    {
+      excludeOccurrenceId: candidate.excludeOccurrenceId,
+      excludeSeanceId: candidate.excludeSeanceId,
+    }
+  );
+  return detectConflicts(effectiveForDate, candidate, maps);
 }
 
 export function isRoomCompatibleWithSeanceType(
@@ -316,6 +545,11 @@ export interface SlotAvailabilityResult {
     id: string;
     nom_complet: string;
     departement_id: string | null;
+    grade: TeacherRankKey;
+    grade_label_fr: string;
+    grade_label_ar: string;
+    statut_enseignant: 'PERMANENT' | 'VACATAIRE';
+    peut_assurer_cm_exception: boolean;
     busy: boolean;
     busyReason: string | null;
   }>;
@@ -423,28 +657,36 @@ export function computeSlotAvailability(params: {
 
   // Teachers qualified for moduleId (specialty + department + module_enseignants)
   const targetModule = moduleId ? maps.modules.get(moduleId) : undefined;
-  const qualifiedSet = moduleId
-    ? new Set(
-        moduleEnseignantsList
-          .filter((me) => me.module_id === moduleId)
-          .map((me) => me.enseignant_id)
-      )
+  const qualifiedLinks = moduleId
+    ? moduleEnseignantsList.filter((me) => me.module_id === moduleId)
+    : [];
+  const qualifiedMap = moduleId
+    ? new Map(qualifiedLinks.map((me) => [me.enseignant_id, me]))
     : null;
 
   const candidateTeachers = utilisateursList.filter((u) => {
     if (u.role !== 'A2_ENSEIGNANT') return false;
-    if (qualifiedSet && !qualifiedSet.has(u.id)) return false;
+    const modLink = qualifiedMap ? qualifiedMap.get(u.id) : null;
+    if (qualifiedMap && !modLink) return false;
     if (targetModule && !isTeacherCompatibleWithModule(u, targetModule).ok) return false;
-    if (!qualifiedSet && edt.departement_id && u.departement_id !== edt.departement_id) return false;
+    if (type && !canTeacherTeachSeanceType(u, type, modLink).ok) return false;
+    if (!qualifiedMap && edt.departement_id && u.departement_id !== edt.departement_id && u.departement_secondaire_id !== edt.departement_id) return false;
     return true;
   });
 
   const teachers = candidateTeachers.map((t) => {
     const busySeance = overlappingSeances.find((s) => s.enseignant_id === t.id);
+    const rank = resolveTeacherRank(t);
+    const rule = TEACHER_RANK_RULES[rank];
     return {
       id: t.id,
       nom_complet: t.nom_complet,
       departement_id: t.departement_id,
+      grade: rank,
+      grade_label_fr: rule.labelFr,
+      grade_label_ar: rule.labelAr,
+      statut_enseignant: t.statut_enseignant ?? (rank === 'VACATAIRE' ? 'VACATAIRE' : 'PERMANENT'),
+      peut_assurer_cm_exception: Boolean(t.peut_assurer_cm_exception),
       busy: Boolean(busySeance),
       busyReason: busySeance ? formatSeanceShortLabel(busySeance, maps) : null,
     };

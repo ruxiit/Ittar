@@ -29,6 +29,7 @@ import cvRoutes from './routes/cv.routes.js';
 import governanceRoutes from './routes/governance.routes.js';
 import editionsRoutes from './routes/editions.routes.js';
 import dashboardsRoutes from './routes/dashboards.routes.js';
+import academicRoutes from './routes/academic.routes.js';
 
 interface HttpError extends Error {
   status?: number;
@@ -150,6 +151,7 @@ app.use('/api/cv', cvRoutes);
 app.use('/api/governance', governanceRoutes);
 app.use('/api/editions', editionsRoutes);
 app.use('/api/dashboards', dashboardsRoutes);
+app.use('/api/academic', academicRoutes);
 
 app.use((err: HttpError, _req: Request, res: Response, _next: NextFunction) => {
   console.error(err);

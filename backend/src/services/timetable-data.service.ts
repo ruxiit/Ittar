@@ -11,6 +11,9 @@ import type {
   Seance,
   SeanceOccurrence,
   Section,
+  Semestre,
+  SemestreModule,
+  SemestreSection,
   Utilisateur,
 } from '../types/domain.js';
 import type { EngineMaps } from './conflict-engine.service.js';
@@ -19,6 +22,9 @@ import { getSeanceEdtId } from './timetable-scope.service.js';
 
 export interface FullTimetableContext {
   departements: Departement[];
+  semestres: Semestre[];
+  semestreModules: SemestreModule[];
+  semestreSections: SemestreSection[];
   sections: Section[];
   groupes: Groupe[];
   modules: CourseModule[];
@@ -45,6 +51,57 @@ export async function loadCachedDepartements(): Promise<Departement[]> {
       return store.departements;
     },
     { staleMaxMs: CACHE_TTL.REFERENCE_STALE_MS }
+  );
+}
+
+export async function loadCachedSemestres(): Promise<Semestre[]> {
+  if (!isSupabaseActive() || !supabaseAdmin) return store.semestres;
+  const admin = supabaseAdmin;
+  return cachedQuery(
+    'table:semestres',
+    CACHE_TTL.DYNAMIC_MS,
+    async () => {
+      const { data, error } = await admin.from('semestres').select('*').order('created_at', { ascending: false });
+      if (!error && Array.isArray(data) && data.length > 0) {
+        return data as Semestre[];
+      }
+      return store.semestres;
+    },
+    { staleMaxMs: CACHE_TTL.DYNAMIC_STALE_MS }
+  );
+}
+
+export async function loadCachedSemestreModules(): Promise<SemestreModule[]> {
+  if (!isSupabaseActive() || !supabaseAdmin) return store.semestre_modules;
+  const admin = supabaseAdmin;
+  return cachedQuery(
+    'table:semestre_modules',
+    CACHE_TTL.DYNAMIC_MS,
+    async () => {
+      const { data, error } = await admin.from('semestre_modules').select('*');
+      if (!error && Array.isArray(data) && data.length > 0) {
+        return data as SemestreModule[];
+      }
+      return store.semestre_modules;
+    },
+    { staleMaxMs: CACHE_TTL.DYNAMIC_STALE_MS }
+  );
+}
+
+export async function loadCachedSemestreSections(): Promise<SemestreSection[]> {
+  if (!isSupabaseActive() || !supabaseAdmin) return store.semestre_sections;
+  const admin = supabaseAdmin;
+  return cachedQuery(
+    'table:semestre_sections',
+    CACHE_TTL.DYNAMIC_MS,
+    async () => {
+      const { data, error } = await admin.from('semestre_sections').select('*');
+      if (!error && Array.isArray(data) && data.length > 0) {
+        return data as SemestreSection[];
+      }
+      return store.semestre_sections;
+    },
+    { staleMaxMs: CACHE_TTL.DYNAMIC_STALE_MS }
   );
 }
 
@@ -159,7 +216,7 @@ export async function loadCachedUtilisateurs(): Promise<Utilisateur[]> {
     async () => {
       const { data, error } = await admin
         .from('utilisateurs')
-        .select('id, email, nom_complet, role, matricule, departement_id, faculte_id, actif');
+        .select('id, email, nom_complet, role, matricule, departement_id, departement_secondaire_id, faculte_id, specialite, grade, statut_enseignant, peut_assurer_cm_exception, actif');
       if (!error && Array.isArray(data) && data.length > 0) {
         const fallbackById = new Map(store.utilisateurs.map((u) => [u.id, u]));
         return (data as Utilisateur[]).map((u) => {
@@ -167,6 +224,10 @@ export async function loadCachedUtilisateurs(): Promise<Utilisateur[]> {
           return {
             ...u,
             specialite: u.specialite ?? fb?.specialite,
+            grade: u.grade ?? fb?.grade,
+            statut_enseignant: u.statut_enseignant ?? fb?.statut_enseignant,
+            peut_assurer_cm_exception: u.peut_assurer_cm_exception ?? fb?.peut_assurer_cm_exception,
+            departement_secondaire_id: u.departement_secondaire_id ?? fb?.departement_secondaire_id,
           };
         });
       }
@@ -276,6 +337,9 @@ export async function loadCachedOccurrences(): Promise<SeanceOccurrence[]> {
 export async function loadTimetableContext(): Promise<FullTimetableContext> {
   const [
     departements,
+    semestres,
+    semestreModules,
+    semestreSections,
     sections,
     groupes,
     modules,
@@ -287,6 +351,9 @@ export async function loadTimetableContext(): Promise<FullTimetableContext> {
     seances,
   ] = await Promise.all([
     loadCachedDepartements(),
+    loadCachedSemestres(),
+    loadCachedSemestreModules(),
+    loadCachedSemestreSections(),
     loadCachedSections(),
     loadCachedGroupes(),
     loadCachedModules(),
@@ -309,6 +376,9 @@ export async function loadTimetableContext(): Promise<FullTimetableContext> {
 
   return {
     departements,
+    semestres,
+    semestreModules,
+    semestreSections,
     sections,
     groupes,
     modules,

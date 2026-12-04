@@ -4,6 +4,7 @@ import type {
   AuthUser,
   ChaosState,
   DecisionExclusion,
+  DemandeAffectationModules,
   DemoPreset,
   RessourceCommentaire,
   Salle,
@@ -32,6 +33,7 @@ export const DEMO_PRESETS: Record<DemoPreset, string> = {
 const initial = createDemoDataset(8);
 const decisions_exclusion: DecisionExclusion[] = [];
 const teacher_absences: TeacherAbsenceSignal[] = [];
+const demandes_affectation_modules: DemandeAffectationModules[] = [];
 
 export const chaosState: ChaosState = {
   r13Offline: false,
@@ -71,6 +73,9 @@ export const store = {
   groupes: initial.groupes,
   utilisateurs: initial.utilisateurs,
   etudiant_groupes: initial.etudiant_groupes,
+  semestres: initial.semestres,
+  semestre_modules: initial.semestre_modules,
+  semestre_sections: initial.semestre_sections,
   modules: initial.modules,
   module_enseignants: initial.module_enseignants,
   module_groupes: initial.module_groupes,
@@ -79,6 +84,7 @@ export const store = {
   seances: initial.seances,
   seance_occurrences: initial.seance_occurrences,
   demandes_rattrapage: initial.demandes_rattrapage,
+  demandes_affectation_modules,
   teacher_absences,
   sessions_qr: initial.sessions_qr,
   presences: initial.presences,
@@ -120,6 +126,9 @@ export function resetStore(): void {
   store.groupes.splice(0, store.groupes.length, ...fresh.groupes);
   store.utilisateurs.splice(0, store.utilisateurs.length, ...fresh.utilisateurs);
   store.etudiant_groupes.splice(0, store.etudiant_groupes.length, ...fresh.etudiant_groupes);
+  store.semestres.splice(0, store.semestres.length, ...fresh.semestres);
+  store.semestre_modules.splice(0, store.semestre_modules.length, ...fresh.semestre_modules);
+  store.semestre_sections.splice(0, store.semestre_sections.length, ...fresh.semestre_sections);
   store.modules.splice(0, store.modules.length, ...fresh.modules);
   store.module_enseignants.splice(0, store.module_enseignants.length, ...fresh.module_enseignants);
   store.module_groupes.splice(0, store.module_groupes.length, ...fresh.module_groupes);
@@ -128,6 +137,7 @@ export function resetStore(): void {
   store.seances.splice(0, store.seances.length, ...fresh.seances);
   store.seance_occurrences.splice(0, store.seance_occurrences.length, ...fresh.seance_occurrences);
   store.demandes_rattrapage.splice(0, store.demandes_rattrapage.length);
+  store.demandes_affectation_modules.splice(0, store.demandes_affectation_modules.length);
   store.teacher_absences.splice(0, store.teacher_absences.length);
   store.sessions_qr.splice(0, store.sessions_qr.length, ...fresh.sessions_qr);
   store.presences.splice(0, store.presences.length, ...fresh.presences);

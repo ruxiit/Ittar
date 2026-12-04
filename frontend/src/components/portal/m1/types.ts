@@ -1,9 +1,10 @@
 export type SeanceType = 'CM' | 'TD' | 'TP' | 'EMD';
-export type ViewMode = 'week' | 'semester' | 'table';
+export type ViewMode = 'week' | 'semester' | 'table' | 'structure';
 
 export interface EdtItem {
   id: string;
   code: string;
+  semestre_id?: string | null;
   semestre: string;
   periode?: string;
   annee_universitaire?: string;
@@ -57,6 +58,7 @@ export interface MetaModule {
   departement_id?: string;
   semestre?: string;
   niveau?: string;
+  specialite?: string | null;
   has_cm?: boolean;
   has_td?: boolean;
   has_tp?: boolean;
@@ -65,16 +67,98 @@ export interface MetaModule {
   volume_tp?: number;
 }
 
+export interface TeacherModuleRequestItem {
+  id: string;
+  departement_id: string;
+  departement_nom?: string;
+  departement_code?: string;
+  enseignant_id: string;
+  enseignant_nom: string;
+  enseignant_grade: string;
+  enseignant_statut: string;
+  module_ids_actuels: string[];
+  module_ids_proposes: string[];
+  modules_actuels: Array<{ id: string; code: string; nom: string }>;
+  modules_proposes: Array<{ id: string; code: string; nom: string }>;
+  statut: 'EN_ATTENTE_DOYEN' | 'APPROUVEE' | 'REFUSEE';
+  motif: string | null;
+  commentaire_decision: string | null;
+  propose_par: string;
+  propose_par_nom: string;
+  valide_par: string | null;
+  valide_par_nom: string | null;
+  date_decision: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AcademicOverviewResponse {
+  semestres: MetaSemestre[];
+  semestre_modules: MetaSemestreModule[];
+  semestre_sections: MetaSemestreSection[];
+  sections: MetaSection[];
+  groupes: MetaGroupe[];
+  modules: MetaModule[];
+  module_enseignants: MetaModuleEnseignant[];
+  teachers: MetaEnseignant[];
+  rank_rules: Record<string, TeacherRankRule>;
+  teacher_module_requests?: TeacherModuleRequestItem[];
+}
+
+export type TeacherRankKey = 'PR' | 'MCA' | 'MCB' | 'MAA' | 'MAB' | 'VACATAIRE';
+
+export interface TeacherRankRule {
+  grade: TeacherRankKey;
+  label_ar: string;
+  label_fr: string;
+  label_en: string;
+  allowedTypes: Array<'CM' | 'TD' | 'TP'>;
+  cmExceptionAllowed: boolean;
+}
+
+export interface MetaSemestre {
+  id: string;
+  code: string;
+  nom: string;
+  departement_id: string | null;
+  niveau: string;
+  periode: string;
+  annee_universitaire: string;
+  date_debut: string;
+  date_fin: string;
+  module_ids?: string[];
+  section_ids?: string[];
+}
+
+export interface MetaSemestreModule {
+  id: string;
+  semestre_id: string;
+  module_id: string;
+}
+
+export interface MetaSemestreSection {
+  id: string;
+  semestre_id: string;
+  section_id: string;
+}
+
 export interface MetaModuleEnseignant {
   id: string;
   module_id: string;
   enseignant_id: string;
+  peut_cm?: boolean;
+  peut_td?: boolean;
+  peut_tp?: boolean;
 }
 
 export interface MetaEnseignant {
   id: string;
   nom_complet: string;
   departement_id?: string | null;
+  grade?: TeacherRankKey | string | null;
+  statut_enseignant?: 'PERMANENT' | 'VACATAIRE' | string | null;
+  peut_assurer_cm_exception?: boolean;
+  specialite?: string | null;
 }
 
 export interface MetaSalle {
@@ -94,6 +178,10 @@ export interface EdtMetaResponse {
   module_enseignants: MetaModuleEnseignant[];
   enseignants: MetaEnseignant[];
   salles: MetaSalle[];
+  semestres?: MetaSemestre[];
+  semestre_modules?: MetaSemestreModule[];
+  semestre_sections?: MetaSemestreSection[];
+  rank_rules?: Record<string, TeacherRankRule>;
   workingDays: string[];
   timeSlots: string[];
 }
@@ -123,6 +211,12 @@ export interface SeanceItem {
   creneau_horaire: string;
   date_seance: string | null;
   statut: string;
+  est_ponctuelle?: boolean;
+  est_modifiee?: boolean;
+  est_ajout_ponctuel?: boolean;
+  occurrence_id?: string | null;
+  original_date?: string | null;
+  motif_modification?: string | null;
   archivee?: boolean;
   r13_verifie?: boolean;
   module_code: string | null;
@@ -156,6 +250,11 @@ export interface SlotAvailabilityResponse {
     id: string;
     nom_complet: string;
     departement_id: string | null;
+    grade?: TeacherRankKey | string | null;
+    statut_enseignant?: 'PERMANENT' | 'VACATAIRE' | string | null;
+    peut_assurer_cm_exception?: boolean;
+    rankAllowed?: boolean;
+    rankReason?: string | null;
     busy: boolean;
     busyReason: string | null;
   }>;
@@ -260,8 +359,95 @@ export interface RattrapageAvailabilityResponse {
   requiredCapacity: number;
   roomCapacity: number | null;
   suggestedRooms: Array<{ code: string; capacite: number; type: string }>;
+  rooms?: Array<{
+    code: string;
+    nom: string;
+    batiment: string | null;
+    capacite: number;
+    type: string;
+    statut_r13: string;
+    busy: boolean;
+    busyReason?: string | null;
+    maintenance: boolean;
+    capacityOk: boolean;
+    typeOk: boolean;
+    disabled: boolean;
+    disabledReason: string | null;
+  }>;
   date?: string;
   jour_semaine?: string;
   creneau_horaire?: string;
-  salle_code?: string;
+  salle_code?: string | null;
+}
+
+export interface ParsedRosterStudent {
+  num: number;
+  nom: string;
+  prenom: string;
+  nom_complet: string;
+  section: string;
+  groupe: string;
+}
+
+export interface ParsedRosterResponse {
+  metadata: {
+    offre_de_formation: string | null;
+    semestre: string | null;
+    annee_academique: string | null;
+  };
+  sections: Array<{
+    code: string;
+    nom: string;
+    studentCount: number;
+    groups: Array<{
+      code: string;
+      studentCount: number;
+    }>;
+  }>;
+  students: ParsedRosterStudent[];
+  pagesCount: number;
+  warnings: string[];
+}
+
+export interface ImportedPdfRosterResponse {
+  semestre_id: string;
+  offre_de_formation: string | null;
+  sections: MetaSection[];
+  groupes: MetaGroupe[];
+  importedStudentsCount: number;
+  skippedDuplicatesCount: number;
+}
+
+export interface GenerateTimetableResponse {
+  edt: EdtItem;
+  seances: SeanceItem[];
+  stats: {
+    totalRequested: number;
+    totalPlaced: number;
+    unplacedCount: number;
+    wishesMatchedCount: number;
+    rank1Matches: number;
+    preferredSlotsMatched: number;
+    daytimeSessionsCount: number;
+    conflictsCount: number;
+    modulesCovered: number;
+    weeksCount: number;
+  };
+  unplaced: Array<{
+    module_id: string;
+    module_code: string;
+    type: 'CM' | 'TD' | 'TP';
+    groupe_id: string | null;
+    groupe_code: string | null;
+    reason: string;
+  }>;
+  teacherSummaries: Array<{
+    enseignant_id: string;
+    nom_complet: string;
+    grade: string;
+    assignedSessions: number;
+    weeklyHours: number;
+    referenceHours: number;
+    wishesHonored: number;
+  }>;
 }

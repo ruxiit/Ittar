@@ -97,6 +97,7 @@ export interface Utilisateur {
   specialite?: string;
   statut_enseignant?: StatutEnseignant;
   grade?: GradeEnseignant | string;
+  peut_assurer_cm_exception?: boolean;
   actif: boolean;
   created_at?: string;
   updated_at?: string;
@@ -135,6 +136,39 @@ export interface ModuleEnseignant {
   id: string;
   module_id: string;
   enseignant_id: string;
+  peut_cm?: boolean;
+  peut_td?: boolean;
+  peut_tp?: boolean;
+  created_at?: string;
+}
+
+export interface Semestre {
+  id: string;
+  departement_id: string;
+  code: string;
+  nom: string;
+  niveau: string;
+  periode: 'AUTOMNE' | 'PRINTEMPS' | string;
+  annee_universitaire: string;
+  date_debut: string;
+  date_fin: string;
+  statut: 'ACTIF' | 'ARCHIVE' | string;
+  cree_par?: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface SemestreModule {
+  id: string;
+  semestre_id: string;
+  module_id: string;
+  created_at?: string;
+}
+
+export interface SemestreSection {
+  id: string;
+  semestre_id: string;
+  section_id: string;
   created_at?: string;
 }
 
@@ -164,6 +198,7 @@ export interface Salle {
 export interface EmploiDuTemps {
   id: string;
   code?: string;
+  semestre_id?: string | null;
   semestre?: string;
   periode?: 'AUTOMNE' | 'PRINTEMPS' | string;
   annee_universitaire?: string;
@@ -209,6 +244,7 @@ export interface Seance {
   r13_verifie?: boolean;
   qr_actif?: boolean;
   archivee?: boolean;
+  est_ponctuelle?: boolean;
   motif_annulation?: string | null;
   seance_origine_id?: string | null;
   created_at?: string;
@@ -218,6 +254,11 @@ export interface Seance {
 export interface SeanceOccurrence {
   id: string;
   seance_id: string;
+  emploi_du_temps_id?: string | null;
+  section_id?: string | null;
+  module_id?: string | null;
+  groupe_id?: string | null;
+  type?: 'CM' | 'TD' | 'TP' | 'EMD' | string | null;
   date_seance: string;
   jour_semaine: string;
   creneau_horaire: string;
@@ -228,8 +269,13 @@ export interface SeanceOccurrence {
   enseignant_remplacant_id?: string | null;
   type_grille?: 'NORMALE' | 'RAMADAN';
   statut: 'PLANIFIEE' | 'EFFECTUEE' | 'RATTRAPAGE' | 'ANNULEE' | 'ABSENT_PRESUME' | 'REMPLACEE' | string;
+  est_modifiee?: boolean;
+  est_ajout_ponctuel?: boolean;
+  motif_modification?: string | null;
+  modifie_par?: string | null;
   motif_annulation?: string | null;
   created_at?: string;
+  updated_at?: string;
 }
 
 export interface DemandeRattrapage {
@@ -545,6 +591,22 @@ export interface AffectationCharge {
   rang_voeu?: number | null;
   created_at: string;
   updated_at?: string;
+}
+
+export interface DemandeAffectationModules {
+  id: string;
+  departement_id: string;
+  enseignant_id: string;
+  module_ids_actuels: string[];
+  module_ids_proposes: string[];
+  statut: 'EN_ATTENTE_DOYEN' | 'APPROUVEE' | 'REFUSEE';
+  motif: string | null;
+  commentaire_decision: string | null;
+  propose_par: string;
+  valide_par: string | null;
+  date_decision: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface AbsenceEnseignant {

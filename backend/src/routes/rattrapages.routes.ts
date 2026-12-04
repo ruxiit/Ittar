@@ -13,7 +13,10 @@ import store, { ROLES, isSupabaseActive } from '../data/store.js';
 import { authenticateJWT, requireRole } from '../middleware/auth.middleware.js';
 import { logAudit } from '../services/audit.service.js';
 import {
+  buildEffectiveSeancesForDate,
+  canTeacherTeachSeanceType,
   detectConflicts,
+  detectOccurrenceConflicts,
   getRequiredCapacity,
   isRoomCompatibleWithSeanceType,
   isTeacherCompatibleWithModule,
@@ -25,7 +28,7 @@ import {
   linkRattrapageToTeacherAbsence,
 } from '../services/teacher-absence.service.js';
 import { CACHE_TTL, cachedQuery, invalidateCache } from '../services/data-cache.service.js';
-import { loadTimetableContext } from '../services/timetable-data.service.js';
+import { loadCachedOccurrences, loadTimetableContext } from '../services/timetable-data.service.js';
 import {
   getSeanceEdtId,
   getSeanceRecipientStudentIds,
@@ -270,14 +273,14 @@ router.post(
       const checkSlot = usesTargetSlot
         ? creneau_horaire
         : normalizeSlotString(orig.creneau_horaire ?? '');
-      const checkRoom = usesTargetSlot ? salle_code : orig.salle_code;
+      const checkRoom = usesTargetSlot ? (salle_code || null) : orig.salle_code;
       const checkTeacher =
         type_demande === 'REMPLACEMENT' && remplacant_id ? remplacant_id : req.user!.id;
 
       if (usesTargetSlot) {
-        if (!checkDay || !checkSlot || !checkRoom) {
+        if (!checkDay || !checkSlot) {
           return res.status(400).json({
-            error: 'jour_semaine, creneau_horaire et salle_code sont requis',
+            error: 'jour_semaine et creneau_horaire sont requis',
           });
         }
         if (!isWorkingDay(checkDay)) {
@@ -306,42 +309,44 @@ router.post(
           }
         }
 
-        const r13 = await checkRoomAvailability(checkRoom, checkDay, checkSlot);
-        if (r13.status === 'NOT_FOUND') {
-          return res.status(404).json({ error: r13.reason ?? `Salle '${checkRoom}' introuvable` });
-        }
-        if (r13.status === 'MAINTENANCE') {
-          return res.status(409).json({
-            error: 'Salle en maintenance (R13) : créneau refusé.',
-            resource: 'SALLE',
-            reasonCode: 'MAINTENANCE',
-            code: checkRoom,
-            message: 'Salle en maintenance (R13) : créneau refusé.',
-          });
-        }
-
-        const salleObj = ctx.maps.salles.get(checkRoom);
-        if (salleObj) {
-          const roomTypeCheck = isRoomCompatibleWithSeanceType(orig.type ?? 'CM', salleObj.type);
-          if (!roomTypeCheck.ok) {
+        if (checkRoom) {
+          const r13 = await checkRoomAvailability(checkRoom, checkDay, checkSlot);
+          if (r13.status === 'NOT_FOUND') {
+            return res.status(404).json({ error: r13.reason ?? `Salle '${checkRoom}' introuvable` });
+          }
+          if (r13.status === 'MAINTENANCE') {
             return res.status(409).json({
-              error: roomTypeCheck.reason,
+              error: 'Salle en maintenance (R13) : créneau refusé.',
               resource: 'SALLE',
-              message: roomTypeCheck.reason,
+              reasonCode: 'MAINTENANCE',
+              code: checkRoom,
+              message: 'Salle en maintenance (R13) : créneau refusé.',
             });
           }
-        }
-        const requiredCap = getRequiredCapacity(
-          orig.type ?? 'CM',
-          orig.section_id || edt.section_id || '',
-          orig.groupe_id,
-          ctx.groupes
-        );
-        if (salleObj && salleObj.capacite < requiredCap) {
-          return res.status(409).json({
-            error: `Capacité insuffisante : ${salleObj.code} (${salleObj.capacite} places) < ${requiredCap}`,
-            resource: 'SALLE',
-          });
+
+          const salleObj = ctx.maps.salles.get(checkRoom);
+          if (salleObj) {
+            const roomTypeCheck = isRoomCompatibleWithSeanceType(orig.type ?? 'CM', salleObj.type);
+            if (!roomTypeCheck.ok) {
+              return res.status(409).json({
+                error: roomTypeCheck.reason,
+                resource: 'SALLE',
+                message: roomTypeCheck.reason,
+              });
+            }
+          }
+          const requiredCap = getRequiredCapacity(
+            orig.type ?? 'CM',
+            orig.section_id || edt.section_id || '',
+            orig.groupe_id,
+            ctx.groupes
+          );
+          if (salleObj && salleObj.capacite < requiredCap) {
+            return res.status(409).json({
+              error: `Capacité insuffisante : ${salleObj.code} (${salleObj.capacite} places) < ${requiredCap}`,
+              resource: 'SALLE',
+            });
+          }
         }
 
         const existingDemandes = await loadDemandes();
@@ -367,8 +372,20 @@ router.post(
             };
           });
 
+        const occurrences = date_proposee ? await loadCachedOccurrences() : [];
+        const baseSeances = date_proposee
+          ? [
+              ...buildEffectiveSeancesForDate(ctx.seances, occurrences, date_proposee, ctx.maps, {
+                excludeSeanceId: isCompensation ? orig.id : undefined,
+              }),
+              ...pendingVirtualSeances.filter(
+                (p) => !p.date_seance || p.date_seance.slice(0, 10) === date_proposee
+              ),
+            ]
+          : [...ctx.seances, ...pendingVirtualSeances];
+
         const conflicts = detectConflicts(
-          [...ctx.seances, ...pendingVirtualSeances],
+          baseSeances,
           {
             emploi_du_temps_id: edtId,
             section_id: orig.section_id || edt.section_id || '',
@@ -376,7 +393,7 @@ router.post(
             type: orig.type ?? 'CM',
             groupe_id: orig.groupe_id,
             enseignant_id: req.user!.id,
-            salle_code: checkRoom,
+            salle_code: checkRoom ?? '__NO_ROOM__',
             jour_semaine: checkDay,
             creneau_horaire: checkSlot,
           },
@@ -411,13 +428,17 @@ router.post(
             return res.status(400).json({ error: specialtyCheck.reason });
           }
         }
-        const qualified = ctx.moduleEnseignants.some(
+        const modLink = ctx.moduleEnseignants.find(
           (me) => me.module_id === orig.module_id && me.enseignant_id === remplacant_id
         );
-        if (!qualified) {
+        if (!modLink) {
           return res.status(400).json({
             error: "L'enseignant remplaçant sélectionné n'est pas qualifié pour ce module",
           });
+        }
+        const rempRankCheck = canTeacherTeachSeanceType(remp, orig.type ?? 'CM', modLink);
+        if (!rempRankCheck.ok) {
+          return res.status(400).json({ error: rempRankCheck.reason });
         }
         const conflicts = detectConflicts(
           ctx.seances,
@@ -428,7 +449,7 @@ router.post(
             type: orig.type ?? 'CM',
             groupe_id: orig.groupe_id,
             enseignant_id: checkTeacher,
-            salle_code: checkRoom,
+            salle_code: checkRoom ?? orig.salle_code,
             jour_semaine: checkDay,
             creneau_horaire: checkSlot,
           },
@@ -527,7 +548,7 @@ router.post(
         await createNotif({
           destinataire_id: chef.id,
           titre: `Demande ${type_demande === 'RATTRAPAGE' ? 'de rattrapage' : 'de remplacement'} (${mod?.code ?? ''})`,
-          message: `${req.user!.nom_complet} signale une absence et propose ${checkDay} ${checkSlot} en ${checkRoom}.`,
+          message: `${req.user!.nom_complet} signale une absence et propose ${checkDay} ${checkSlot}${checkRoom ? ` en ${checkRoom}` : ' (salle à assigner)'}.`,
           type: 'RATTRAPAGE',
           severite: 'WARNING',
           metadata: { demande_id: entry.id, edt_id: edtId },
@@ -553,11 +574,19 @@ router.patch(
   async (req: Request<{ id: string }>, res: Response, next: NextFunction) => {
     try {
       const { id } = req.params;
-      const body = (req.body ?? {}) as { statut?: unknown; commentaire_decision?: unknown };
+      const body = (req.body ?? {}) as {
+        statut?: unknown;
+        commentaire_decision?: unknown;
+        salle_code?: unknown;
+      };
       const decision =
         typeof body.statut === 'string' ? body.statut.trim().toUpperCase() : '';
       const commentaire =
         typeof body.commentaire_decision === 'string' ? body.commentaire_decision.trim() : null;
+      const chosenRoom =
+        typeof body.salle_code === 'string' && body.salle_code.trim()
+          ? body.salle_code.trim().toUpperCase()
+          : null;
 
       if (decision !== 'APPROUVEE' && decision !== 'REFUSEE') {
         return res.status(400).json({
@@ -586,19 +615,45 @@ router.patch(
 
       const now = new Date().toISOString();
       let createdSeance: Seance | null = null;
+      let approvedRoom: string | null = demande.salle_code ?? null;
 
       if (decision === 'APPROUVEE') {
         const targetDay = normalizeDay(demande.jour_semaine ?? orig.jour_semaine ?? 'DIMANCHE');
         const targetSlot = normalizeSlotString(
           demande.creneau_horaire ?? orig.creneau_horaire ?? '08:00-09:30'
         );
-        const targetRoom = (demande.salle_code ?? orig.salle_code).trim().toUpperCase();
+        const targetRoom =
+          chosenRoom ??
+          (demande.salle_code ? demande.salle_code.trim().toUpperCase() : null) ??
+          (demande.type_demande === 'REMPLACEMENT' && demande.remplacant_id
+            ? orig.salle_code.trim().toUpperCase()
+            : null);
         const targetTeacher =
           demande.type_demande === 'REMPLACEMENT' && demande.remplacant_id
             ? demande.remplacant_id
             : demande.enseignant_id;
 
         if (demande.type_demande === 'RATTRAPAGE') {
+          if (!targetRoom) {
+            return res.status(400).json({
+              error: 'Le Chef de Département doit sélectionner une salle pour approuver ce rattrapage.',
+              reasonCode: 'ROOM_REQUIRED',
+            });
+          }
+          approvedRoom = targetRoom;
+          const deptAttributions = store.attributions_salles.filter(
+            (a) => a.departement_id === demande.departement_id
+          );
+          if (
+            deptAttributions.length > 0 &&
+            !deptAttributions.some((a) => a.salle_code.toUpperCase() === targetRoom)
+          ) {
+            return res.status(409).json({
+              error: `Refus C-02 / RG-05 : la salle ${targetRoom} n'est pas attribuée à ce département.`,
+              resource: 'SALLE',
+              reasonCode: 'ROOM_NOT_ALLOCATED',
+            });
+          }
           const r13 = await checkRoomAvailability(targetRoom, targetDay, targetSlot);
           if (r13.status === 'MAINTENANCE') {
             return res.status(409).json({
@@ -609,33 +664,65 @@ router.patch(
             });
           }
           const targetSalle = ctx.maps.salles.get(targetRoom);
-          if (targetSalle) {
-            const roomTypeCheck = isRoomCompatibleWithSeanceType(
-              orig.type ?? 'CM',
-              targetSalle.type
-            );
-            if (!roomTypeCheck.ok) {
-              return res.status(409).json({
-                error: roomTypeCheck.reason,
-                resource: 'SALLE',
-              });
-            }
+          if (!targetSalle) {
+            return res.status(404).json({ error: `Salle '${targetRoom}' introuvable` });
           }
-          const conflicts = detectConflicts(
-            ctx.seances,
-            {
-              emploi_du_temps_id: demande.emploi_du_temps_id,
-              section_id: orig.section_id,
-              module_id: orig.module_id,
-              type: orig.type ?? 'CM',
-              groupe_id: orig.groupe_id,
-              enseignant_id: targetTeacher,
-              salle_code: targetRoom,
-              jour_semaine: targetDay,
-              creneau_horaire: targetSlot,
-            },
-            ctx.maps
+          const roomTypeCheck = isRoomCompatibleWithSeanceType(
+            orig.type ?? 'CM',
+            targetSalle.type
           );
+          if (!roomTypeCheck.ok) {
+            return res.status(409).json({
+              error: roomTypeCheck.reason,
+              resource: 'SALLE',
+            });
+          }
+          const requiredCap = getRequiredCapacity(
+            orig.type ?? 'CM',
+            orig.section_id,
+            orig.groupe_id,
+            ctx.groupes
+          );
+          if (targetSalle.capacite < requiredCap) {
+            return res.status(409).json({
+              error: `Capacité insuffisante : ${targetSalle.code} (${targetSalle.capacite} places) < ${requiredCap}`,
+              resource: 'SALLE',
+            });
+          }
+          const occurrences = demande.date_proposee ? await loadCachedOccurrences() : [];
+          const conflicts = demande.date_proposee
+            ? detectOccurrenceConflicts(
+                ctx.seances,
+                occurrences,
+                {
+                  emploi_du_temps_id: demande.emploi_du_temps_id,
+                  section_id: orig.section_id,
+                  module_id: orig.module_id,
+                  type: orig.type ?? 'CM',
+                  groupe_id: orig.groupe_id,
+                  enseignant_id: targetTeacher,
+                  salle_code: targetRoom,
+                  jour_semaine: targetDay,
+                  creneau_horaire: targetSlot,
+                  date_seance: demande.date_proposee,
+                },
+                ctx.maps
+              )
+            : detectConflicts(
+                ctx.seances,
+                {
+                  emploi_du_temps_id: demande.emploi_du_temps_id,
+                  section_id: orig.section_id,
+                  module_id: orig.module_id,
+                  type: orig.type ?? 'CM',
+                  groupe_id: orig.groupe_id,
+                  enseignant_id: targetTeacher,
+                  salle_code: targetRoom,
+                  jour_semaine: targetDay,
+                  creneau_horaire: targetSlot,
+                },
+                ctx.maps
+              );
           if (conflicts.length > 0) {
             return res.status(409).json({
               error: conflicts[0].message,
@@ -668,6 +755,7 @@ router.patch(
                 heure_fin: parsed?.endStr ?? '09:30',
                 date_seance: demande.date_proposee ?? null,
                 r13_verifie: r13.status === 'AVAILABLE',
+                est_ponctuelle: true,
                 seance_origine_id: orig.id,
               })
               .select('*')
@@ -696,6 +784,7 @@ router.patch(
               date_seance: demande.date_proposee ?? null,
               r13_verifie: r13.status === 'AVAILABLE',
               qr_actif: false,
+              est_ponctuelle: true,
               seance_origine_id: orig.id,
               created_at: now,
               updated_at: now,
@@ -707,6 +796,11 @@ router.patch(
             const occ: SeanceOccurrence = {
               id: crypto.randomUUID(),
               seance_id: createdSeance.id,
+              emploi_du_temps_id: demande.emploi_du_temps_id,
+              section_id: orig.section_id,
+              module_id: orig.module_id,
+              groupe_id: orig.groupe_id,
+              type: orig.type ?? 'CM',
               date_seance: demande.date_proposee,
               jour_semaine: targetDay,
               creneau_horaire: targetSlot,
@@ -715,6 +809,7 @@ router.patch(
               salle_code: targetRoom,
               enseignant_id: targetTeacher,
               statut: 'RATTRAPAGE',
+              est_ajout_ponctuel: true,
             };
             if (isSupabaseActive() && supabaseAdmin) {
               await supabaseAdmin
@@ -766,16 +861,18 @@ router.patch(
           }
         } else {
           // E-08: Compensation sans remplaçant — déplace la même séance sur le créneau libre proposé
-          const r13 = await checkRoomAvailability(targetRoom, targetDay, targetSlot);
+          const compRoom = targetRoom ?? orig.salle_code.trim().toUpperCase();
+          approvedRoom = compRoom;
+          const r13 = await checkRoomAvailability(compRoom, targetDay, targetSlot);
           if (r13.status === 'MAINTENANCE') {
             return res.status(409).json({
               error: 'Impossible de valider : la salle est passée en maintenance (R13).',
               resource: 'SALLE',
               reasonCode: 'MAINTENANCE',
-              code: targetRoom,
+              code: compRoom,
             });
           }
-          const targetSalle = ctx.maps.salles.get(targetRoom);
+          const targetSalle = ctx.maps.salles.get(compRoom);
           if (targetSalle) {
             const roomTypeCheck = isRoomCompatibleWithSeanceType(orig.type ?? 'CM', targetSalle.type);
             if (!roomTypeCheck.ok) {
@@ -794,7 +891,7 @@ router.patch(
               type: (orig.type ?? 'CM') as 'CM' | 'TD' | 'TP',
               groupe_id: orig.groupe_id,
               enseignant_id: demande.enseignant_id,
-              salle_code: targetRoom,
+              salle_code: compRoom,
               jour_semaine: targetDay,
               creneau_horaire: targetSlot,
             },
@@ -821,7 +918,7 @@ router.patch(
                 creneau_horaire: targetSlot,
                 heure_debut: parsed?.startStr ?? orig.heure_debut ?? '08:00',
                 heure_fin: parsed?.endStr ?? orig.heure_fin ?? '09:30',
-                salle_code: targetRoom,
+                salle_code: compRoom,
                 date_seance: nextDateSeance,
                 r13_verifie: r13.status === 'AVAILABLE',
                 updated_at: now,
@@ -840,7 +937,7 @@ router.patch(
               memOrig.creneau_horaire = targetSlot;
               memOrig.heure_debut = parsed?.startStr ?? orig.heure_debut ?? '08:00';
               memOrig.heure_fin = parsed?.endStr ?? orig.heure_fin ?? '09:30';
-              memOrig.salle_code = targetRoom;
+              memOrig.salle_code = compRoom;
               memOrig.date_seance = nextDateSeance;
               memOrig.r13_verifie = r13.status === 'AVAILABLE';
               memOrig.updated_at = now;
@@ -855,6 +952,7 @@ router.patch(
           .from('demandes_rattrapage')
           .update({
             statut: decision,
+            salle_code: approvedRoom,
             traite_par: req.user!.id,
             commentaire_decision: commentaire,
             nouvelle_seance_id: createdSeance?.id ?? null,
@@ -871,6 +969,7 @@ router.patch(
         const mem = store.demandes_rattrapage.find((d) => d.id === id);
         if (mem) {
           mem.statut = decision;
+          mem.salle_code = approvedRoom;
           mem.traite_par = req.user!.id;
           mem.commentaire_decision = commentaire;
           mem.nouvelle_seance_id = createdSeance?.id ?? null;
@@ -1180,7 +1279,8 @@ router.patch(
 
 /**
  * GET /api/rattrapages/availability
- * Preview slot availability for a proposed RATTRAPAGE or REMPLACEMENT (excludes original seance).
+ * Preview slot availability and eligible rooms for a proposed RATTRAPAGE or REMPLACEMENT
+ * (supports optional salle_code & date_proposee, or demande_id for N1 room assignment).
  */
 router.get(
   '/availability',
@@ -1188,45 +1288,182 @@ router.get(
   requireRole(ROLES.A2_ENSEIGNANT, ROLES.N1_CHEF_DEPT),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
-      const seanceOrigineId =
+      const demandeId =
+        typeof req.query.demande_id === 'string' ? req.query.demande_id.trim() : '';
+      let seanceOrigineId =
         typeof req.query.seance_origine_id === 'string' ? req.query.seance_origine_id.trim() : '';
-      const jourSemaine =
+      let jourSemaine =
         typeof req.query.jour_semaine === 'string' ? normalizeDay(req.query.jour_semaine) : '';
-      const creneauHoraire =
+      let creneauHoraire =
         typeof req.query.creneau_horaire === 'string'
           ? normalizeSlotString(req.query.creneau_horaire)
           : '';
+      let dateProposee =
+        typeof req.query.date_proposee === 'string' && /^\d{4}-\d{2}-\d{2}/.test(req.query.date_proposee.trim())
+          ? req.query.date_proposee.trim().slice(0, 10)
+          : '';
+      let typeDemande =
+        typeof req.query.type_demande === 'string' ? req.query.type_demande.trim().toUpperCase() : 'RATTRAPAGE';
       const salleCode =
         typeof req.query.salle_code === 'string' ? req.query.salle_code.trim().toUpperCase() : '';
 
-      if (!seanceOrigineId || !jourSemaine || !creneauHoraire || !salleCode) {
+      const [ctx, occurrences] = await Promise.all([
+        loadTimetableContext(),
+        loadCachedOccurrences(),
+      ]);
+
+      if (demandeId) {
+        const demandes = await loadDemandes();
+        const dem = demandes.find((d) => d.id === demandeId);
+        if (!dem) return res.status(404).json({ error: `Demande '${demandeId}' introuvable` });
+        seanceOrigineId = seanceOrigineId || dem.seance_origine_id;
+        jourSemaine = jourSemaine || normalizeDay(dem.jour_semaine ?? '');
+        creneauHoraire = creneauHoraire || normalizeSlotString(dem.creneau_horaire ?? '');
+        dateProposee = dateProposee || (dem.date_proposee ? dem.date_proposee.slice(0, 10) : '');
+        typeDemande = dem.type_demande;
+      }
+
+      if (!seanceOrigineId || !jourSemaine || !creneauHoraire) {
         return res.status(400).json({ error: 'Paramètres requis manquants' });
       }
-      const ctx = await loadTimetableContext();
       const orig = ctx.seances.find((s) => s.id === seanceOrigineId);
       if (!orig) return res.status(404).json({ error: 'Séance introuvable' });
 
       const edtId = getSeanceEdtId(orig) ?? '';
-      const conflicts = detectConflicts(
-        ctx.seances,
+      const edt = ctx.maps.edts.get(edtId);
+      const sectionId = orig.section_id || edt?.section_id || '';
+      const seanceType = (orig.type ?? 'CM') as 'CM' | 'TD' | 'TP';
+      const excludeId = typeDemande === 'REMPLACEMENT' ? orig.id : undefined;
+
+      const baseSeances = dateProposee
+        ? buildEffectiveSeancesForDate(ctx.seances, occurrences, dateProposee, ctx.maps, {
+            excludeSeanceId: excludeId,
+          })
+        : ctx.seances;
+
+      const requiredCapacity = getRequiredCapacity(
+        seanceType,
+        sectionId,
+        orig.groupe_id,
+        ctx.groupes
+      );
+
+      const deptId = edt?.departement_id ?? ctx.maps.modules.get(orig.module_id)?.departement_id ?? '';
+      const deptAllocated = new Set(
+        store.attributions_salles
+          .filter((a) => !deptId || a.departement_id === deptId)
+          .map((a) => a.salle_code.toUpperCase())
+      );
+
+      const rooms = ctx.salles.map((r) => {
+        const statut = (r.statut_r13 ?? r.statut ?? 'DISPONIBLE').toUpperCase();
+        const maintenance = statut === 'MAINTENANCE' || statut === 'INDISPONIBLE';
+        const allocated = deptAllocated.size === 0 || deptAllocated.has(r.code.toUpperCase());
+        const typeCheck = isRoomCompatibleWithSeanceType(seanceType, r.type);
+        const capacityOk = r.capacite >= requiredCapacity;
+        const roomConflicts = detectConflicts(
+          baseSeances,
+          {
+            emploi_du_temps_id: edtId,
+            section_id: sectionId,
+            module_id: orig.module_id,
+            type: seanceType,
+            groupe_id: orig.groupe_id,
+            enseignant_id: orig.enseignant_id,
+            salle_code: r.code,
+            jour_semaine: jourSemaine,
+            creneau_horaire: creneauHoraire,
+          },
+          ctx.maps,
+          excludeId
+        );
+        const roomBusy = roomConflicts.some((c) => c.resource === 'SALLE');
+        const disabled = maintenance || !allocated || !typeCheck.ok || !capacityOk || roomBusy;
+        let disabledReason: string | null = null;
+        if (maintenance) disabledReason = 'Maintenance (R13)';
+        else if (!allocated) disabledReason = 'Non attribuée au département';
+        else if (!typeCheck.ok) disabledReason = typeCheck.reason;
+        else if (!capacityOk) disabledReason = `Capacité ${r.capacite} < ${requiredCapacity}`;
+        else if (roomBusy) {
+          disabledReason = roomConflicts.find((c) => c.resource === 'SALLE')?.message ?? 'Occupée';
+        }
+        return {
+          code: r.code,
+          nom: r.nom,
+          batiment: r.batiment ?? null,
+          capacite: r.capacite,
+          type: r.type,
+          statut_r13: statut,
+          busy: roomBusy,
+          maintenance,
+          capacityOk,
+          typeOk: typeCheck.ok,
+          disabled,
+          disabledReason,
+        };
+      });
+
+      const suggestedRooms = rooms
+        .filter((r) => !r.disabled)
+        .map((r) => ({ code: r.code, capacite: r.capacite, type: r.type }));
+
+      const slotConflicts = detectConflicts(
+        baseSeances,
         {
           emploi_du_temps_id: edtId,
-          section_id: orig.section_id,
+          section_id: sectionId,
           module_id: orig.module_id,
-          type: (orig.type ?? 'CM') as 'CM' | 'TD' | 'TP',
+          type: seanceType,
           groupe_id: orig.groupe_id,
           enseignant_id: orig.enseignant_id,
-          salle_code: salleCode,
+          salle_code: salleCode || '__NO_ROOM__',
           jour_semaine: jourSemaine,
           creneau_horaire: creneauHoraire,
         },
         ctx.maps,
-        orig.id
+        excludeId
       );
 
+      let errorMsg: string | null = slotConflicts[0]?.message ?? null;
+      let resource: string | null = slotConflicts[0]?.resource ?? null;
+      let roomCapacity: number | null = null;
+      let r13Status = 'AVAILABLE';
+
+      if (salleCode) {
+        const selected = rooms.find((r) => r.code.toUpperCase() === salleCode);
+        roomCapacity = selected?.capacite ?? null;
+        if (!selected) {
+          errorMsg = `Salle '${salleCode}' introuvable`;
+          resource = 'SALLE';
+          r13Status = 'NOT_FOUND';
+        } else if (selected.maintenance) {
+          errorMsg = selected.disabledReason;
+          resource = 'SALLE';
+          r13Status = 'MAINTENANCE';
+        } else if (selected.disabled && !errorMsg) {
+          errorMsg = selected.disabledReason;
+          resource = 'SALLE';
+        }
+      } else if (suggestedRooms.length === 0 && !errorMsg) {
+        errorMsg = 'Aucune salle disponible et compatible sur ce créneau.';
+        resource = 'SALLE';
+      }
+
       return res.json({
-        available: conflicts.length === 0,
-        conflicts,
+        available: !errorMsg && (Boolean(salleCode) || suggestedRooms.length > 0),
+        error: errorMsg,
+        message: errorMsg,
+        resource,
+        conflicts: slotConflicts,
+        r13Status,
+        requiredCapacity,
+        roomCapacity,
+        rooms,
+        suggestedRooms,
+        date: dateProposee || undefined,
+        jour_semaine: jourSemaine,
+        creneau_horaire: creneauHoraire,
+        salle_code: salleCode || undefined,
       });
     } catch (err) {
       return next(err);

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Loader2, X } from 'lucide-react';
 import { apiRequest } from '@/lib/api';
 import type { M1Labels } from './labels';
@@ -13,8 +13,8 @@ import type {
 
 interface RattrapageModalProps {
   seance: SeanceItem | null;
-  meta: EdtMetaResponse;
-  userId: string;
+  meta?: EdtMetaResponse;
+  userId?: string;
   labels: M1Labels;
   onClose: () => void;
   onSubmitted: () => void;
@@ -59,7 +59,6 @@ function dayFromDate(value: string): string | null {
 
 export function RattrapageModal({
   seance,
-  meta,
   labels,
   onClose,
   onSubmitted,
@@ -72,43 +71,28 @@ export function RattrapageModal({
   const [dateProposee, setDateProposee] = useState<string>(() =>
     nextDateForDay(WORKING_DAYS[0])
   );
-  const [salleCode, setSalleCode] = useState('');
   const [saving, setSaving] = useState(false);
   const [availabilityEntry, setAvailabilityEntry] = useState<{
     key: string;
     result: RattrapageAvailabilityResponse | null;
   } | null>(null);
 
-  const availableRooms = useMemo(
-    () =>
-      meta.salles.filter((r) => {
-        if ((r.statut_r13 ?? 'DISPONIBLE').toUpperCase() !== 'DISPONIBLE') return false;
-        if (seance?.type === 'CM' && (r.type ?? '').toUpperCase() !== 'AMPHI') return false;
-        return true;
-      }),
-    [meta.salles, seance]
-  );
-
-  // Default the room to the original one when compatible (teachers usually keep it).
-  const effectiveSalle = salleCode || availableRooms[0]?.code || '';
-
   const availabilityKey = [
     seance?.id ?? '',
     typeDemande,
     jour,
     creneau,
-    effectiveSalle,
     dateProposee,
   ].join('|');
   const currentEntry =
     availabilityEntry && availabilityEntry.key === availabilityKey ? availabilityEntry : null;
   const availability = currentEntry?.result ?? null;
-  const needsCheck = Boolean(seance && effectiveSalle && dateProposee);
+  const needsCheck = Boolean(seance && dateProposee);
   const checking = needsCheck && !currentEntry;
 
-  // Live "conflict-free slot" check — the CDC acceptance criterion, shown before submit.
+  // Live "conflict-free slot" check — room will be assigned by N1 upon approval.
   useEffect(() => {
-    if (!seance || !effectiveSalle || !dateProposee) return;
+    if (!seance || !dateProposee) return;
 
     let active = true;
     const key = availabilityKey;
@@ -117,7 +101,6 @@ export function RattrapageModal({
       type_demande: typeDemande,
       jour_semaine: jour,
       creneau_horaire: creneau,
-      salle_code: effectiveSalle,
       date_proposee: dateProposee,
     });
 
@@ -145,7 +128,6 @@ export function RattrapageModal({
     saving ||
     !motif.trim() ||
     !dateProposee ||
-    !effectiveSalle ||
     (availability !== null && !conflictFree);
 
   const handleDateChange = (value: string) => {
@@ -179,7 +161,6 @@ export function RattrapageModal({
           motif_absence: motif.trim(),
           jour_semaine: jour,
           creneau_horaire: creneau,
-          salle_code: effectiveSalle,
           date_proposee: dateProposee,
         }),
       });
@@ -271,17 +252,6 @@ export function RattrapageModal({
               </option>
             ))}
           </select>
-          <select
-            value={effectiveSalle}
-            onChange={(e) => setSalleCode(e.target.value)}
-            className="rounded-xl border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-2 font-mono text-xs font-semibold text-[#1D1D1F]"
-          >
-            {availableRooms.map((r) => (
-              <option key={r.code} value={r.code}>
-                {r.code} ({r.capacite})
-              </option>
-            ))}
-          </select>
           <input
             type="date"
             required
@@ -289,9 +259,13 @@ export function RattrapageModal({
             onChange={(e) => handleDateChange(e.target.value)}
             aria-label={labels.dateProposedLabel}
             title={labels.dateProposedLabel}
-            className="rounded-xl border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-2 font-mono text-xs text-[#1D1D1F]"
+            className="col-span-2 rounded-xl border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-2 font-mono text-xs text-[#1D1D1F]"
           />
         </div>
+
+        <p className="rounded-xl border border-[#00752E]/15 bg-[#EAF6EE]/60 px-3 py-2 text-[11px] font-medium text-[#005C24]">
+          {labels.rattrapageRoomAssignedByChefHint}
+        </p>
 
         <div
           className={`flex items-start gap-2 rounded-xl border p-2.5 text-[11px] font-medium ${
@@ -316,28 +290,12 @@ export function RattrapageModal({
             {checking
               ? labels.availabilityChecking
               : conflictFree
-                ? `${labels.availabilityFree} · ${effectiveSalle} (${availability?.roomCapacity ?? '—'})`
+                ? `${labels.availabilityFree} (${availability?.suggestedRooms?.length ?? 0} ${labels.roomsBtn})`
                 : availability
                   ? `${labels.availabilityBlocked} : ${availability.error ?? ''}`
                   : labels.conflictFreeHint}
           </span>
         </div>
-
-        {availability && !availability.available && availability.suggestedRooms.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#6E6E73]">
-            <span>{labels.stepRoom}:</span>
-            {availability.suggestedRooms.map((room) => (
-              <button
-                key={room.code}
-                type="button"
-                onClick={() => setSalleCode(room.code)}
-                className="rounded-full border border-[#E5E5EA] bg-[#F5F5F7] px-2 py-0.5 font-mono text-[10px] font-semibold text-[#1D1D1F] hover:border-[#00752E]/40 hover:text-[#00752E]"
-              >
-                {room.code}
-              </button>
-            ))}
-          </div>
-        )}
 
         <div className="flex justify-end gap-2 pt-1">
           <button

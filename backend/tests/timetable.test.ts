@@ -3,11 +3,12 @@ process.env.ITTAR_TEST_MODE = '1';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Server } from 'node:http';
+import PDFDocument from 'pdfkit';
 import config from '../config/index.js';
 import app from '../src/app.js';
 import { deterministicUuid } from '../src/data/demo-dataset.js';
 import store, { resetStore } from '../src/data/store.js';
-import { detectConflicts } from '../src/services/conflict-engine.service.js';
+import { detectConflicts, resolveTeacherRank } from '../src/services/conflict-engine.service.js';
 
 let server: Server;
 let baseUrl = '';
@@ -45,6 +46,87 @@ async function api(path: string, options: RequestInit & { token?: string } = {})
     json = { raw: text };
   }
   return { status: res.status, data: json, raw: text };
+}
+
+async function apiFormData(path: string, formData: FormData, token: string) {
+  const res = await fetch(`${baseUrl}${path}`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+    body: formData,
+  });
+  const text = await res.text();
+  let json: Record<string, unknown> = {};
+  try {
+    json = JSON.parse(text) as Record<string, unknown>;
+  } catch {
+    json = { raw: text };
+  }
+  return { status: res.status, data: json, raw: text };
+}
+
+async function buildSampleIaRosterPdfBuffer(): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const doc = new PDFDocument({ margin: 36, size: 'A4' });
+    const chunks: Buffer[] = [];
+    doc.on('data', (c: Buffer) => chunks.push(c));
+    doc.on('end', () => resolve(Buffer.concat(chunks)));
+    doc.on('error', reject);
+
+    const drawHeader = (yTop: number) => {
+      doc.fontSize(10).text('Offre de formation : Intelligence artificielle', 36, yTop);
+      doc.text('Semestre : S1', 36, yTop + 14);
+      doc.text('Année Académique : 2026/2027', 36, yTop + 28);
+
+      const colsY = yTop + 52;
+      doc.fontSize(9).text('N°', 40, colsY);
+      doc.text('Nom', 85, colsY);
+      doc.text('Prénom', 225, colsY);
+      doc.text('Section', 365, colsY);
+      doc.text('Groupe', 445, colsY);
+    };
+
+    const students: Array<[number, string, string, string, string]> = [
+      [1, 'ABBOU', 'YACINE', 'IA', 'IA1'],
+      [2, 'ALLALI', 'SARA', 'IA', 'IA1'],
+      [3, 'AMARA', 'RYAD', 'IA', 'IA1'],
+      [4, 'BELKACEM', 'INES', 'IA', 'IA1'],
+      [5, 'BENALI', 'SOFIANE', 'IA', 'IA2'],
+      [6, 'BOUZIDI', 'LYNA', 'IA', 'IA2'],
+      [7, 'CHOUKRI', 'AMINE', 'IA', 'IA2'],
+      [8, 'DERRADJI', 'NOUR', 'IA', 'IA2'],
+      [9, 'FERHAT', 'WALID', 'IA', 'IA3'],
+      [10, 'GHENAI', 'MERIEM', 'IA', 'IA3'],
+      [11, 'HADJ', 'ZAKARIA', 'IA', 'IA3'],
+      [12, 'KADRI', 'AMEL', 'IA', 'IA3'],
+      [13, 'KHALDI', 'SAMI', 'IA', 'IA4'],
+      [14, 'MANSOURI', 'HOUDA', 'IA', 'IA4'],
+      [15, 'SAIDI', 'MEHDI', 'IA', 'IA4'],
+      [16, 'ZIANI', 'YASMINE', 'IA', 'IA4'],
+    ];
+
+    drawHeader(36);
+    students.slice(0, 8).forEach((row, idx) => {
+      const y = 112 + idx * 24;
+      doc.fontSize(9).text(String(row[0]), 40, y);
+      doc.text(row[1], 85, y);
+      doc.text(row[2], 225, y);
+      doc.text(row[3], 365, y);
+      doc.text(row[4], 445, y);
+    });
+
+    doc.addPage();
+    drawHeader(36);
+    students.slice(8).forEach((row, idx) => {
+      const y = 112 + idx * 24;
+      doc.fontSize(9).text(String(row[0]), 40, y);
+      doc.text(row[1], 85, y);
+      doc.text(row[2], 225, y);
+      doc.text(row[3], 365, y);
+      doc.text(row[4], 445, y);
+    });
+
+    doc.end();
+  });
 }
 
 async function loginPreset(preset: string): Promise<string> {
@@ -1171,5 +1253,875 @@ describe('E-08 · Compensation de séance (sans remplaçant)', () => {
     const thread = await api(`/api/resources/${resId}/comments`, { token: a1G1Token });
     assert.equal(thread.status, 200);
     assert.equal(thread.data.count, 2);
+  });
+});
+
+describe('Batch 1 Academic Structuring, Teacher Ranks, Week Edits & Rattrapage Room Selection', () => {
+  it('enforces mandatory module assignment on semester creation, section attachment, and module types', async () => {
+    const n1Token = await loginPreset('N1');
+
+    // Creating semester without modules must be rejected (400 SEMESTER_MODULES_REQUIRED)
+    const emptySem = await api('/api/academic/semestres', {
+      method: 'POST',
+      token: n1Token,
+      body: JSON.stringify({
+        code: 'S-EMPTY-26',
+        nom: 'Semestre Sans Modules',
+        niveau: 'L3',
+        periode: 'S5',
+        annee_universitaire: '2025-2026',
+        date_debut: '2026-09-12',
+        date_fin: '2027-01-21',
+        module_ids: [],
+      }),
+    });
+    assert.equal(emptySem.status, 400);
+    assert.equal(emptySem.data.reasonCode, 'SEMESTER_MODULES_REQUIRED');
+
+    // Creating semester with >=1 module succeeds
+    const validSem = await api('/api/academic/semestres', {
+      method: 'POST',
+      token: n1Token,
+      body: JSON.stringify({
+        code: 'S5-L3-26B',
+        nom: 'Semestre 5 Licence 3 (B)',
+        niveau: 'L3',
+        periode: 'S5',
+        annee_universitaire: '2025-2026',
+        date_debut: '2026-09-12',
+        date_fin: '2027-01-21',
+        module_ids: [MOD_ALGO3_ID],
+      }),
+    });
+    assert.equal(validSem.status, 201);
+    const createdSemObj = validSem.data.semestre as { id: string; module_ids: string[] };
+    const semId = String(createdSemObj.id);
+    assert.deepEqual(createdSemObj.module_ids, [MOD_ALGO3_ID]);
+
+    // Adding a new section + groups to that semester succeeds
+    const addSec = await api(`/api/academic/semestres/${semId}/sections`, {
+      method: 'POST',
+      token: n1Token,
+      body: JSON.stringify({
+        code: 'SEC-Z',
+        nom: 'Section Z Info',
+        filiere: 'Informatique',
+        niveau: 'L3',
+        group_count: 2,
+        effectif_max: 28,
+      }),
+    });
+    assert.equal(addSec.status, 201);
+    const createdGroups = addSec.data.groupes as Array<{ id: string }>;
+    assert.equal(createdGroups.length, 2);
+
+    // Module must keep at least one enabled type (CM/TD/TP)
+    const zeroTypes = await api(`/api/academic/modules/${MOD_ALGO3_ID}`, {
+      method: 'PATCH',
+      token: n1Token,
+      body: JSON.stringify({ has_cm: false, has_td: false, has_tp: false }),
+    });
+    assert.equal(zeroTypes.status, 400);
+    assert.equal(zeroTypes.data.reasonCode, 'MODULE_TYPE_REQUIRED');
+
+    // Disable CM on MOD_ALGO3_ID (TD+TP only) -> scheduling CM must fail
+    const tdOnly = await api(`/api/academic/modules/${MOD_ALGO3_ID}`, {
+      method: 'PATCH',
+      token: n1Token,
+      body: JSON.stringify({ has_cm: false, has_td: true, has_tp: false }),
+    });
+    assert.equal(tdOnly.status, 200);
+
+    const cmBlocked = await api('/api/seances', {
+      method: 'POST',
+      token: n1Token,
+      body: JSON.stringify({
+        emploi_du_temps_id: EDT_SEC_B_ID,
+        module_id: MOD_ALGO3_ID,
+        enseignant_id: PROF_ALGO_ID,
+        salle_code: 'AMPHI-B',
+        type: 'CM',
+        jour_semaine: 'JEUDI',
+        creneau_horaire: '17:30-19:00',
+      }),
+    });
+    assert.equal(cmBlocked.status, 400);
+    assert.ok(String(cmBlocked.data.error).length > 0);
+  });
+
+  it('enforces university teacher rank rules including MAA CM exception and VACATAIRE', async () => {
+    const n1Token = await loginPreset('N1');
+
+    const overview = await api('/api/academic/overview', { token: n1Token });
+    assert.equal(overview.status, 200);
+    const teachers = overview.data.teachers as Array<{
+      id: string;
+      grade?: string;
+      statut_enseignant?: string;
+      peut_assurer_cm_exception?: boolean;
+    }>;
+
+    const mabTeacher = teachers.find((t) => t.grade === 'MAB');
+    const maaNoExTeacher = teachers.find(
+      (t) => t.grade === 'MAA' && !t.peut_assurer_cm_exception
+    );
+    assert.ok(mabTeacher, 'Expected seeded MAB teacher');
+    assert.ok(maaNoExTeacher, 'Expected seeded MAA teacher without CM exception');
+
+    // Assign both teachers to ALGO3
+    const assign = await api(`/api/academic/modules/${MOD_ALGO3_ID}/enseignants`, {
+      method: 'PUT',
+      token: n1Token,
+      body: JSON.stringify({
+        enseignant_ids: [PROF_ALGO_ID, PROF_GL_ID, mabTeacher.id, maaNoExTeacher.id],
+      }),
+    });
+    assert.equal(assign.status, 200);
+
+    // 1) MAB cannot teach CM, can teach TD
+    const mabCm = await api('/api/seances', {
+      method: 'POST',
+      token: n1Token,
+      body: JSON.stringify({
+        emploi_du_temps_id: EDT_SEC_B_ID,
+        module_id: MOD_ALGO3_ID,
+        enseignant_id: mabTeacher.id,
+        salle_code: 'AMPHI-B',
+        type: 'CM',
+        jour_semaine: 'JEUDI',
+        creneau_horaire: '17:30-19:00',
+      }),
+    });
+    assert.equal(mabCm.status, 400);
+    assert.match(String(mabCm.data.error), /TD\/TP/);
+
+    // Pick a truly free evening slot & compatible room for MAB TD on EDT_SEC_B_ID
+    let tdPick: { day: string; slot: string; room: string } | null = null;
+    for (const c of [
+      { day: 'SAMEDI', slot: '19:00-20:30' },
+      { day: 'DIMANCHE', slot: '19:00-20:30' },
+      { day: 'LUNDI', slot: '19:00-20:30' },
+      { day: 'JEUDI', slot: '20:30-22:00' },
+    ]) {
+      const av = await api(
+        `/api/seances/availability?edt_id=${EDT_SEC_B_ID}&jour_semaine=${c.day}&creneau_horaire=${encodeURIComponent(c.slot)}&module_id=${MOD_ALGO3_ID}&type=TD&groupe_id=${GRP_G3_ID}`,
+        { token: n1Token }
+      );
+      if (av.status === 200 && av.data.tdTpAllowed) {
+        const freeGroup = (av.data.groups as Array<{ id: string; busy: boolean }>).some(
+          (g) => g.id === GRP_G3_ID && !g.busy
+        );
+        const freeTeacher = (av.data.teachers as Array<{ id: string; busy: boolean }>).some(
+          (t) => t.id === mabTeacher.id && !t.busy
+        );
+        const freeRoom = (av.data.rooms as Array<{ code: string; disabled: boolean }>).find(
+          (r) => !r.disabled
+        );
+        if (freeGroup && freeTeacher && freeRoom) {
+          tdPick = { ...c, room: freeRoom.code };
+          break;
+        }
+      }
+    }
+    assert.ok(tdPick, 'Expected free evening slot for MAB TD');
+
+    const mabTd = await api('/api/seances', {
+      method: 'POST',
+      token: n1Token,
+      body: JSON.stringify({
+        emploi_du_temps_id: EDT_SEC_B_ID,
+        module_id: MOD_ALGO3_ID,
+        groupe_id: GRP_G3_ID,
+        enseignant_id: mabTeacher.id,
+        salle_code: tdPick!.room,
+        type: 'TD',
+        jour_semaine: tdPick!.day,
+        creneau_horaire: tdPick!.slot,
+      }),
+    });
+    assert.equal(mabTd.status, 201);
+
+    // 2) VACATAIRE cannot teach CM, can teach TD
+    const setVacataire = await api(`/api/academic/teachers/${mabTeacher.id}/rank`, {
+      method: 'PATCH',
+      token: n1Token,
+      body: JSON.stringify({ grade: 'VACATAIRE', statut_enseignant: 'VACATAIRE' }),
+    });
+    assert.equal(setVacataire.status, 200);
+
+    const vacCm = await api('/api/seances', {
+      method: 'POST',
+      token: n1Token,
+      body: JSON.stringify({
+        emploi_du_temps_id: EDT_SEC_B_ID,
+        module_id: MOD_ALGO3_ID,
+        enseignant_id: mabTeacher.id,
+        salle_code: 'AMPHI-B',
+        type: 'CM',
+        jour_semaine: 'SAMEDI',
+        creneau_horaire: '19:00-20:30',
+      }),
+    });
+    assert.equal(vacCm.status, 400);
+    assert.match(String(vacCm.data.error), /TD\/TP/);
+
+    // 3) MAA without exception blocked from CM; allowed once CM exception is granted
+    const maaCmBlocked = await api('/api/seances', {
+      method: 'POST',
+      token: n1Token,
+      body: JSON.stringify({
+        emploi_du_temps_id: EDT_SEC_B_ID,
+        module_id: MOD_ALGO3_ID,
+        enseignant_id: maaNoExTeacher.id,
+        salle_code: 'AMPHI-B',
+        type: 'CM',
+        jour_semaine: 'SAMEDI',
+        creneau_horaire: '19:00-20:30',
+      }),
+    });
+    assert.equal(maaCmBlocked.status, 400);
+    assert.match(String(maaCmBlocked.data.error), /TD\/TP/);
+
+    const grantEx = await api(`/api/academic/teachers/${maaNoExTeacher.id}/rank`, {
+      method: 'PATCH',
+      token: n1Token,
+      body: JSON.stringify({ grade: 'MAA', peut_assurer_cm_exception: true }),
+    });
+    assert.equal(grantEx.status, 200);
+
+    // Find a free AMPHI slot for MAA CM once exception is granted
+    let cmPick: { day: string; slot: string; room: string } | null = null;
+    for (const day of ['SAMEDI', 'DIMANCHE', 'LUNDI', 'MARDI', 'MERCREDI', 'JEUDI']) {
+      for (const slot of [
+        '19:00-20:30',
+        '20:30-22:00',
+        '17:30-19:00',
+        '16:00-17:30',
+        '14:30-16:00',
+        '13:00-14:30',
+        '11:00-12:30',
+        '09:30-11:00',
+        '08:00-09:30',
+      ]) {
+        const av = await api(
+          `/api/seances/availability?edt_id=${EDT_SEC_B_ID}&jour_semaine=${day}&creneau_horaire=${encodeURIComponent(slot)}&module_id=${MOD_ALGO3_ID}&type=CM`,
+          { token: n1Token }
+        );
+        if (av.status === 200 && av.data.cmAllowed) {
+          const freeTeacher = (
+            av.data.teachers as Array<{ id: string; busy: boolean; rankAllowed?: boolean }>
+          ).some((t) => t.id === maaNoExTeacher.id && !t.busy && t.rankAllowed !== false);
+          const freeRoom = (av.data.rooms as Array<{ code: string; disabled: boolean }>).find(
+            (r) => !r.disabled
+          );
+          if (freeTeacher && freeRoom) {
+            cmPick = { day, slot, room: freeRoom.code };
+            break;
+          }
+        }
+      }
+      if (cmPick) break;
+    }
+    assert.ok(cmPick, 'Expected free slot for MAA CM');
+
+    const maaCmAllowed = await api('/api/seances', {
+      method: 'POST',
+      token: n1Token,
+      body: JSON.stringify({
+        emploi_du_temps_id: EDT_SEC_B_ID,
+        module_id: MOD_ALGO3_ID,
+        enseignant_id: maaNoExTeacher.id,
+        salle_code: cmPick!.room,
+        type: 'CM',
+        jour_semaine: cmPick!.day,
+        creneau_horaire: cmPick!.slot,
+      }),
+    });
+    assert.equal(maaCmAllowed.status, 201);
+  });
+
+  it('supports week-specific session editing and punctual session adding on published EDT with teacher & student notifications', async () => {
+    const n1Token = await loginPreset('N1');
+    const w1Start = '2026-09-19';
+    const w1End = '2026-09-24';
+    const w2Start = '2026-09-26';
+    const w2End = '2026-10-01';
+
+    const week1Before = await api(
+      `/api/edt/${EDT_SEC_A_ID}/week-view?week_start=${w1Start}&week_end=${w1End}`,
+      { token: n1Token }
+    );
+    assert.equal(week1Before.status, 200);
+    const w1Seances = week1Before.data.seances as Array<{
+      id: string;
+      module_id: string;
+      groupe_id: string | null;
+      salle_code: string;
+      type: string;
+      jour_semaine: string;
+      creneau_horaire: string;
+      date_seance?: string | null;
+    }>;
+    const targetTd = w1Seances.find((s) => s.type === 'TD');
+    assert.ok(targetTd);
+    const origRoom = targetTd!.salle_code;
+
+    // Pick a truly available compatible room at targetTd's slot
+    const availForPatch = await api(
+      `/api/seances/availability?edt_id=${EDT_SEC_A_ID}&jour_semaine=${targetTd!.jour_semaine}&creneau_horaire=${encodeURIComponent(targetTd!.creneau_horaire)}&module_id=${targetTd!.module_id}&type=${targetTd!.type}&exclude_seance_id=${targetTd!.id}${targetTd!.groupe_id ? `&groupe_id=${targetTd!.groupe_id}` : ''}${targetTd!.date_seance ? `&date_seance=${targetTd!.date_seance}` : ''}`,
+      { token: n1Token }
+    );
+    assert.equal(availForPatch.status, 200);
+    const altRoom = (availForPatch.data.rooms as Array<{ code: string; disabled: boolean }>).find(
+      (r) => !r.disabled && r.code !== origRoom
+    );
+    assert.ok(altRoom, 'Expected an alternative free compatible room');
+    const newRoom = altRoom!.code;
+    const notifCountBefore = store.notifications.length;
+
+    // Modify TD room ONLY for Week 1 on locked/published EDT
+    const patchRes = await api(`/api/edt/${EDT_SEC_A_ID}/week-seance`, {
+      method: 'PATCH',
+      token: n1Token,
+      body: JSON.stringify({
+        seance_id: targetTd!.id,
+        week_start: w1Start,
+        week_end: w1End,
+        salle_code: newRoom,
+        motif_modification: 'Changement ponctuel de salle S1',
+      }),
+    });
+    assert.equal(patchRes.status, 200);
+    assert.ok(Number(patchRes.data.notifiedTeachersCount) >= 1);
+    assert.ok(Number(patchRes.data.notifiedStudentsCount) >= 1);
+    assert.ok(store.notifications.length > notifCountBefore);
+
+    // Find a free evening slot/room in Week 1 for adding a punctual session
+    let addSlotPick: { day: string; date: string; slot: string; room: string } | null = null;
+    const w1Candidates = [
+      { day: 'SAMEDI', date: '2026-09-19', slot: '19:00-20:30' },
+      { day: 'DIMANCHE', date: '2026-09-20', slot: '19:00-20:30' },
+      { day: 'JEUDI', date: '2026-09-24', slot: '20:30-22:00' },
+    ];
+    for (const c of w1Candidates) {
+      const av = await api(
+        `/api/seances/availability?edt_id=${EDT_SEC_A_ID}&jour_semaine=${c.day}&creneau_horaire=${encodeURIComponent(c.slot)}&module_id=${MOD_ALGO3_ID}&type=TD&groupe_id=${GRP_G1_ID}&date_seance=${c.date}`,
+        { token: n1Token }
+      );
+      if (av.status === 200 && av.data.tdTpAllowed) {
+        const freeTeacher = (av.data.teachers as Array<{ id: string; busy: boolean }>).some(
+          (t) => t.id === PROF_ALGO_ID && !t.busy
+        );
+        const freeGroup = (av.data.groups as Array<{ id: string; busy: boolean }>).some(
+          (g) => g.id === GRP_G1_ID && !g.busy
+        );
+        const freeRoom = (av.data.rooms as Array<{ code: string; disabled: boolean }>).find(
+          (r) => !r.disabled
+        );
+        if (freeTeacher && freeGroup && freeRoom) {
+          addSlotPick = { ...c, room: freeRoom.code };
+          break;
+        }
+      }
+    }
+    assert.ok(addSlotPick, 'Expected a free evening slot in Week 1');
+
+    // Add a punctual session ONLY for Week 1
+    const addRes = await api(`/api/edt/${EDT_SEC_A_ID}/week-seances`, {
+      method: 'POST',
+      token: n1Token,
+      body: JSON.stringify({
+        date_seance: addSlotPick!.date,
+        week_start: w1Start,
+        week_end: w1End,
+        jour_semaine: addSlotPick!.day,
+        creneau_horaire: addSlotPick!.slot,
+        module_id: MOD_ALGO3_ID,
+        type: 'TD',
+        groupe_id: GRP_G1_ID,
+        enseignant_id: PROF_ALGO_ID,
+        salle_code: addSlotPick!.room,
+        motif_modification: 'Séance additionnelle Semaine 1',
+      }),
+    });
+    assert.equal(addRes.status, 201);
+    assert.ok(Number(addRes.data.notifiedTeachersCount) >= 1);
+    assert.ok(Number(addRes.data.notifiedStudentsCount) >= 1);
+
+    // Verify Week 1 reflects both changes
+    const week1After = await api(
+      `/api/edt/${EDT_SEC_A_ID}/week-view?week_start=${w1Start}&week_end=${w1End}`,
+      { token: n1Token }
+    );
+    assert.equal(week1After.status, 200);
+    const after1 = week1After.data.seances as Array<{
+      id: string;
+      salle_code: string;
+      creneau_horaire: string;
+      est_modifiee?: boolean;
+      est_ajout_ponctuel?: boolean;
+      motif_modification?: string | null;
+    }>;
+    const edited = after1.find((s) => s.id === targetTd!.id);
+    assert.equal(edited?.salle_code, newRoom);
+    assert.equal(edited?.est_modifiee, true);
+    assert.ok(
+      after1.some((s) => s.est_ajout_ponctuel === true && s.creneau_horaire === addSlotPick!.slot)
+    );
+
+    // Verify Week 2 remains completely untouched
+    const week2After = await api(
+      `/api/edt/${EDT_SEC_A_ID}/week-view?week_start=${w2Start}&week_end=${w2End}`,
+      { token: n1Token }
+    );
+    assert.equal(week2After.status, 200);
+    const after2 = week2After.data.seances as Array<{
+      id: string;
+      salle_code: string;
+      est_ajout_ponctuel?: boolean;
+    }>;
+    const w2Item = after2.find((s) => s.id === targetTd!.id);
+    assert.equal(w2Item?.salle_code, origRoom);
+    assert.equal(
+      after2.some((s) => s.est_ajout_ponctuel === true),
+      false
+    );
+  });
+
+  it('allows teacher to submit rattrapage without a room and requires N1 to pick a room on approval', async () => {
+    const a2Token = await loginPreset('A2');
+    const n1Token = await loginPreset('N1');
+
+    // Find an active seance belonging to A2
+    const seancesRes = await api(`/api/seances?edt_id=${EDT_SEC_A_ID}`, { token: a2Token });
+    assert.equal(seancesRes.status, 200);
+    const ownSeance = (seancesRes.data.seances as Array<{ id: string; type: string; enseignant_id: string }>).find(
+      (s) => s.enseignant_id === PROF_ALGO_ID && s.type === 'CM'
+    );
+    assert.ok(ownSeance);
+
+    // Find a conflict-free date/slot without picking a room yet
+    let freeCandidate: { day: string; date: string; slot: string } | null = null;
+    const candidates = [
+      { day: 'SAMEDI', date: '2026-10-03', slot: '19:00-20:30' },
+      { day: 'DIMANCHE', date: '2026-10-04', slot: '19:00-20:30' },
+      { day: 'JEUDI', date: '2026-10-08', slot: '20:30-22:00' },
+    ];
+    for (const c of candidates) {
+      const check = await api(
+        `/api/rattrapages/availability?seance_origine_id=${ownSeance!.id}&type_demande=RATTRAPAGE&jour_semaine=${c.day}&creneau_horaire=${encodeURIComponent(c.slot)}&date_proposee=${c.date}`,
+        { token: a2Token }
+      );
+      if (check.status === 200 && check.data.available) {
+        freeCandidate = c;
+        break;
+      }
+    }
+    assert.ok(freeCandidate, 'Expected a conflict-free rattrapage slot');
+
+    // Teacher submits rattrapage WITHOUT choosing a room
+    const reqRes = await api('/api/rattrapages', {
+      method: 'POST',
+      token: a2Token,
+      body: JSON.stringify({
+        seance_origine_id: ownSeance!.id,
+        type_demande: 'RATTRAPAGE',
+        motif_absence: 'Congrès scientifique',
+        jour_semaine: freeCandidate!.day,
+        creneau_horaire: freeCandidate!.slot,
+        date_proposee: freeCandidate!.date,
+      }),
+    });
+    assert.equal(reqRes.status, 201);
+    const demande = reqRes.data.demande as { id: string; salle_code: string | null; statut: string };
+    assert.equal(demande.salle_code, null);
+    assert.equal(demande.statut, 'EN_ATTENTE');
+
+    // Availability endpoint lists selectable rooms for N1
+    const availRes = await api(`/api/rattrapages/availability?demande_id=${demande.id}`, {
+      token: n1Token,
+    });
+    assert.equal(availRes.status, 200);
+    assert.equal(availRes.data.available, true);
+    const rooms = availRes.data.rooms as Array<{ code: string; disabled: boolean }>;
+    const selectableRoom = rooms.find((r) => !r.disabled);
+    assert.ok(selectableRoom);
+
+    // Approving without salle_code must fail with ROOM_REQUIRED (400)
+    const missingRoomDecision = await api(`/api/rattrapages/${demande.id}/decision`, {
+      method: 'PATCH',
+      token: n1Token,
+      body: JSON.stringify({ statut: 'APPROUVEE' }),
+    });
+    assert.equal(missingRoomDecision.status, 400);
+    assert.equal(missingRoomDecision.data.reasonCode, 'ROOM_REQUIRED');
+
+    // Approving with selected room succeeds and creates punctual rattrapage session in that room
+    const approveRes = await api(`/api/rattrapages/${demande.id}/decision`, {
+      method: 'PATCH',
+      token: n1Token,
+      body: JSON.stringify({
+        statut: 'APPROUVEE',
+        salle_code: selectableRoom!.code,
+      }),
+    });
+    assert.equal(approveRes.status, 200);
+    const approvedDemande = approveRes.data.demande as { salle_code: string; statut: string };
+    const createdSeance = approveRes.data.seance as { salle_code: string; est_ponctuelle: boolean; statut: string };
+    assert.equal(approvedDemande.statut, 'APPROUVEE');
+    assert.equal(approvedDemande.salle_code, selectableRoom!.code);
+    assert.equal(createdSeance.salle_code, selectableRoom!.code);
+    assert.equal(createdSeance.est_ponctuelle, true);
+    assert.equal(createdSeance.statut, 'RATTRAPAGE');
+  });
+
+  it('routes teacher module changes from N1 Chef Dept to N2 Dean for approval before applying', async () => {
+    const n1Token = await loginPreset('N1');
+    const n2Token = await loginPreset('N2');
+    const a2Token = await loginPreset('A2');
+
+    // Before proposal: PROF_BDD_ID is NOT teaching ALGO3 (only BDD2)
+    const beforeHasAlgo = store.module_enseignants.some(
+      (me) => me.enseignant_id === PROF_BDD_ID && me.module_id === MOD_ALGO3_ID
+    );
+    assert.equal(beforeHasAlgo, false);
+
+    // Proposing exact same modules must reject 400 NO_CHANGES_DETECTED
+    const currentMods = store.module_enseignants
+      .filter((me) => me.enseignant_id === PROF_BDD_ID)
+      .map((me) => me.module_id);
+    const noopRes = await api(`/api/academic/teachers/${PROF_BDD_ID}/modules-request`, {
+      method: 'POST',
+      token: n1Token,
+      body: JSON.stringify({ module_ids: currentMods }),
+    });
+    assert.equal(noopRes.status, 400);
+    assert.equal(noopRes.data.reasonCode, 'NO_CHANGES_DETECTED');
+
+    // 1) N1 proposes new module list for PROF_BDD_ID (adding ALGO3 + keeping SYS2)
+    const proposeRes = await api(`/api/academic/teachers/${PROF_BDD_ID}/modules-request`, {
+      method: 'POST',
+      token: n1Token,
+      body: JSON.stringify({
+        module_ids: [MOD_ALGO3_ID, MOD_SYS2_ID],
+        motif: 'Renforcement équipe pédagogique',
+      }),
+    });
+    assert.equal(proposeRes.status, 201);
+    const reqObj = proposeRes.data.request as { id: string; statut: string };
+    assert.equal(reqObj.statut, 'EN_ATTENTE_DOYEN');
+    assert.ok(Number(proposeRes.data.notifiedDeansCount) >= 1);
+
+    // Module assignments must NOT change yet until Dean approves
+    assert.equal(
+      store.module_enseignants.some(
+        (me) => me.enseignant_id === PROF_BDD_ID && me.module_id === MOD_ALGO3_ID
+      ),
+      false
+    );
+
+    // N1 or A2 cannot approve/reject (403)
+    const n1SelfApprove = await api(`/api/academic/teacher-module-requests/${reqObj.id}/decision`, {
+      method: 'PATCH',
+      token: n1Token,
+      body: JSON.stringify({ statut: 'APPROUVEE' }),
+    });
+    assert.equal(n1SelfApprove.status, 403);
+
+    const a2Decision = await api(`/api/academic/teacher-module-requests/${reqObj.id}/decision`, {
+      method: 'PATCH',
+      token: a2Token,
+      body: JSON.stringify({ statut: 'APPROUVEE' }),
+    });
+    assert.equal(a2Decision.status, 403);
+
+    // N2 Dean can list requests
+    const listRes = await api('/api/academic/teacher-module-requests', { token: n2Token });
+    assert.equal(listRes.status, 200);
+    const reqList = listRes.data.requests as Array<{ id: string; statut: string }>;
+    assert.ok(reqList.some((r) => r.id === reqObj.id && r.statut === 'EN_ATTENTE_DOYEN'));
+
+    // N2 Dean approves -> module_enseignants updates and notifications are sent
+    const notifBefore = store.notifications.length;
+    const approveRes = await api(`/api/academic/teacher-module-requests/${reqObj.id}/decision`, {
+      method: 'PATCH',
+      token: n2Token,
+      body: JSON.stringify({
+        statut: 'APPROUVEE',
+        commentaire_decision: 'Approuvé pour le semestre',
+      }),
+    });
+    assert.equal(approveRes.status, 200);
+    assert.equal((approveRes.data.request as { statut: string }).statut, 'APPROUVEE');
+    assert.ok(store.notifications.length >= notifBefore + 2);
+
+    const updatedTeacherModules = store.module_enseignants
+      .filter((me) => me.enseignant_id === PROF_BDD_ID)
+      .map((me) => me.module_id)
+      .sort();
+    assert.deepEqual(updatedTeacherModules, [MOD_ALGO3_ID, MOD_SYS2_ID].sort());
+
+    // 2) Refusal flow keeps module_enseignants unchanged
+    const refusePropose = await api(`/api/academic/teachers/${PROF_BDD_ID}/modules-request`, {
+      method: 'POST',
+      token: n1Token,
+      body: JSON.stringify({ module_ids: [MOD_SYS2_ID], motif: 'Retrait ALGO3' }),
+    });
+    assert.equal(refusePropose.status, 201);
+    const req2Id = String((refusePropose.data.request as { id: string }).id);
+
+    const refuseRes = await api(`/api/academic/teacher-module-requests/${req2Id}/decision`, {
+      method: 'PATCH',
+      token: n2Token,
+      body: JSON.stringify({ statut: 'REFUSEE', commentaire_decision: 'Maintenir ALGO3' }),
+    });
+    assert.equal(refuseRes.status, 200);
+    assert.equal((refuseRes.data.request as { statut: string }).statut, 'REFUSEE');
+
+    const afterRefuseModules = store.module_enseignants
+      .filter((me) => me.enseignant_id === PROF_BDD_ID)
+      .map((me) => me.module_id)
+      .sort();
+    assert.deepEqual(afterRefuseModules, [MOD_ALGO3_ID, MOD_SYS2_ID].sort());
+  });
+
+  it('PDF roster upload extracts section IA, groups IA1..IA4, and imports students into S1-IA', async () => {
+    const n1Token = await loginPreset('N1');
+    const a2Token = await loginPreset('A2');
+    const SEM_IA_S1_ID = deterministicUuid(35, 3);
+
+    const pdfBuf = await buildSampleIaRosterPdfBuffer();
+
+    // Non-N1 role blocked (403)
+    const deniedForm = new FormData();
+    deniedForm.append('file', new Blob([new Uint8Array(pdfBuf)], { type: 'application/pdf' }), 'ia_roster.pdf');
+    const deniedRes = await apiFormData('/api/academic/parse-roster-pdf', deniedForm, a2Token);
+    assert.equal(deniedRes.status, 403);
+
+    // 1) Preview parse-roster-pdf
+    const parseForm = new FormData();
+    parseForm.append('file', new Blob([new Uint8Array(pdfBuf)], { type: 'application/pdf' }), 'ia_roster.pdf');
+    const parseRes = await apiFormData('/api/academic/parse-roster-pdf', parseForm, n1Token);
+    assert.equal(parseRes.status, 200);
+    assert.equal(parseRes.data.pagesCount, 2);
+
+    const meta = parseRes.data.metadata as {
+      offre_de_formation: string | null;
+      semestre: string | null;
+      annee_academique: string | null;
+    };
+    assert.ok((meta.offre_de_formation ?? '').toLowerCase().includes('intelligence artificielle'));
+    assert.equal(meta.semestre, 'S1');
+
+    const sections = parseRes.data.sections as Array<{
+      code: string;
+      studentCount: number;
+      groups: Array<{ code: string; studentCount: number }>;
+    }>;
+    assert.equal(sections.length, 1);
+    assert.equal(sections[0].code, 'IA');
+    assert.equal(sections[0].studentCount, 16);
+    assert.deepEqual(
+      sections[0].groups.map((g) => g.code),
+      ['IA1', 'IA2', 'IA3', 'IA4']
+    );
+
+    // 2) Import into S1-IA semester via multipart PDF
+    const importForm = new FormData();
+    importForm.append('file', new Blob([new Uint8Array(pdfBuf)], { type: 'application/pdf' }), 'ia_roster.pdf');
+    const importRes = await apiFormData(
+      `/api/academic/semestres/${SEM_IA_S1_ID}/import-pdf`,
+      importForm,
+      n1Token
+    );
+    assert.equal(importRes.status, 201);
+    assert.equal(importRes.data.importedStudentsCount, 16);
+
+    const importedSections = importRes.data.sections as Array<{ id: string; code: string }>;
+    const importedGroups = importRes.data.groupes as Array<{ id: string; code: string; section_id: string }>;
+    assert.equal(importedSections.length, 1);
+    assert.equal(importedSections[0].code, 'IA');
+    assert.deepEqual(
+      importedGroups.map((g) => g.code).sort(),
+      ['IA1', 'IA2', 'IA3', 'IA4']
+    );
+
+    assert.equal(
+      store.semestre_sections.some(
+        (ss) => ss.semestre_id === SEM_IA_S1_ID && ss.section_id === importedSections[0].id
+      ),
+      true
+    );
+    for (const grp of importedGroups) {
+      const enrolledCount = store.etudiant_groupes.filter((eg) => eg.groupe_id === grp.id).length;
+      assert.equal(enrolledCount, 4, `Group ${grp.code} should have 4 enrolled students`);
+    }
+  });
+
+  it('POST /api/edt/generate produces conflict-free wish-prioritized editable BROUILLON timetable for S1-IA', async () => {
+    const n1Token = await loginPreset('N1');
+    const SEM_IA_S1_ID = deterministicUuid(35, 3);
+    const pdfBuf = await buildSampleIaRosterPdfBuffer();
+
+    const importForm = new FormData();
+    importForm.append('file', new Blob([new Uint8Array(pdfBuf)], { type: 'application/pdf' }), 'ia_roster.pdf');
+    const importRes = await apiFormData(
+      `/api/academic/semestres/${SEM_IA_S1_ID}/import-pdf`,
+      importForm,
+      n1Token
+    );
+    assert.equal(importRes.status, 201);
+    const iaSection = (importRes.data.sections as Array<{ id: string; code: string }>)[0];
+
+    // Put SALLE-I05 in MAINTENANCE to prove generator never picks maintenance rooms
+    const rM05 = store.salles.find((s) => s.code === 'SALLE-I05');
+    if (rM05) {
+      rM05.statut = 'MAINTENANCE';
+      rM05.statut_r13 = 'MAINTENANCE';
+    }
+
+    const genRes = await api('/api/edt/generate', {
+      method: 'POST',
+      token: n1Token,
+      body: JSON.stringify({
+        semestre_id: SEM_IA_S1_ID,
+        section_id: iaSection.id,
+        prioritize_wishes: true,
+        allow_evening: true,
+      }),
+    });
+    assert.equal(genRes.status, 201, `Generate failed: ${JSON.stringify(genRes.data)}`);
+
+    const edt = genRes.data.edt as { id: string; statut: string; est_verrouille: boolean; section_id: string };
+    const seances = genRes.data.seances as Array<{
+      id: string;
+      emploi_du_temps_id: string;
+      section_id: string;
+      module_id: string;
+      groupe_id: string | null;
+      enseignant_id: string;
+      salle_code: string;
+      type: 'CM' | 'TD' | 'TP';
+      jour_semaine: string;
+      creneau_horaire: string;
+      statut: string;
+    }>;
+    const stats = genRes.data.stats as {
+      totalRequested: number;
+      totalPlaced: number;
+      conflictsCount: number;
+      wishesMatchedCount: number;
+      modulesCovered: number;
+    };
+
+    assert.equal(edt.statut, 'BROUILLON');
+    assert.equal(edt.est_verrouille, false);
+    assert.equal(edt.section_id, iaSection.id);
+    assert.equal(stats.conflictsCount, 0);
+    assert.ok(stats.totalPlaced > 0, 'Should place generated seances');
+    assert.ok(stats.wishesMatchedCount > 0, 'Should honor teacher wishes');
+    assert.ok(stats.modulesCovered >= 5, 'Should schedule S1-IA modules');
+
+    // Verify all hard invariants on every placed seance
+    const deptById = new Map(store.departements.map((d) => [d.id, d]));
+    const semById = new Map(store.semestres.map((s) => [s.id, s]));
+    const secById = new Map(store.sections.map((s) => [s.id, s]));
+    const modById = new Map(store.modules.map((m) => [m.id, m]));
+    const grpById = new Map(store.groupes.map((g) => [g.id, g]));
+    const userById = new Map(store.utilisateurs.map((u) => [u.id, u]));
+    const roomByCode = new Map(store.salles.map((r) => [r.code.toUpperCase(), r]));
+    const edtById = new Map(store.emplois_du_temps.map((e) => [e.id, e]));
+
+    for (const s of seances) {
+      assert.equal(s.statut, 'BROUILLON');
+      // Never maintenance (SALLE-M01, SALLE-I05) or unallocated C-02 (SALLE-I04)
+      assert.notEqual(s.salle_code, 'SALLE-M01');
+      assert.notEqual(s.salle_code, 'SALLE-I05');
+      assert.notEqual(s.salle_code, 'SALLE-I04');
+
+      // Rank rule on CM
+      const teacher = userById.get(s.enseignant_id);
+      assert.ok(teacher, `Teacher ${s.enseignant_id} must exist`);
+      if (s.type === 'CM') {
+        const rank = resolveTeacherRank(teacher);
+        assert.notEqual(rank, 'MAB');
+        assert.notEqual(rank, 'VACATAIRE');
+        if (rank === 'MAA') {
+          assert.equal(Boolean(teacher.peut_assurer_cm_exception), true);
+        }
+      }
+
+      // CM vs TD/TP exclusivity within section IA
+      if (s.type === 'CM') {
+        const overlapTdTp = seances.some(
+          (o) =>
+            o.id !== s.id &&
+            o.type !== 'CM' &&
+            o.jour_semaine === s.jour_semaine &&
+            o.creneau_horaire === s.creneau_horaire
+        );
+        assert.equal(overlapTdTp, false, `CM overlaps TD/TP at ${s.jour_semaine} ${s.creneau_horaire}`);
+      }
+
+      // Full campus conflict check via detectConflicts
+      const poolWithoutSelf = store.seances.filter(
+        (existing) => existing.id !== s.id && existing.statut !== 'ANNULEE' && !existing.archivee
+      );
+      const conflicts = detectConflicts(
+        poolWithoutSelf,
+        {
+          emploi_du_temps_id: edt.id,
+          section_id: s.section_id,
+          module_id: s.module_id,
+          type: s.type,
+          groupe_id: s.groupe_id,
+          enseignant_id: s.enseignant_id,
+          salle_code: s.salle_code,
+          jour_semaine: s.jour_semaine,
+          creneau_horaire: s.creneau_horaire,
+        },
+        {
+          departements: deptById,
+          semestres: semById,
+          sections: secById,
+          groupes: grpById,
+          modules: modById,
+          utilisateurs: userById,
+          salles: roomByCode,
+          edts: edtById,
+          moduleEnseignants: store.module_enseignants,
+          attributionsSalles: store.attributions_salles,
+        }
+      );
+      assert.equal(
+        conflicts.length,
+        0,
+        `Unexpected conflict on generated seance ${s.module_id} (${s.type}): ${JSON.stringify(conflicts)}`
+      );
+    }
+
+    // Verify N1 can edit the generated BROUILLON timetable before publishing
+    const targetTd = seances.find((s) => s.type === 'TD');
+    assert.ok(targetTd, 'Expected at least one TD seance in generated draft');
+    const avRes = await api(
+      `/api/seances/availability?edt_id=${edt.id}&jour_semaine=JEUDI&creneau_horaire=${encodeURIComponent('16:00-17:30')}&module_id=${targetTd.module_id}&type=TD&exclude_seance_id=${targetTd.id}${targetTd.groupe_id ? `&groupe_id=${targetTd.groupe_id}` : ''}`,
+      { token: n1Token }
+    );
+    assert.equal(avRes.status, 200);
+    const freeRoom = (avRes.data.rooms as Array<{ code: string; disabled: boolean }>).find(
+      (r) => !r.disabled
+    );
+    if (freeRoom && (avRes.data.tdTpAllowed as boolean)) {
+      const editRes = await api(`/api/seances/${targetTd.id}`, {
+        method: 'PATCH',
+        token: n1Token,
+        body: JSON.stringify({
+          jour_semaine: 'JEUDI',
+          creneau_horaire: '16:00-17:30',
+          salle_code: freeRoom.code,
+        }),
+      });
+      assert.equal(editRes.status, 200);
+    }
   });
 });

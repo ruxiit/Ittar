@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import type { M1Labels } from './labels';
 import type { EdtItem, MetaModule, SeanceItem } from './types';
 
@@ -9,6 +9,7 @@ interface SemesterOverviewProps {
   seances: SeanceItem[];
   modules: MetaModule[];
   labels: M1Labels;
+  onWeekChange?: (week: { index: number; start: string; end: string } | null) => void;
   renderWeeklyProgram?: (week: { index: number; start: string; end: string } | null) => React.ReactNode;
 }
 
@@ -41,6 +42,7 @@ export function SemesterOverview({
   seances,
   modules,
   labels,
+  onWeekChange,
   renderWeeklyProgram,
 }: SemesterOverviewProps) {
   const weeks = useMemo(
@@ -59,6 +61,10 @@ export function SemesterOverview({
     if (weeks.length === 0) return null;
     return weeks.find((w) => w.index === selectedWeekIndex) ?? weeks[0];
   }, [weeks, selectedWeekIndex]);
+
+  useEffect(() => {
+    onWeekChange?.(activeWeek);
+  }, [activeWeek, onWeekChange]);
 
   const regularCount = useMemo(
     () => seances.filter((s) => s.statut !== 'RATTRAPAGE' && s.statut !== 'ANNULEE').length,
