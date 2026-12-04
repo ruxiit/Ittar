@@ -4,10 +4,14 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import { motion } from 'framer-motion';
 import {
+  BookOpen,
   CalendarCheck2,
   ChevronLeft,
   ChevronRight,
+  ClipboardList,
+  ExternalLink,
   FileKey2,
+  GraduationCap,
   Lock,
   LogOut,
   QrCode,
@@ -378,6 +382,9 @@ const TAB_ICON_MAP: Record<PortalTabId, React.ComponentType<{ className?: string
   resources: FileKey2,
   progres: Lock,
   audit: ShieldCheck,
+  wishes: ClipboardList,
+  supervision: GraduationCap,
+  cv: BookOpen,
 };
 
 const TAB_FILLED_ICON_MAP: Record<PortalTabId, React.ComponentType<{ className?: string }>> = {
@@ -386,6 +393,9 @@ const TAB_FILLED_ICON_MAP: Record<PortalTabId, React.ComponentType<{ className?:
   resources: FilledResourcesIcon,
   progres: FilledLockIcon,
   audit: FilledAuditIcon,
+  wishes: ClipboardList,
+  supervision: GraduationCap,
+  cv: BookOpen,
 };
 
 const UI_TEXT: Record<
@@ -450,7 +460,7 @@ function SidebarContent({
   isMobileDrawer,
   collapsed,
 }: RoleSidebarProps & { isMobileDrawer: boolean; collapsed: boolean }) {
-  const { lang, setLang } = useLanguage();
+  const { t, lang, setLang } = useLanguage();
   const ui = UI_TEXT[lang];
   const isCollapsed = collapsed && !isMobileDrawer;
   const roleConfig = ROLE_SIDEBAR_CONFIG[user.role];
@@ -507,8 +517,14 @@ function SidebarContent({
             const active = activeTab === tab;
             const OutlineIcon = TAB_ICON_MAP[tab];
             const FilledIcon = TAB_FILLED_ICON_MAP[tab];
-            const itemMeta = roleConfig.items[tab];
-            if (!itemMeta) return null;
+            const itemMeta = roleConfig.items[tab] ?? {
+              label: {
+                ar: t.portal.tabs[tab],
+                fr: t.portal.tabs[tab],
+                en: t.portal.tabs[tab],
+              },
+              desc: { ar: '', fr: '', en: '' },
+            };
 
             return (
               <button
@@ -551,6 +567,27 @@ function SidebarContent({
           })}
         </nav>
       </div>
+
+      {/* CEIL Linguistic Resources Link (Bonus) */}
+      {!collapsed && (
+        <div className="px-3 pb-2">
+          <a
+            href="https://ceil.univ-annaba.dz"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex items-center justify-between rounded-xl border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-2 text-[11px] font-medium text-[#1D1D1F] transition-colors hover:border-[#00752E]/40 hover:bg-[#EAF6EE]"
+          >
+            <span>
+              {lang === 'ar'
+                ? 'CEIL · الموارد اللغوية'
+                : lang === 'fr'
+                  ? 'CEIL · Ressources linguistiques'
+                  : 'CEIL · Language Center'}
+            </span>
+            <ExternalLink className="h-3.5 w-3.5 text-[#00752E]" />
+          </a>
+        </div>
+      )}
 
       {/* Bottom User Profile + Language + Logout */}
       <div className={`space-y-3 border-t border-[#F0F0F5] ${isCollapsed ? 'px-2.5 py-4' : 'p-4'}`}>

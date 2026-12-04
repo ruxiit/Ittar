@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import PDFDocument from 'pdfkit';
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { supabaseAdmin } from '../../config/supabase.js';
 import store, {
@@ -767,6 +768,153 @@ router.post(
         presence,
         absenceStats,
       });
+    } catch (err) {
+      return next(err);
+    }
+  }
+);
+
+/**
+ * GET /api/presences/report?groupe_id=...&format=csv|pdf
+ * P-06: Group attendance report for deliberation jury (N1/N2/N3).
+ */
+router.get(
+  '/report',
+  authenticateJWT,
+  requireRole(ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN, ROLES.N3_RECTORAT),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const groupeId =
+        typeof req.query.groupe_id === 'string' ? req.query.groupe_id.trim() : '';
+      const format =
+        typeof req.query.format === 'string' && req.query.format.trim().toLowerCase() === 'pdf'
+          ? 'pdf'
+          : 'csv';
+
+      if (!groupeId) {
+        return res.status(400).json({ error: 'groupe_id est requis' });
+      }
+
+      const groupesList = await loadGroupes();
+      const groupe = groupesList.find((g) => g.id === groupeId);
+      if (!groupe) {
+        return res.status(404).json({ error: `Groupe '${groupeId}' introuvable` });
+      }
+
+      const studentIds = Array.from(
+        new Set(
+          store.etudiant_groupes
+            .filter((eg) => eg.groupe_id === groupeId)
+            .map((eg) => eg.etudiant_id)
+        )
+      );
+
+      const students = studentIds
+        .map((id) => store.utilisateurs.find((u) => u.id === id))
+        .filter((u): u is NonNullable<typeof u> => Boolean(u))
+        .sort((a, b) => a.nom_complet.localeCompare(b.nom_complet));
+
+      const modulesList = await loadModules();
+      const deptModules = modulesList.filter(
+        (m) => m.departement_id === groupe.departement_id
+      );
+      const targetModules = deptModules.length > 0 ? deptModules : modulesList.slice(0, 4);
+
+      const rows: Array<{
+        matricule: string;
+        nom_complet: string;
+        module_code: string;
+        presences: number;
+        absences: number;
+        justifiees: number;
+        total_seances: number;
+        taux_absence_pct: number;
+        statut: string;
+      }> = [];
+
+      for (const st of students) {
+        for (const mod of targetModules) {
+          const stats = await computeModuleAbsenceStats(st.id, mod.id);
+          rows.push({
+            matricule: st.matricule ?? st.id,
+            nom_complet: st.nom_complet,
+            module_code: stats.module_code,
+            presences: stats.presentCount,
+            absences: stats.absentCount,
+            justifiees: stats.justifiedCount,
+            total_seances: stats.totalSeances,
+            taux_absence_pct: stats.ratePct,
+            statut: stats.thresholdExceeded ? 'SEUIL_DEPASSE' : 'CONFORME',
+          });
+        }
+      }
+
+      const safeCode = groupe.code.replace(/[^a-zA-Z0-9_-]/g, '_');
+
+      if (format === 'csv') {
+        const header =
+          'Matricule,Etudiant,Module,Presences,Absences_Non_Justifiees,Absences_Justifiees,Total_Seances,Taux_Absence_Pct,Statut';
+        const csvLines = rows.map((r) =>
+          [
+            `"${r.matricule}"`,
+            `"${r.nom_complet.replace(/"/g, '""')}"`,
+            `"${r.module_code}"`,
+            r.presences,
+            r.absences,
+            r.justifiees,
+            r.total_seances,
+            r.taux_absence_pct,
+            `"${r.statut}"`,
+          ].join(',')
+        );
+        const csvContent = `\uFEFF${header}\n${csvLines.join('\n')}\n`;
+        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+        res.setHeader(
+          'Content-Disposition',
+          `attachment; filename="rapport-assiduite-${safeCode}.csv"`
+        );
+        return res.status(200).send(csvContent);
+      }
+
+      const pdfBuffer = await new Promise<Buffer>((resolve, reject) => {
+        const doc = new PDFDocument({ size: 'A4', margin: 40 });
+        const chunks: Buffer[] = [];
+        doc.on('data', (chunk: Buffer) => chunks.push(chunk));
+        doc.on('end', () => resolve(Buffer.concat(chunks)));
+        doc.on('error', reject);
+
+        doc.fontSize(15).text('UBMA - Rapport d\'Assiduite (Jury de Deliberation)', {
+          align: 'center',
+        });
+        doc.moveDown(0.4);
+        doc
+          .fontSize(10)
+          .text(`Groupe : ${groupe.code} (${groupe.nom})  |  Date : ${new Date().toISOString().slice(0, 10)}`, {
+            align: 'center',
+          });
+        doc.moveDown(1);
+
+        if (rows.length === 0) {
+          doc.fontSize(11).text('Aucun etudiant inscrit dans ce groupe.');
+        } else {
+          for (const r of rows) {
+            doc
+              .fontSize(9)
+              .text(
+                `${r.matricule} | ${r.nom_complet} | ${r.module_code} | Pres: ${r.presences} | Abs: ${r.absences} | Just: ${r.justifiees} | Taux: ${r.taux_absence_pct}% | ${r.statut}`
+              );
+          }
+        }
+
+        doc.end();
+      });
+
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="rapport-assiduite-${safeCode}.pdf"`
+      );
+      return res.status(200).send(pdfBuffer);
     } catch (err) {
       return next(err);
     }

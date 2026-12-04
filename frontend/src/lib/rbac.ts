@@ -186,6 +186,9 @@ const DEFAULT_TAB_ORDER: PortalTabId[] = [
   'resources',
   'progres',
   'audit',
+  'wishes',
+  'supervision',
+  'cv',
 ];
 
 function moduleTabAccess(role: CanonicalRole, tab: PortalTabId): AccessLevel {
@@ -200,6 +203,12 @@ function moduleTabAccess(role: CanonicalRole, tab: PortalTabId): AccessLevel {
       return RBAC_MATRIX[role].exclusions;
     case 'progres':
       return PROGRES_ACCESS[role];
+    case 'wishes':
+      return RBAC_MATRIX[role].wishes;
+    case 'supervision':
+      return RBAC_MATRIX[role].supervision;
+    case 'cv':
+      return RBAC_MATRIX[role].cv;
     default:
       return 'none';
   }

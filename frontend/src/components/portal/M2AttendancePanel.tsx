@@ -2501,13 +2501,86 @@ function PresencesListCard({
   copy: LocalizedCopy;
   lang: Lang;
 }) {
+  const [exportGroupId, setExportGroupId] = useState<string>('');
+  const [exportGroups, setExportGroups] = useState<GroupeMeta[]>([]);
+  const [exportingFmt, setExportingFmt] = useState<'csv' | 'pdf' | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const meta = await apiRequest<EdtMetaResponse>('/edt/meta');
+        if (!active) return;
+        const list = Array.isArray(meta?.groupes) ? meta.groupes : [];
+        setExportGroups(list);
+        if (list.length > 0) setExportGroupId((prev) => prev || list[0].id);
+      } catch {
+        // non-fatal
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function handleExportJuryReport(format: 'csv' | 'pdf') {
+    if (!exportGroupId) return;
+    setExportingFmt(format);
+    try {
+      const grp = exportGroups.find((g) => g.id === exportGroupId);
+      const code = (grp?.code || 'groupe').replace(/[^a-zA-Z0-9_-]/g, '_');
+      await apiDownloadBlob(
+        `/presences/report?groupe_id=${encodeURIComponent(exportGroupId)}&format=${format}`,
+        `rapport-assiduite-${code}.${format}`
+      );
+    } finally {
+      setExportingFmt(null);
+    }
+  }
+
   return (
     <section className="rounded-3xl border border-[#E5E5EA] bg-[#FFFFFF] p-4 shadow-[0_1px_2px_rgba(0,0,0,0.04)] sm:p-5">
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="text-sm font-bold text-[#1D1D1F] sm:text-base">{copy.recordsTitle}</h3>
-        <span className="rounded-full border border-[#E5E5EA] bg-[#F5F5F7] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[#6E6E73]">
-          {presences.length}
-        </span>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <h3 className="text-sm font-bold text-[#1D1D1F] sm:text-base">{copy.recordsTitle}</h3>
+          <span className="rounded-full border border-[#E5E5EA] bg-[#F5F5F7] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[#6E6E73]">
+            {presences.length}
+          </span>
+        </div>
+
+        {exportGroups.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={exportGroupId}
+              onChange={(e) => setExportGroupId(e.target.value)}
+              className="rounded-xl border border-[#E5E5EA] bg-[#F5F5F7] px-2.5 py-1.5 font-mono text-xs text-[#1D1D1F] focus:border-[#00752E] focus:outline-none"
+            >
+              {exportGroups.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.code}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              disabled={!exportGroupId || exportingFmt !== null}
+              onClick={() => void handleExportJuryReport('csv')}
+              className="inline-flex items-center gap-1 rounded-full border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-1.5 text-xs font-semibold text-[#1D1D1F] hover:bg-white cursor-pointer disabled:opacity-50"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>{exportingFmt === 'csv' ? '...' : 'CSV'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={!exportGroupId || exportingFmt !== null}
+              onClick={() => void handleExportJuryReport('pdf')}
+              className="inline-flex items-center gap-1 rounded-full bg-[#00752E] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#005C24] cursor-pointer disabled:opacity-50"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>{exportingFmt === 'pdf' ? '...' : 'PDF'}</span>
+            </button>
+          </div>
+        )}
       </div>
 
       {presences.length === 0 ? (

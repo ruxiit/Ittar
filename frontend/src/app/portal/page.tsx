@@ -31,6 +31,11 @@ import { M2AttendancePanel } from '@/components/portal/M2AttendancePanel';
 import { M3ResourcesPanel } from '@/components/portal/M3ResourcesPanel';
 import { ProgresReadOnlyPanel } from '@/components/portal/ProgresReadOnlyPanel';
 import { W3ExclusionsAuditPanel } from '@/components/portal/W3ExclusionsAuditPanel';
+import {
+  M4WishesPanel,
+  M5SupervisionPanel,
+  M6CvOrcidPanel,
+} from '@/components/portal/BonusModulesPanel';
 
 const VALID_PRESETS: DemoPreset[] = ['N1', 'A2', 'A1_G1', 'A1_G2', 'N2'];
 
@@ -319,6 +324,12 @@ function PortalWorkspace() {
                 onDataChanged={handleDataChanged}
               />
             )}
+
+            {activeTab === 'wishes' && <M4WishesPanel userRole={authUser.role} />}
+
+            {activeTab === 'supervision' && <M5SupervisionPanel userRole={authUser.role} />}
+
+            {activeTab === 'cv' && <M6CvOrcidPanel userRole={authUser.role} />}
           </div>
         </main>
 
