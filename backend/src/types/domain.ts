@@ -53,6 +53,8 @@ export interface Section {
   filiere: string;
   niveau: string;
   annee_universitaire: string;
+  defaultAmphiId?: string | null;
+  studentCount?: number;
   created_at?: string;
 }
 
@@ -67,6 +69,8 @@ export interface Groupe {
   filiere?: string | null;
   annee_universitaire?: string;
   effectif_max: number;
+  defaultAmphiId?: string | null;
+  studentCount?: number;
   created_at?: string;
 }
 
@@ -98,6 +102,7 @@ export interface Utilisateur {
   statut_enseignant?: StatutEnseignant;
   grade?: GradeEnseignant | string;
   peut_assurer_cm_exception?: boolean;
+  unavailableDates?: string[];
   actif: boolean;
   created_at?: string;
   updated_at?: string;
@@ -129,6 +134,8 @@ export interface Module {
   volume_cm?: number;
   volume_td?: number;
   volume_tp?: number;
+  durationMinutes?: number;
+  requiredAmphiId?: string | null;
   created_at?: string;
 }
 
@@ -192,6 +199,7 @@ export interface Salle {
   equipements: string[];
   statut_r13?: SalleStatut;
   statut?: SalleStatut;
+  unavailableDates?: string[];
   created_at?: string;
 }
 
@@ -650,6 +658,57 @@ export interface PrivateFileEntry {
   buffer: Buffer;
   mimeType: string;
   fileName: string;
+}
+
+export type ExamSpacingPattern =
+  | 'DAY_BY_DAY'
+  | 'EVERY_TWO_DAYS'
+  | 'EVERY_THREE_DAYS'
+  | 'TWO_DAY_BLOCKS'
+  | 'THREE_DAY_BLOCKS';
+
+export type ExamSchedulingMode = ExamSpacingPattern | 'PROBABILISTIC';
+
+export type ExamPatternWeights = Partial<Record<ExamSpacingPattern, number>>;
+
+export interface ExamScheduleEntry {
+  id: string;
+  moduleId: string;
+  moduleCode: string;
+  moduleName: string;
+  professorId: string;
+  professorName: string;
+  classId: string;
+  className: string;
+  studentCount: number;
+  amphiId: string;
+  amphiName: string;
+  amphiCapacity: number;
+  date: string; // YYYY-MM-DD (never Friday)
+  jourSemaine: string;
+  timeSlot: string;
+  durationMinutes: number;
+  usedDefaultAmphi: boolean;
+  patternApplied: ExamSpacingPattern;
+}
+
+export interface SavedExamSchedule {
+  id: string;
+  departement_id: string;
+  title: string;
+  semestre?: string | null;
+  startDate: string;
+  includeSaturday: boolean;
+  maxExamsPerClassPerDay: number;
+  keepBlocksContiguous: boolean;
+  schedulingMode: ExamSchedulingMode;
+  patternWeights?: ExamPatternWeights;
+  timeSlots: string[];
+  seed: number;
+  qualityScore: number;
+  entries: ExamScheduleEntry[];
+  createdBy: string;
+  created_at: string;
 }
 
 export interface ChaosState {

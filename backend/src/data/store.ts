@@ -8,6 +8,7 @@ import type {
   DemoPreset,
   RessourceCommentaire,
   Salle,
+  SavedExamSchedule,
   TeacherAbsenceSignal,
   Utilisateur,
 } from '../types/domain.js';
@@ -34,6 +35,7 @@ const initial = createDemoDataset(8);
 const decisions_exclusion: DecisionExclusion[] = [];
 const teacher_absences: TeacherAbsenceSignal[] = [];
 const demandes_affectation_modules: DemandeAffectationModules[] = [];
+const exam_schedules: SavedExamSchedule[] = [];
 
 export const chaosState: ChaosState = {
   r13Offline: false,
@@ -108,6 +110,7 @@ export const store = {
   voeux: initial.voeux,
   affectations: initial.affectations,
   absences_enseignants: initial.absences_enseignants,
+  exam_schedules,
   demoClockOffsetMs: 0,
   chaosState,
   progresIdempotencyKeys,
@@ -164,6 +167,7 @@ export function resetStore(): void {
   store.voeux.splice(0, store.voeux.length, ...fresh.voeux);
   store.affectations.splice(0, store.affectations.length, ...fresh.affectations);
   store.absences_enseignants.splice(0, store.absences_enseignants.length, ...fresh.absences_enseignants);
+  store.exam_schedules.splice(0, store.exam_schedules.length);
   store.demoClockOffsetMs = 0;
   store.chaosState.r13Offline = false;
   store.chaosState.progresOffline = false;

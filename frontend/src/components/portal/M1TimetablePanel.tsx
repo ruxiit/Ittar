@@ -50,6 +50,7 @@ import { SemesterOverview } from './m1/SemesterOverview';
 import { AcademicStructurePanel } from './m1/AcademicStructurePanel';
 import { RattrapageApproveModal } from './m1/RattrapageApproveModal';
 import { GenerateTimetableModal } from './m1/GenerateTimetableModal';
+import { ExamScheduleGeneratorPanel } from './m1/ExamScheduleGeneratorPanel';
 
 function filterSeancesForWeek(
   seances: SeanceItem[],
@@ -112,7 +113,7 @@ export function M1TimetablePanel({
   const [loading, setLoading] = useState(true);
   const [refreshTick, setRefreshTick] = useState(0);
   const [showEvening, setShowEvening] = useState(false);
-  const [viewMode, setViewMode] = useState<'week' | 'semester' | 'structure'>('week');
+  const [viewMode, setViewMode] = useState<'week' | 'semester' | 'structure' | 'exams'>('week');
   const [activeSemesterWeek, setActiveSemesterWeek] = useState<{
     index: number;
     start: string;
@@ -1028,6 +1029,23 @@ export function M1TimetablePanel({
                   {labels.structureView}
                 </button>
               )}
+              {(isN1 || isN2) && (
+                <button
+                  type="button"
+                  onClick={() => setViewMode('exams')}
+                  className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
+                    viewMode === 'exams'
+                      ? 'bg-white text-[#1D1D1F] shadow-sm'
+                      : 'text-[#6E6E73] hover:text-[#1D1D1F]'
+                  }`}
+                >
+                  {lang === 'ar'
+                    ? 'امتحانات EMD'
+                    : lang === 'fr'
+                      ? 'Examens EMD'
+                      : 'Exam Generator'}
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -1155,6 +1173,17 @@ export function M1TimetablePanel({
               </div>
             );
           };
+
+          if (viewMode === 'exams' && (isN1 || isN2)) {
+            return (
+              <ExamScheduleGeneratorPanel
+                onSaved={() => {
+                  triggerRefresh();
+                  onDataChanged?.();
+                }}
+              />
+            );
+          }
 
           if (viewMode === 'structure' && isN1) {
             return (
