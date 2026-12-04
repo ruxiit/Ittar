@@ -248,3 +248,19 @@ export interface TeacherAbsenceAlertItem {
   departement_code?: string | null;
   resolu_par_nom?: string | null;
 }
+
+export interface RattrapageAvailabilityResponse {
+  available: boolean;
+  error: string | null;
+  message?: string | null;
+  resource: string | null;
+  conflicts: Array<{ resource: string; message: string }>;
+  r13Status: string;
+  requiredCapacity: number;
+  roomCapacity: number | null;
+  suggestedRooms: Array<{ code: string; capacite: number; type: string }>;
+  date?: string;
+  jour_semaine?: string;
+  creneau_horaire?: string;
+  salle_code?: string;
+}

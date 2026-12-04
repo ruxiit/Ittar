@@ -40,7 +40,19 @@ export interface M1Labels {
   exportIcs: string;
   printPdf: string;
   publishLock: string;
+  publishUpdateBtn: string;
   unlockEdt: string;
+  editAsDraftBtn: string;
+  openExistingDraftBtn: string;
+  deleteDraftBtn: string;
+  deleteDraftModalTitle: string;
+  deleteDraftModalBody: string;
+  confirmDeleteBtn: string;
+  revisionDraftBanner: string;
+  draftCreatedSuccess: string;
+  draftDeletedSuccess: string;
+  updatePublishedSuccess: string;
+  sectionHasEdtHint: string;
   addSeance: string;
   createEdt: string;
   newEdtTitle: string;
@@ -50,6 +62,11 @@ export interface M1Labels {
   createBtn: string;
   lockedBadge: string;
   draftBadge: string;
+  allMyEdts: string;
+  createdSuccess: string;
+  r13DegradedWarning: string;
+  rattrapageSubmittedSuccess: string;
+  sessionsUnit: string;
   rattrapageBtn: string;
   rattrapageQueueTitle: string;
   approve: string;
@@ -67,6 +84,10 @@ export interface M1Labels {
   sectionWide: string;
   busy: string;
   maintenance: string;
+  disabledMaintenanceBadge: string;
+  maintenanceEditableHint: string;
+  maintenanceReadonlyHint: string;
+  reassignRoomBtn: string;
   roomsBtn: string;
   roomsModalTitle: string;
   roomAvailableBadge: string;
@@ -129,6 +150,7 @@ export interface M1Labels {
   sessionTypes: Record<'CM' | 'TD' | 'TP', string>;
   statuses: Record<string, string>;
   w1Steps: Record<string, string>;
+  w4Steps: Record<string, string>;
 }
 
 export const M1_LABELS: Record<Lang, M1Labels> = {
@@ -146,7 +168,23 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
     exportIcs: 'تصدير .ics',
     printPdf: 'طباعة PDF',
     publishLock: 'نشر وقفل',
+    publishUpdateBtn: 'نشر التحديث',
     unlockEdt: 'فتح القفل',
+    editAsDraftBtn: 'تعديل كمسودة',
+    openExistingDraftBtn: 'فتح مسودة التعديل',
+    deleteDraftBtn: 'حذف المسودة',
+    deleteDraftModalTitle: 'تأكيد حذف المسودة',
+    deleteDraftModalBody:
+      'سيتم حذف هذه المسودة وجميع حصصها نهائياً. إذا كانت مسودة تعديل لجدول منشور، فسيبقى الجدول المنشور الأصلي سارياً دون تغيير.',
+    confirmDeleteBtn: 'تأكيد الحذف',
+    revisionDraftBanner:
+      'مسودة تعديل لجدول منشور : جميع التغييرات محفوظة في المسودة ولن تصل للأساتذة والطلبة إلا بعد نشر التحديث.',
+    draftCreatedSuccess:
+      'تم فتح مسودة تعديل للجدول المنشور. يمكنك تعديل الحصص بحرية ثم نشر التحديث.',
+    draftDeletedSuccess: 'تم حذف المسودة بنجاح.',
+    updatePublishedSuccess:
+      'تم نشر التحديث بنجاح وإرسال الإشعارات للأساتذة والطلبة المعنيين.',
+    sectionHasEdtHint: 'هذه الشعبة تملك جدولاً بالفعل لهذا السداسي.',
     addSeance: 'إضافة حصة',
     createEdt: 'جدول جديد',
     newEdtTitle: 'إنشاء جدول لشعبة',
@@ -156,6 +194,13 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
     createBtn: 'إنشاء',
     lockedBadge: 'منشور ومقفل',
     draftBadge: 'مسودة',
+    allMyEdts: 'كل حصصي المبرمجة',
+    createdSuccess: 'تمت إضافة الحصة إلى جدول التوقيت بنجاح',
+    r13DegradedWarning:
+      'الوضع المحدود (R13 غير متصل) : يمكن حفظ الحصص كمسودات غير متحقق منها إلى حين عودة خدمة القاعات R13.',
+    rattrapageSubmittedSuccess:
+      'تم إرسال طلب الاستدراك / التعويض بنجاح وبانتظار مصادقة رئيس القسم',
+    sessionsUnit: 'حصة',
     rattrapageBtn: 'استدراك / تعويض',
     rattrapageQueueTitle: 'طلبات الاستدراك والتعويض',
     approve: 'موافقة',
@@ -173,6 +218,12 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
     sectionWide: 'الشعبة كاملة',
     busy: 'مشغول',
     maintenance: 'صيانة',
+    disabledMaintenanceBadge: 'معطّلة (صيانة)',
+    maintenanceEditableHint:
+      'القاعة في حالة صيانة : هذه الحصة معطّلة مؤقتاً، ويمكن للقسم تعديلها أو تغيير القاعة لإعادة تفعيلها حتى على جدول منشور.',
+    maintenanceReadonlyHint:
+      'القاعة في حالة صيانة : هذه الحصة معطّلة مؤقتاً بانتظار تغيير القاعة من طرف القسم.',
+    reassignRoomBtn: 'تغيير القاعة',
     roomsBtn: 'القاعات',
     roomsModalTitle: 'حالة القاعات',
     roomAvailableBadge: 'متاحة',
@@ -259,6 +310,11 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
       PUBLICATION_VERROUILLAGE: 'النشر والقفل',
       NOTIFICATION_CONCERNES: 'الإشعار',
     },
+    w4Steps: {
+      DEMANDE_A2: 'إبلاغ واقتراح (الأستاذ)',
+      VERIFICATION_AUTO: 'فحص التعارضات و R13',
+      DECISION_N1: 'مصادقة رئيس القسم',
+    },
   },
   fr: {
     titleChef: 'Emploi du temps',
@@ -274,7 +330,23 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
     exportIcs: 'Exporter .ics',
     printPdf: 'PDF',
     publishLock: 'Publier & Verrouiller',
+    publishUpdateBtn: 'Publier la mise à jour',
     unlockEdt: 'Déverrouiller',
+    editAsDraftBtn: 'Modifier en brouillon',
+    openExistingDraftBtn: 'Ouvrir le brouillon',
+    deleteDraftBtn: 'Supprimer le brouillon',
+    deleteDraftModalTitle: 'Supprimer le brouillon ?',
+    deleteDraftModalBody:
+      'Ce brouillon et toutes ses séances seront supprimés définitivement. Si ce brouillon révise un planning publié, l’original reste actif.',
+    confirmDeleteBtn: 'Supprimer',
+    revisionDraftBanner:
+      'Brouillon de mise à jour : vos modifications sont enregistrées ici et ne seront visibles par les enseignants et étudiants qu’après publication.',
+    draftCreatedSuccess:
+      'Brouillon de révision créé. Modifiez les séances librement puis publiez la mise à jour.',
+    draftDeletedSuccess: 'Brouillon supprimé avec succès.',
+    updatePublishedSuccess:
+      'Mise à jour publiée et notifications envoyées aux enseignants et étudiants concernés.',
+    sectionHasEdtHint: 'Cette section possède déjà un emploi du temps pour ce semestre.',
     addSeance: 'Ajouter une séance',
     createEdt: 'Nouveau planning',
     newEdtTitle: 'Nouvel emploi du temps (Section)',
@@ -284,6 +356,12 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
     createBtn: 'Créer',
     lockedBadge: 'Publié',
     draftBadge: 'Brouillon',
+    allMyEdts: 'Tous mes cours',
+    createdSuccess: 'Séance créée et ajoutée à l’emploi du temps',
+    r13DegradedWarning:
+      'Mode dégradé (R13 hors ligne) : les séances sont enregistrées en brouillon non vérifié jusqu’au retour de R13.',
+    rattrapageSubmittedSuccess: 'Demande de rattrapage / remplacement transmise au département',
+    sessionsUnit: 'séances',
     rattrapageBtn: 'Rattrapage',
     rattrapageQueueTitle: 'Demandes de rattrapage',
     approve: 'Valider',
@@ -301,6 +379,12 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
     sectionWide: 'Toute la section',
     busy: 'Occupé',
     maintenance: 'Maintenance',
+    disabledMaintenanceBadge: 'Désactivée (maint.)',
+    maintenanceEditableHint:
+      'Salle en maintenance : cette séance est temporairement désactivée mais reste modifiable par le département (changement de salle ou créneau).',
+    maintenanceReadonlyHint:
+      'Salle en maintenance : séance temporairement désactivée en attente de réaffectation par le département.',
+    reassignRoomBtn: 'Changer de salle',
     roomsBtn: 'Salles',
     roomsModalTitle: 'État des salles',
     roomAvailableBadge: 'Disponible',
@@ -387,6 +471,11 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
       PUBLICATION_VERROUILLAGE: 'Publication',
       NOTIFICATION_CONCERNES: 'Notification',
     },
+    w4Steps: {
+      DEMANDE_A2: 'Signalement (A2)',
+      VERIFICATION_AUTO: 'Conflits & R13',
+      DECISION_N1: 'Décision N1',
+    },
   },
   en: {
     titleChef: 'Timetable',
@@ -402,7 +491,23 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
     exportIcs: 'Export .ics',
     printPdf: 'PDF',
     publishLock: 'Publish & Lock',
+    publishUpdateBtn: 'Publish update',
     unlockEdt: 'Unlock',
+    editAsDraftBtn: 'Edit as draft',
+    openExistingDraftBtn: 'Open revision draft',
+    deleteDraftBtn: 'Delete draft',
+    deleteDraftModalTitle: 'Delete draft timetable?',
+    deleteDraftModalBody:
+      'This draft and all its sessions will be permanently deleted. If it revises a published timetable, the original remains active.',
+    confirmDeleteBtn: 'Delete',
+    revisionDraftBanner:
+      'Revision draft: changes are saved here and will only become visible to teachers and students once you publish the update.',
+    draftCreatedSuccess:
+      'Revision draft created. Edit sessions freely and publish the update when ready.',
+    draftDeletedSuccess: 'Draft deleted successfully.',
+    updatePublishedSuccess:
+      'Update published and notifications sent to affected teachers and students.',
+    sectionHasEdtHint: 'This section already has a timetable for this semester.',
     addSeance: 'Add session',
     createEdt: 'New timetable',
     newEdtTitle: 'New Section Timetable',
@@ -412,6 +517,12 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
     createBtn: 'Create',
     lockedBadge: 'Published',
     draftBadge: 'Draft',
+    allMyEdts: 'All my sessions',
+    createdSuccess: 'Session created and added to timetable',
+    r13DegradedWarning:
+      'Degraded mode (R13 offline): sessions are saved as unverified drafts until R13 recovers.',
+    rattrapageSubmittedSuccess: 'Makeup / replacement request submitted to department',
+    sessionsUnit: 'sessions',
     rattrapageBtn: 'Makeup',
     rattrapageQueueTitle: 'Makeup & Replacement Requests',
     approve: 'Approve',
@@ -429,6 +540,12 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
     sectionWide: 'Entire Section',
     busy: 'Busy',
     maintenance: 'Maintenance',
+    disabledMaintenanceBadge: 'Disabled (maint.)',
+    maintenanceEditableHint:
+      'Room under maintenance: this session is temporarily disabled and editable by the department (reassign room or slot).',
+    maintenanceReadonlyHint:
+      'Room under maintenance: this session is temporarily disabled until reassigned by the department.',
+    reassignRoomBtn: 'Reassign room',
     roomsBtn: 'Rooms',
     roomsModalTitle: 'Room Status',
     roomAvailableBadge: 'Available',
@@ -514,6 +631,11 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
       VERIFICATION_CONFLITS_R13: 'Checks & R13',
       PUBLICATION_VERROUILLAGE: 'Publish & Lock',
       NOTIFICATION_CONCERNES: 'Notified',
+    },
+    w4Steps: {
+      DEMANDE_A2: 'Reported (A2)',
+      VERIFICATION_AUTO: 'Conflicts & R13',
+      DECISION_N1: 'N1 Decision',
     },
   },
 };
