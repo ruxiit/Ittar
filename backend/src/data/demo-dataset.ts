@@ -868,6 +868,55 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
     },
   ];
 
+  const buildSeedPdfBuffer = (
+    moduleCode: string,
+    title: string,
+    subtitle: string
+  ): Buffer => {
+    const clean = (val: string) =>
+      val.replace(/[^\x20-\x7E]/g, ' ').replace(/[()\\]/g, ' ').trim();
+    const stream = [
+      'BT',
+      '/F1 18 Tf',
+      '56 760 Td',
+      `(ITTAR UBMA - ${clean(moduleCode)}) Tj`,
+      '/F1 14 Tf',
+      '0 -32 Td',
+      `(${clean(title)}) Tj`,
+      '/F1 11 Tf',
+      '0 -24 Td',
+      `(${clean(subtitle)}) Tj`,
+      '0 -28 Td',
+      '(Universite Badji Mokhtar - Annaba | Support Pedagogique Protege) Tj',
+      'ET',
+    ].join('\n');
+    const objects = [
+      '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n',
+      '2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n',
+      '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n',
+      `4 0 obj\n<< /Length ${Buffer.byteLength(stream, 'utf8')} >>\nstream\n${stream}\nendstream\nendobj\n`,
+      '5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n',
+    ];
+    const header = '%PDF-1.4\n';
+    let offset = Buffer.byteLength(header, 'utf8');
+    const offsets: number[] = [];
+    let body = '';
+    for (const obj of objects) {
+      offsets.push(offset);
+      body += obj;
+      offset += Buffer.byteLength(obj, 'utf8');
+    }
+    const xrefStart = offset;
+    let xref = `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+    for (const o of offsets) {
+      xref += `${String(o).padStart(10, '0')} 00000 n \n`;
+    }
+    return Buffer.from(
+      `${header}${body}${xref}trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF\n`,
+      'utf8'
+    );
+  };
+
   // 13. Sample Ressources + Versions + Private Files
   const ressources: Ressource[] = [
     {
@@ -918,6 +967,54 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
       publie_le: '2026-11-22T09:00:00.000Z',
       created_at: '2026-11-22T09:00:00.000Z',
     },
+    {
+      id: deterministicUuid(15, 4),
+      module_id: modules[0].id,
+      enseignant_id: teacherIds[0],
+      titre: 'TD 1 : Récurrences et Théorème Maître',
+      description: 'Fiche d’exercices corrigés sur l’analyse asymptotique et les arbres de récurrence.',
+      type: 'PDF',
+      type_ressource: 'TD',
+      storage_path: 'algo3/td1-recurrences-v1.pdf',
+      taille_octets: 540200,
+      version_courante: 1,
+      visibilite: 'PUBLIEE',
+      nombre_telechargements: 15,
+      publie_le: '2026-11-24T14:00:00.000Z',
+      created_at: '2026-11-24T14:00:00.000Z',
+    },
+    {
+      id: deterministicUuid(15, 5),
+      module_id: modules[0].id,
+      enseignant_id: teacherIds[5],
+      titre: 'TP 1 : Implémentation Tri Fusion & Quicksort',
+      description: 'Énoncé de travaux pratiques avec banc de test et mesure empirique de complexité.',
+      type: 'PDF',
+      type_ressource: 'TP',
+      storage_path: 'algo3/tp1-tri-fusion-v1.pdf',
+      taille_octets: 712000,
+      version_courante: 1,
+      visibilite: 'PUBLIEE',
+      nombre_telechargements: 11,
+      publie_le: '2026-11-26T08:30:00.000Z',
+      created_at: '2026-11-26T08:30:00.000Z',
+    },
+    {
+      id: deterministicUuid(15, 6),
+      module_id: modules[3].id,
+      enseignant_id: teacherIds[3],
+      titre: 'Chapitre 1 : Modèle OSI & Architecture TCP/IP',
+      description: 'Introduction aux couches réseau, encapsulation et adressage IPv4/CIDR.',
+      type: 'PDF',
+      type_ressource: 'COURS',
+      storage_path: 'res1/chapitre-1-osi-tcpip-v1.pdf',
+      taille_octets: 980500,
+      version_courante: 1,
+      visibilite: 'PUBLIEE',
+      nombre_telechargements: 19,
+      publie_le: '2026-11-28T10:15:00.000Z',
+      created_at: '2026-11-28T10:15:00.000Z',
+    },
   ];
 
   const ressource_versions: RessourceVersion[] = [
@@ -960,13 +1057,56 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
       televerse_par: teacherIds[2],
       created_at: '2026-11-22T09:00:00.000Z',
     },
+    {
+      id: deterministicUuid(19, 4),
+      ressource_id: ressources[3].id,
+      numero_version: 1,
+      fichier_path: 'algo3/td1-recurrences-v1.pdf',
+      fichier_nom: 'td1-recurrences-v1.pdf',
+      fichier_mime: 'application/pdf',
+      taille_octets: 540200,
+      checksum_sha256: null,
+      note_version: 'Série TD 1 — Exercices & indications',
+      televerse_par: teacherIds[0],
+      created_at: '2026-11-24T14:00:00.000Z',
+    },
+    {
+      id: deterministicUuid(19, 5),
+      ressource_id: ressources[4].id,
+      numero_version: 1,
+      fichier_path: 'algo3/tp1-tri-fusion-v1.pdf',
+      fichier_nom: 'tp1-tri-fusion-v1.pdf',
+      fichier_mime: 'application/pdf',
+      taille_octets: 712000,
+      checksum_sha256: null,
+      note_version: 'Énoncé TP1 en C/Python',
+      televerse_par: teacherIds[5],
+      created_at: '2026-11-26T08:30:00.000Z',
+    },
+    {
+      id: deterministicUuid(19, 6),
+      ressource_id: ressources[5].id,
+      numero_version: 1,
+      fichier_path: 'res1/chapitre-1-osi-tcpip-v1.pdf',
+      fichier_nom: 'chapitre-1-osi-tcpip-v1.pdf',
+      fichier_mime: 'application/pdf',
+      taille_octets: 980500,
+      checksum_sha256: null,
+      note_version: 'Support de cours Chapitre 1',
+      televerse_par: teacherIds[3],
+      created_at: '2026-11-28T10:15:00.000Z',
+    },
   ];
 
   const privateFiles = new Map<string, PrivateFileEntry>([
     [
       'algo3/chapitre-1-complexite-v1.pdf',
       {
-        buffer: Buffer.from('%PDF-1.4\n% Ittar UBMA ALGO3 Resource v1\n', 'utf8'),
+        buffer: buildSeedPdfBuffer(
+          'ALGO3',
+          'Chapitre 1 : Complexite et Diviser pour Regner',
+          'Cours officiel L3 Informatique - Dr. Kamel Bouzid'
+        ),
         mimeType: 'application/pdf',
         fileName: 'chapitre-1-complexite-v1.pdf',
       },
@@ -974,7 +1114,11 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
     [
       'bdd2/tp1-indexation-v1.pdf',
       {
-        buffer: Buffer.from('%PDF-1.4\n% Ittar UBMA BDD2 Resource v1\n', 'utf8'),
+        buffer: buildSeedPdfBuffer(
+          'BDD2',
+          'TP 1 : Indexation B-Tree et Plans d Execution',
+          'Travaux Pratiques L3 Informatique - Dr. Nadia Khelifi'
+        ),
         mimeType: 'application/pdf',
         fileName: 'tp1-indexation-v1.pdf',
       },
@@ -982,15 +1126,55 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
     [
       'sys2/td1-ordonnancement-v1.pdf',
       {
-        buffer: Buffer.from('%PDF-1.4\n% Ittar UBMA SYS2 TD1 v1\n', 'utf8'),
+        buffer: buildSeedPdfBuffer(
+          'SYS2',
+          'TD 1 : Ordonnancement et Semaphores POSIX',
+          'Travaux Diriges L3 Informatique - Dr. Mourad Zerrouki'
+        ),
         mimeType: 'application/pdf',
         fileName: 'td1-ordonnancement-v1.pdf',
       },
     ],
     [
+      'algo3/td1-recurrences-v1.pdf',
+      {
+        buffer: buildSeedPdfBuffer(
+          'ALGO3',
+          'TD 1 : Recurrences et Theoreme Maitre',
+          'Fiche d exercices corriges - Dr. Kamel Bouzid'
+        ),
+        mimeType: 'application/pdf',
+        fileName: 'td1-recurrences-v1.pdf',
+      },
+    ],
+    [
+      'algo3/tp1-tri-fusion-v1.pdf',
+      {
+        buffer: buildSeedPdfBuffer(
+          'ALGO3',
+          'TP 1 : Implementation Tri Fusion & Quicksort',
+          'Enonce TP1 avec banc de test - Dr. Leila Messaoudi'
+        ),
+        mimeType: 'application/pdf',
+        fileName: 'tp1-tri-fusion-v1.pdf',
+      },
+    ],
+    [
+      'res1/chapitre-1-osi-tcpip-v1.pdf',
+      {
+        buffer: buildSeedPdfBuffer(
+          'RES1',
+          'Chapitre 1 : Modele OSI & Architecture TCP/IP',
+          'Cours officiel L3 Informatique - Dr. Samira Brahimi'
+        ),
+        mimeType: 'application/pdf',
+        fileName: 'chapitre-1-osi-tcpip-v1.pdf',
+      },
+    ],
+    [
       'justifications/certificat-g1-02.pdf',
       {
-        buffer: Buffer.from('%PDF-1.4\n% Justificatif CHU Annaba\n', 'utf8'),
+        buffer: buildSeedPdfBuffer('JUSTIF', 'Certificat medical - CHU Annaba', 'Piece justificative G1'),
         mimeType: 'application/pdf',
         fileName: 'certificat-g1-02.pdf',
       },
@@ -998,7 +1182,7 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
     [
       'justifications/convocation-g2-01.pdf',
       {
-        buffer: Buffer.from('%PDF-1.4\n% Convocation Officielle\n', 'utf8'),
+        buffer: buildSeedPdfBuffer('JUSTIF', 'Convocation Administrative Officielle', 'Piece justificative G2'),
         mimeType: 'application/pdf',
         fileName: 'convocation-g2-01.pdf',
       },

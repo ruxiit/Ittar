@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowLeftRight, Check, Pencil, Plus, Wrench, X } from 'lucide-react';
+import { ArrowLeftRight, CalendarOff, Check, Pencil, Plus, Wrench, X } from 'lucide-react';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import type { M1Labels } from './labels';
 import { WORKING_DAYS } from './labels';
@@ -579,39 +579,55 @@ export function TimetableGrid({
         </div>
 
         <div className="space-y-2">
-          {slots.map((slot) => {
-            const items = getCellSeances(mobileDay, slot);
-            const pendingItems = getCellRattrapages(mobileDay, slot);
-            const hasCm = items.some((s) => (s.type ?? '').toUpperCase() === 'CM' || !s.groupe_id);
-            if (!editable && items.length === 0 && pendingItems.length === 0) return null;
+          {!editable &&
+          slots.every(
+            (slot) =>
+              getCellSeances(mobileDay, slot).length === 0 &&
+              getCellRattrapages(mobileDay, slot).length === 0
+          ) ? (
+            <div className="flex flex-col items-center justify-center rounded-2xl border border-[#E5E5EA] bg-[#FBFBFD] px-4 py-8 text-center">
+              <div className="flex h-10 w-10 items-center justify-center rounded-2xl border border-[#E5E5EA] bg-white text-[#6E6E73]">
+                <CalendarOff className="h-4 w-4" />
+              </div>
+              <p className="mt-2.5 text-xs font-semibold text-[#6E6E73]">
+                {labels.noDaySessions}
+              </p>
+            </div>
+          ) : (
+            slots.map((slot) => {
+              const items = getCellSeances(mobileDay, slot);
+              const pendingItems = getCellRattrapages(mobileDay, slot);
+              const hasCm = items.some((s) => (s.type ?? '').toUpperCase() === 'CM' || !s.groupe_id);
+              if (!editable && items.length === 0 && pendingItems.length === 0) return null;
 
-            return (
-              <div
-                key={slot}
-                className="rounded-2xl border border-[#E5E5EA] bg-[#FBFBFD] p-3"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="font-mono text-xs font-bold text-[#1D1D1F]">{slot}</span>
-                  {editable && !hasCm && (
-                    <button
-                      type="button"
-                      onClick={() => onCellAdd(mobileDay, slot)}
-                      className="inline-flex items-center gap-1 rounded-full bg-[#EAF6EE] px-2.5 py-1 text-[11px] font-semibold text-[#00752E]"
-                    >
-                      <Plus className="h-3 w-3" />
-                      <span>{labels.emptyCellAdd}</span>
-                    </button>
+              return (
+                <div
+                  key={slot}
+                  className="rounded-2xl border border-[#E5E5EA] bg-[#FBFBFD] p-3"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono text-xs font-bold text-[#1D1D1F]">{slot}</span>
+                    {editable && !hasCm && (
+                      <button
+                        type="button"
+                        onClick={() => onCellAdd(mobileDay, slot)}
+                        className="inline-flex items-center gap-1 rounded-full bg-[#EAF6EE] px-2.5 py-1 text-[11px] font-semibold text-[#00752E]"
+                      >
+                        <Plus className="h-3 w-3" />
+                        <span>{labels.emptyCellAdd}</span>
+                      </button>
+                    )}
+                  </div>
+                  {(items.length > 0 || pendingItems.length > 0) && (
+                    <div className="mt-2 space-y-2">
+                      {items.map(renderSeanceChip)}
+                      {pendingItems.map(renderPendingRattrapageCard)}
+                    </div>
                   )}
                 </div>
-                {(items.length > 0 || pendingItems.length > 0) && (
-                  <div className="mt-2 space-y-2">
-                    {items.map(renderSeanceChip)}
-                    {pendingItems.map(renderPendingRattrapageCard)}
-                  </div>
-                )}
-              </div>
-            );
-          })}
+              );
+            })
+          )}
         </div>
       </div>
 

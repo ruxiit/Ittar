@@ -301,8 +301,8 @@ function PortalWorkspace() {
             </div>
           )}
 
-          {/* Clean Workspace Context Header */}
-          <section className="flex flex-col justify-between gap-3 rounded-3xl border border-[#E5E5EA] bg-white p-4 shadow-2xs sm:flex-row sm:items-center sm:p-5 print:hidden">
+          {/* Clean Workspace Context Header (Desktop only; mobile uses sticky top bar) */}
+          <section className="hidden lg:flex flex-row items-center justify-between gap-3 rounded-3xl border border-[#E5E5EA] bg-white p-5 shadow-2xs print:hidden">
             <div className="min-w-0">
               <h1 className="text-lg font-bold tracking-tight text-[#1D1D1F] sm:text-xl">
                 {activeSectionMeta?.label[lang] ?? t.portal.tabs[activeTab]}

@@ -13,7 +13,11 @@ import store, {
 import { authenticateJWT, requireRole } from '../middleware/auth.middleware.js';
 import { logAudit } from '../services/audit.service.js';
 import { CACHE_TTL, cachedQuery, invalidateCache } from '../services/data-cache.service.js';
-import { loadCachedModules, loadCachedUtilisateurs } from '../services/timetable-data.service.js';
+import {
+  loadCachedModules,
+  loadCachedUtilisateurs,
+  loadTimetableContext,
+} from '../services/timetable-data.service.js';
 import { createNotification } from './presences.routes.js';
 import type {
   Module,
@@ -83,30 +87,56 @@ function buildDefaultPdfBuffer(
   version: number,
   note?: string | null
 ): Buffer {
-  const safeTitle = title.replace(/[()\\]/g, ' ');
-  const safeModule = moduleCode.replace(/[()\\]/g, ' ');
-  const safeNote = (note || 'Support pédagogique officiel UBMA').replace(/[()\\]/g, ' ');
+  const safeTitle = title.replace(/[^\x20-\x7E]/g, ' ').replace(/[()\\]/g, ' ').trim() || 'Document';
+  const safeModule = moduleCode.replace(/[^\x20-\x7E]/g, ' ').replace(/[()\\]/g, ' ').trim() || 'UBMA';
+  const safeNote = (note || 'Support pedagogique officiel UBMA')
+    .replace(/[^\x20-\x7E]/g, ' ')
+    .replace(/[()\\]/g, ' ')
+    .trim();
+
   const streamContent = [
     'BT',
-    '/F1 14 Tf',
-    '50 750 Td',
-    `(Ittar UBMA - Module ${safeModule}) Tj`,
+    '/F1 18 Tf',
+    '56 760 Td',
+    `(ITTAR UBMA - ${safeModule}) Tj`,
+    '/F1 13 Tf',
+    '0 -32 Td',
+    `(${safeTitle} - v${version}) Tj`,
+    '/F1 11 Tf',
     '0 -24 Td',
-    `(Ressource: ${safeTitle} - v${version}) Tj`,
-    '0 -20 Td',
     `(${safeNote}) Tj`,
+    '0 -28 Td',
+    '(Universite Badji Mokhtar Annaba - PUI R2 Pedagogie) Tj',
     'ET',
   ].join('\n');
 
   const objects = [
-    '1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj',
-    '2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj',
-    '3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj',
-    `4 0 obj << /Length ${Buffer.byteLength(streamContent, 'utf8')} >> stream\n${streamContent}\nendstream endobj`,
-    '5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj',
+    '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n',
+    '2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n',
+    '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n',
+    `4 0 obj\n<< /Length ${Buffer.byteLength(streamContent, 'utf8')} >>\nstream\n${streamContent}\nendstream\nendobj\n`,
+    '5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n',
   ];
 
-  return Buffer.from(`%PDF-1.4\n${objects.join('\n')}\n%%EOF\n`, 'utf8');
+  const header = '%PDF-1.4\n';
+  const offsets: number[] = [];
+  let body = '';
+  let currentOffset = Buffer.byteLength(header, 'utf8');
+
+  for (const obj of objects) {
+    offsets.push(currentOffset);
+    body += obj;
+    currentOffset += Buffer.byteLength(obj, 'utf8');
+  }
+
+  const xrefStart = currentOffset;
+  let xref = `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (const offset of offsets) {
+    xref += `${String(offset).padStart(10, '0')} 00000 n \n`;
+  }
+  const trailer = `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF\n`;
+
+  return Buffer.from(`${header}${body}${xref}${trailer}`, 'utf8');
 }
 
 function signResourceDownloadToken(
@@ -365,6 +395,32 @@ async function storePrivateResourceFile(
   return uploadedToSupabase;
 }
 
+async function getTeacherModuleIds(teacherId: string): Promise<Set<string>> {
+  const ctx = await loadTimetableContext();
+  const ids = new Set<string>();
+  for (const m of ctx.modules) {
+    if (m.enseignant_id === teacherId || m.responsable_id === teacherId) {
+      ids.add(m.id);
+    }
+  }
+  for (const me of ctx.moduleEnseignants) {
+    if (me.enseignant_id === teacherId) {
+      ids.add(me.module_id);
+    }
+  }
+  for (const mg of ctx.moduleGroupes) {
+    if (mg.enseignant_id === teacherId) {
+      ids.add(mg.module_id);
+    }
+  }
+  for (const s of ctx.seances) {
+    if (s.enseignant_id === teacherId) {
+      ids.add(s.module_id);
+    }
+  }
+  return ids;
+}
+
 /**
  * GET /api/resources
  * Lists all course resources enriched with module, teacher, version metadata,
@@ -379,15 +435,18 @@ router.get('/', authenticateJWT, async (req: Request, res: Response, next: NextF
 
     const user = req.user;
     const isStudent = user?.role === ROLES.A1_ETUDIANT;
+    const isTeacher = user?.role === ROLES.A2_ENSEIGNANT;
 
-    const [, resources, allVersions, modules, teachersMap, enrolledModuleIds] = await Promise.all([
-      syncCommentsFromDb(),
-      loadResources(moduleIdParam),
-      loadResourceVersions(),
-      loadModules(),
-      loadTeachersMap(),
-      isStudent && user ? getStudentModuleIds(user.id) : Promise.resolve<string[]>([]),
-    ]);
+    const [, resources, allVersions, modules, teachersMap, enrolledModuleIds, teacherModuleIds] =
+      await Promise.all([
+        syncCommentsFromDb(),
+        loadResources(moduleIdParam),
+        loadResourceVersions(),
+        loadModules(),
+        loadTeachersMap(),
+        isStudent && user ? getStudentModuleIds(user.id) : Promise.resolve<string[]>([]),
+        isTeacher && user ? getTeacherModuleIds(user.id) : Promise.resolve<Set<string> | null>(null),
+      ]);
 
     const enrolledModuleSet = new Set(enrolledModuleIds);
     const modulesMap = new Map<string, Module>(modules.map((m) => [m.id, m]));
@@ -398,7 +457,14 @@ router.get('/', authenticateJWT, async (req: Request, res: Response, next: NextF
       versionsByResource.set(v.ressource_id, list);
     }
 
-    const enriched = resources.map((r) =>
+    const visibleResources =
+      isTeacher && user && teacherModuleIds
+        ? resources.filter(
+            (r) => teacherModuleIds.has(r.module_id) || r.enseignant_id === user.id
+          )
+        : resources;
+
+    const enriched = visibleResources.map((r) =>
       sanitizeResource(r, {
         module: modulesMap.get(r.module_id) ?? null,
         teacher: teachersMap.get(r.enseignant_id) ?? null,

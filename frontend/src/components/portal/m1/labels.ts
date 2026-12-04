@@ -80,6 +80,7 @@ export interface M1Labels {
   close: string;
   back: string;
   noSessions: string;
+  noDaySessions: string;
   emptyCellAdd: string;
   sectionWide: string;
   busy: string;
@@ -214,6 +215,7 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
     close: 'إغلاق',
     back: 'رجوع',
     noSessions: 'لا توجد حصص مبرمجة',
+    noDaySessions: 'لا توجد حصص مبرمجة لهذا اليوم',
     emptyCellAdd: 'إضافة',
     sectionWide: 'الشعبة كاملة',
     busy: 'مشغول',
@@ -375,6 +377,7 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
     close: 'Fermer',
     back: 'Retour',
     noSessions: 'Aucune séance programmée',
+    noDaySessions: 'Aucune séance programmée pour ce jour',
     emptyCellAdd: 'Ajouter',
     sectionWide: 'Toute la section',
     busy: 'Occupé',
@@ -536,6 +539,7 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
     close: 'Close',
     back: 'Back',
     noSessions: 'No sessions scheduled',
+    noDaySessions: 'No classes scheduled for this day',
     emptyCellAdd: 'Add',
     sectionWide: 'Entire Section',
     busy: 'Busy',

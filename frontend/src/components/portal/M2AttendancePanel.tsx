@@ -27,7 +27,6 @@ import {
   Send,
   ShieldAlert,
   ShieldCheck,
-  Sparkles,
   Square,
   UserCheck,
   UserX,
@@ -104,59 +103,6 @@ interface StudentExclusionItem {
   pdf_verification_code: string | null;
   date_proposition: string;
   date_decision: string | null;
-}
-
-const DEMO_QR_STORAGE_KEY = 'ittar_active_demo_qr';
-
-interface ActiveDemoQrCache {
-  seanceId: string;
-  token: string;
-  scanUrl?: string;
-  moduleCode: string;
-  targetLabel: string;
-  updatedAt: number;
-}
-
-function saveActiveDemoQr(cache: ActiveDemoQrCache): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.sessionStorage.setItem(DEMO_QR_STORAGE_KEY, JSON.stringify(cache));
-  } catch {
-    // ignore storage error
-  }
-}
-
-function readActiveDemoQr(): ActiveDemoQrCache | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    const raw = window.sessionStorage.getItem(DEMO_QR_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<ActiveDemoQrCache>;
-    if (!parsed.seanceId || !parsed.token) return null;
-    // Expire demo cache after 2 hours
-    if (parsed.updatedAt && Date.now() - parsed.updatedAt > 2 * 60 * 60 * 1000) {
-      return null;
-    }
-    return {
-      seanceId: parsed.seanceId,
-      token: parsed.token,
-      scanUrl: parsed.scanUrl,
-      moduleCode: parsed.moduleCode || 'SEANCE',
-      targetLabel: parsed.targetLabel || '',
-      updatedAt: parsed.updatedAt || Date.now(),
-    };
-  } catch {
-    return null;
-  }
-}
-
-function clearActiveDemoQr(): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.sessionStorage.removeItem(DEMO_QR_STORAGE_KEY);
-  } catch {
-    // ignore
-  }
 }
 
 interface LiveCheckedInStudent {
@@ -973,7 +919,7 @@ function JustificationTimeline({
       <p className="mb-3 text-[10px] font-semibold uppercase tracking-wider text-[#6E6E73]">
         {title}
       </p>
-      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3 sm:gap-0">
+      <div className="flex flex-col">
         {steps.map((step, idx) => {
           const isCompleted = step.status === 'completed';
           const isCurrent = step.status === 'current';
@@ -997,9 +943,9 @@ function JustificationTimeline({
           const localizedLabel = JUSTIF_STEP_LABELS[lang]?.[step.step] ?? step.label;
 
           return (
-            <div key={`${step.step}-${idx}`} className="flex flex-col">
-              {/* Node + Horizontal Connector Line */}
-              <div className="flex items-center">
+            <div key={`${step.step}-${idx}`} className="flex items-stretch gap-3">
+              {/* Vertical Rail: Node + Connector Line */}
+              <div className="flex flex-col items-center">
                 <span
                   className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${dotStyle}`}
                 >
@@ -1014,17 +960,19 @@ function JustificationTimeline({
                   )}
                 </span>
                 {!isLast && (
-                  <div className={`hidden h-[1.5px] flex-1 mx-2 rounded-full sm:block ${lineColor}`} />
+                  <div className={`my-1 w-[2px] flex-1 min-h-[18px] rounded-full ${lineColor}`} />
                 )}
               </div>
 
-              {/* Clean Borderless Text Stack Under Node */}
-              <div className="mt-2 sm:pe-3">
-                <div className="text-[11px] font-normal text-[#6E6E73]">
-                  {step.date ? formatDateShort(step.date, lang) : '—'}
-                </div>
-                <div className="mt-0.5 text-xs font-bold leading-snug text-[#1D1D1F]">
-                  {localizedLabel}
+              {/* Step Content */}
+              <div className={`min-w-0 flex-1 ${isLast ? 'pb-0.5' : 'pb-4'}`}>
+                <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
+                  <span className="text-xs font-bold leading-snug text-[#1D1D1F]">
+                    {localizedLabel}
+                  </span>
+                  <span className="font-mono text-[11px] text-[#6E6E73]">
+                    {step.date ? formatDateShort(step.date, lang) : '—'}
+                  </span>
                 </div>
                 {step.actor && step.step !== 'REVUE_N1' && (
                   <div
@@ -1112,9 +1060,6 @@ export function M2AttendancePanel({
     message: string;
     horodatage?: string;
   } | null>(null);
-  const [demoQrCache, setDemoQrCache] = useState<ActiveDemoQrCache | null>(() =>
-    readActiveDemoQr()
-  );
   const [nonStudentQrDetected, setNonStudentQrDetected] = useState<boolean>(() =>
     Boolean(initialQrScan?.seanceId && initialQrScan?.token && roleKind !== 'STUDENT')
   );
@@ -1349,21 +1294,6 @@ export function M2AttendancePanel({
         setQrActive(true);
         setSessionStarted(true);
         setQrError(null);
-        if (selected) {
-          const target = selected.groupe_code
-            ? `Groupe ${selected.groupe_code}`
-            : selected.section_code || copy.sectionWideLabel;
-          const cache: ActiveDemoQrCache = {
-            seanceId: activeSeanceId,
-            token: res.qr.token,
-            scanUrl: res.qr.scanUrl,
-            moduleCode: selected.module_code,
-            targetLabel: target,
-            updatedAt: Date.now(),
-          };
-          saveActiveDemoQr(cache);
-          setDemoQrCache(cache);
-        }
       } catch {
         // Session may have expired
       }
@@ -1392,18 +1322,6 @@ export function M2AttendancePanel({
           setNowMs(Date.now());
           setQrError(null);
 
-          if (activeSeanceObj) {
-            const cache: ActiveDemoQrCache = {
-              seanceId: activeSeanceId,
-              token: res.qr.token,
-              scanUrl: res.qr.scanUrl,
-              moduleCode: activeSeanceObj.module_code,
-              targetLabel: activeSeanceTargetLabel,
-              updatedAt: Date.now(),
-            };
-            saveActiveDemoQr(cache);
-          }
-
           if (nextList.length !== lastLiveCountRef.current) {
             lastLiveCountRef.current = nextList.length;
             void loadRoster(activeSeanceId, selectedOccId || undefined);
@@ -1412,7 +1330,6 @@ export function M2AttendancePanel({
           if (err instanceof ApiError && (err.status === 404 || err.status === 400)) {
             setQrActive(false);
             setQrData(null);
-            clearActiveDemoQr();
           }
         }
       })();
@@ -1507,18 +1424,6 @@ export function M2AttendancePanel({
       setQrFetchedAtMs(Date.now());
       setNowMs(Date.now());
       setQrActive(true);
-      if (activeSeanceObj) {
-        const cache: ActiveDemoQrCache = {
-          seanceId: activeSeanceId,
-          token: res.qr.token,
-          scanUrl: res.qr.scanUrl,
-          moduleCode: activeSeanceObj.module_code,
-          targetLabel: activeSeanceTargetLabel,
-          updatedAt: Date.now(),
-        };
-        saveActiveDemoQr(cache);
-        setDemoQrCache(cache);
-      }
       await loadRoster(activeSeanceId, (res.occurrence_id ?? occId) || undefined);
       onDataChangedRef.current?.();
     } catch (err: unknown) {
@@ -1540,8 +1445,6 @@ export function M2AttendancePanel({
       setQrActive(false);
       setQrData(null);
       setCopiedQrLink(false);
-      clearActiveDemoQr();
-      setDemoQrCache(null);
       await loadRoster(activeSeanceId, selectedOccId || undefined);
       onDataChangedRef.current?.();
     } catch (err: unknown) {
@@ -1569,8 +1472,6 @@ export function M2AttendancePanel({
       setQrData(null);
       setSessionStarted(false);
       setCopiedQrLink(false);
-      clearActiveDemoQr();
-      setDemoQrCache(null);
       setTeacherActionMsg(
         `${copy.finalizeSuccessMsg} (+${res.markedAbsentCount} ${copy.absentLabel})`
       );
@@ -1751,19 +1652,6 @@ export function M2AttendancePanel({
         void submitStudentScan(initialQrScan.seanceId, initialQrScan.token);
         onQrScanConsumedRef.current?.();
       } else {
-        const matched = seances.find((s) => s.id === initialQrScan.seanceId);
-        const target = matched?.groupe_code
-          ? `Groupe ${matched.groupe_code}`
-          : matched?.section_code ?? copy.sectionWideLabel;
-        const cache: ActiveDemoQrCache = {
-          seanceId: initialQrScan.seanceId,
-          token: initialQrScan.token,
-          moduleCode: matched?.module_code ?? 'SEANCE',
-          targetLabel: target,
-          updatedAt: Date.now(),
-        };
-        saveActiveDemoQr(cache);
-        setDemoQrCache(cache);
         setNonStudentQrDetected(true);
         onQrScanConsumedRef.current?.();
       }
@@ -2023,48 +1911,57 @@ export function M2AttendancePanel({
         </div>
       )}
 
-      {/* URGENT Unread Threshold Notifications Banner */}
-      {urgentUnreadAlerts.length > 0 && (
-        <div className="space-y-2.5">
-          {urgentUnreadAlerts.map((notif) => (
-            <div
-              key={notif.id}
-              role="alert"
-              className="flex flex-wrap items-start justify-between gap-3 rounded-2xl border border-[#DC220B]/30 bg-[#FDECEB] p-4"
-            >
-              <div className="flex min-w-0 flex-1 items-start gap-3">
-                <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#DC220B] text-white">
-                  <ShieldAlert className="h-4 w-4" />
-                </span>
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <StatusBadge variant="red" pulse>
-                      {copy.urgentBadge}
-                    </StatusBadge>
-                    <span className="font-mono text-[11px] text-[#DC220B]/80">
-                      {formatDateShort(notif.created_at, lang)}
+      {/* URGENT Unread Threshold Notification Banner (max 1 inline; rest stay in Notifications bell) */}
+      {urgentUnreadAlerts.length > 0 && (() => {
+        const notif = urgentUnreadAlerts[0];
+        const remainingCount = urgentUnreadAlerts.length - 1;
+        return (
+          <div
+            key={notif.id}
+            role="alert"
+            className="flex flex-wrap items-start justify-between gap-3 rounded-2xl border border-[#DC220B]/30 bg-[#FDECEB] p-4"
+          >
+            <div className="flex min-w-0 flex-1 items-start gap-3">
+              <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#DC220B] text-white">
+                <ShieldAlert className="h-4 w-4" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <StatusBadge variant="red" pulse>
+                    {copy.urgentBadge}
+                  </StatusBadge>
+                  <span className="font-mono text-[11px] text-[#DC220B]/80">
+                    {formatDateShort(notif.created_at, lang)}
+                  </span>
+                  {remainingCount > 0 && (
+                    <span className="rounded-full border border-[#DC220B]/20 bg-white/80 px-2.5 py-0.5 text-[11px] font-semibold text-[#AC1300]">
+                      {lang === 'ar'
+                        ? `+${remainingCount} في الإشعارات`
+                        : lang === 'fr'
+                          ? `+${remainingCount} dans les notifications`
+                          : `+${remainingCount} in notifications`}
                     </span>
-                  </div>
-                  <h3 className="mt-1.5 text-sm font-bold text-[#1D1D1F]">{notif.titre}</h3>
-                  <p className="mt-0.5 text-xs leading-relaxed text-[#1D1D1F]/85">
-                    {notif.message}
-                  </p>
+                  )}
                 </div>
+                <h3 className="mt-1.5 text-sm font-bold text-[#1D1D1F]">{notif.titre}</h3>
+                <p className="mt-0.5 text-xs leading-relaxed text-[#1D1D1F]/85">
+                  {notif.message}
+                </p>
               </div>
-
-              <button
-                type="button"
-                onClick={() => void handleMarkNotificationRead(notif.id)}
-                disabled={readingNotifId === notif.id}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#DC220B]/25 bg-[#FFFFFF] px-3 py-1.5 text-xs font-semibold text-[#DC220B] transition-colors hover:bg-[#DC220B] hover:text-white disabled:opacity-60 cursor-pointer"
-              >
-                <Check className="h-3.5 w-3.5" />
-                <span>{copy.markReadBtn}</span>
-              </button>
             </div>
-          ))}
-        </div>
-      )}
+
+            <button
+              type="button"
+              onClick={() => void handleMarkNotificationRead(notif.id)}
+              disabled={readingNotifId === notif.id}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#DC220B]/25 bg-[#FFFFFF] px-3 py-1.5 text-xs font-semibold text-[#DC220B] transition-colors hover:bg-[#DC220B] hover:text-white disabled:opacity-60 cursor-pointer"
+            >
+              <Check className="h-3.5 w-3.5" />
+              <span>{copy.markReadBtn}</span>
+            </button>
+          </div>
+        );
+      })()}
 
       {/* =================================================================== */}
       {/* TEACHER VIEW (A2_ENSEIGNANT) — Apple-Clean QR Left + Live Log Right */}
@@ -2491,39 +2388,6 @@ export function M2AttendancePanel({
           {studentTab === 'scan' && (
             <section className="mx-auto max-w-lg rounded-3xl border border-[#E5E5EA] bg-[#FFFFFF] px-4 py-6 shadow-[0_1px_3px_rgba(0,0,0,0.03)] sm:px-8 sm:py-8">
               <QrCameraScanner onScanned={handleCameraScanned} busy={scanBusy} />
-
-              {/* Same-Browser Demo Quick-Scan Card when Teacher started a QR session */}
-              {demoQrCache && (
-                <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#00752E]/25 bg-[#EAF6EE]/65 p-3.5">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5 text-xs font-bold text-[#00752E]">
-                      <Sparkles className="h-3.5 w-3.5 shrink-0" />
-                      <span className="truncate">{copy.demoQrCardTitle}</span>
-                    </div>
-                    <p className="mt-0.5 truncate font-mono text-[11px] text-[#1D1D1F]">
-                      {demoQrCache.moduleCode}
-                      {demoQrCache.targetLabel ? ` · ${demoQrCache.targetLabel}` : ''}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={scanBusy}
-                    onClick={() => {
-                      setScanSeanceId(demoQrCache.seanceId);
-                      setScanToken(demoQrCache.token);
-                      void submitStudentScan(demoQrCache.seanceId, demoQrCache.token);
-                    }}
-                    className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[#00752E] px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#005C24] disabled:opacity-60 cursor-pointer"
-                  >
-                    {scanBusy ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <QrCode className="h-3.5 w-3.5" />
-                    )}
-                    <span>{copy.demoQrScanBtn}</span>
-                  </button>
-                </div>
-              )}
 
               {scanResult && (
                 <div
@@ -3060,29 +2924,43 @@ export function M2AttendancePanel({
                           }}
                           className="rounded-2xl border border-[#E5E5EA] bg-[#FFFFFF] p-3.5 transition-colors hover:border-[#D1D1D6] cursor-pointer"
                         >
-                          <div className="flex flex-wrap items-start justify-between gap-2">
-                            <div className="min-w-0 flex-1">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span className="font-mono text-xs font-bold text-[#00752E]">
-                                  {j.module_code}
-                                </span>
-                                <span className="text-xs font-bold text-[#1D1D1F]">
+                          <div className="space-y-2.5">
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                                  <span className="rounded-md bg-[#EAF6EE] px-1.5 py-0.5 font-mono text-[11px] font-bold text-[#00752E]">
+                                    {j.module_code}
+                                  </span>
+                                  <span className="font-mono text-[11px] text-[#6E6E73]">
+                                    {j.seance_date}
+                                  </span>
+                                </div>
+                                <p className="mt-1 text-xs font-bold leading-snug text-[#1D1D1F]">
                                   {j.module_nom}
-                                </span>
-                                <span className="font-mono text-[11px] text-[#6E6E73]">
-                                  {j.seance_date}
-                                </span>
-                              </div>
-                              <p className="mt-1.5 text-xs text-[#1D1D1F]">{j.motif}</p>
-                              {j.commentaire_decision && (
-                                <p className="mt-1 text-[11px] font-medium text-[#6E6E73]">
-                                  {copy.decisionCommentLabel}: {j.commentaire_decision}
                                 </p>
-                              )}
+                              </div>
+
+                              <div className="flex shrink-0 items-center gap-1.5">
+                                <StatusBadge variant={justifBadgeVariant(j.statut)}>
+                                  {justifStatusLabel(j.statut, copy)}
+                                </StatusBadge>
+                                <ChevronDown
+                                  className={`h-4 w-4 shrink-0 text-[#6E6E73] transition-transform duration-200 ${
+                                    isExpanded ? 'rotate-180' : ''
+                                  }`}
+                                />
+                              </div>
                             </div>
 
-                            <div className="flex items-center gap-2">
-                              {j.fichier_nom && (
+                            <p className="text-xs leading-relaxed text-[#1D1D1F]">{j.motif}</p>
+                            {j.commentaire_decision && (
+                              <p className="text-[11px] font-medium text-[#6E6E73]">
+                                {copy.decisionCommentLabel}: {j.commentaire_decision}
+                              </p>
+                            )}
+
+                            {j.fichier_nom && (
+                              <div className="pt-0.5">
                                 <button
                                   type="button"
                                   onClick={(e) => {
@@ -3090,21 +2968,13 @@ export function M2AttendancePanel({
                                     void handleDownloadSigned(j);
                                   }}
                                   disabled={downloadingId === j.id}
-                                  className="inline-flex items-center gap-1 rounded-full border border-[#E5E5EA] bg-[#F5F5F7] px-2.5 py-1 text-[11px] font-semibold text-[#1D1D1F] hover:text-[#00752E] cursor-pointer"
+                                  className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-1 text-[11px] font-semibold text-[#1D1D1F] transition-colors hover:border-[#00752E]/40 hover:text-[#00752E] cursor-pointer"
                                 >
-                                  <Download className="h-3 w-3" />
-                                  <span className="max-w-[110px] truncate">{j.fichier_nom}</span>
+                                  <Download className="h-3 w-3 shrink-0" />
+                                  <span className="truncate">{j.fichier_nom}</span>
                                 </button>
-                              )}
-                              <StatusBadge variant={justifBadgeVariant(j.statut)}>
-                                {justifStatusLabel(j.statut, copy)}
-                              </StatusBadge>
-                              <ChevronDown
-                                className={`h-4 w-4 shrink-0 text-[#6E6E73] transition-transform duration-200 ${
-                                  isExpanded ? 'rotate-180' : ''
-                                }`}
-                              />
-                            </div>
+                              </div>
+                            )}
                           </div>
 
                           {isExpanded && (
@@ -3240,29 +3110,43 @@ export function M2AttendancePanel({
                         }}
                         className="rounded-2xl border border-[#E5E5EA] bg-[#FFFFFF] p-4 transition-colors hover:border-[#D1D1D6] cursor-pointer"
                       >
-                        <div className="flex flex-wrap items-start justify-between gap-3">
-                          <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="text-sm font-bold text-[#1D1D1F]">
-                                {j.etudiant_nom}
-                              </span>
-                              <span className="font-mono text-[11px] font-semibold text-[#00752E]">
-                                {j.module_code}
-                              </span>
-                              <span className="font-mono text-[11px] text-[#6E6E73]">
-                                {j.seance_date}
-                              </span>
+                        <div className="space-y-2.5">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                                <span className="text-sm font-bold text-[#1D1D1F]">
+                                  {j.etudiant_nom}
+                                </span>
+                                <span className="rounded-md bg-[#EAF6EE] px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[#00752E]">
+                                  {j.module_code}
+                                </span>
+                                <span className="font-mono text-[11px] text-[#6E6E73]">
+                                  {j.seance_date}
+                                </span>
+                              </div>
                             </div>
-                            <p className="mt-1.5 text-xs text-[#1D1D1F]">{j.motif}</p>
-                            {j.commentaire_decision && (
-                              <p className="mt-1 text-[11px] font-medium text-[#6E6E73]">
-                                {copy.decisionCommentLabel}: {j.commentaire_decision}
-                              </p>
-                            )}
+
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              <StatusBadge variant={justifBadgeVariant(j.statut)}>
+                                {justifStatusLabel(j.statut, copy)}
+                              </StatusBadge>
+                              <ChevronDown
+                                className={`h-4 w-4 shrink-0 text-[#6E6E73] transition-transform duration-200 ${
+                                  isExpanded ? 'rotate-180' : ''
+                                }`}
+                              />
+                            </div>
                           </div>
 
-                          <div className="flex items-center gap-2">
-                            {j.fichier_nom && (
+                          <p className="text-xs leading-relaxed text-[#1D1D1F]">{j.motif}</p>
+                          {j.commentaire_decision && (
+                            <p className="text-[11px] font-medium text-[#6E6E73]">
+                              {copy.decisionCommentLabel}: {j.commentaire_decision}
+                            </p>
+                          )}
+
+                          {j.fichier_nom && (
+                            <div className="pt-0.5">
                               <button
                                 type="button"
                                 onClick={(e) => {
@@ -3270,25 +3154,17 @@ export function M2AttendancePanel({
                                   void handleDownloadSigned(j);
                                 }}
                                 disabled={downloadingId === j.id}
-                                className="inline-flex items-center gap-1.5 rounded-full border border-[#E5E5EA] bg-[#F5F5F7] px-2.5 py-1 text-[11px] font-semibold text-[#1D1D1F] transition-colors hover:border-[#00752E]/40 hover:text-[#00752E] cursor-pointer"
+                                className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-1 text-[11px] font-semibold text-[#1D1D1F] transition-colors hover:border-[#00752E]/40 hover:text-[#00752E] cursor-pointer"
                               >
-                                <Download className="h-3 w-3" />
-                                <span>
+                                <Download className="h-3 w-3 shrink-0" />
+                                <span className="truncate">
                                   {downloadingId === j.id
                                     ? copy.downloadingBtn
                                     : copy.downloadSignedBtn}
                                 </span>
                               </button>
-                            )}
-                            <StatusBadge variant={justifBadgeVariant(j.statut)}>
-                              {justifStatusLabel(j.statut, copy)}
-                            </StatusBadge>
-                            <ChevronDown
-                              className={`h-4 w-4 shrink-0 text-[#6E6E73] transition-transform duration-200 ${
-                                isExpanded ? 'rotate-180' : ''
-                              }`}
-                            />
-                          </div>
+                            </div>
+                          )}
                         </div>
 
                         {isExpanded && (

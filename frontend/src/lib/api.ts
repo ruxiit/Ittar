@@ -197,11 +197,10 @@ export async function apiRequest<T>(
   return run;
 }
 
-export async function apiDownloadBlob(
+export async function apiFetchBlob(
   pathOrUrl: string,
-  fallbackFilename: string,
-  options: { skipAuth?: boolean } = {}
-): Promise<void> {
+  options: { skipAuth?: boolean; signal?: AbortSignal } = {}
+): Promise<{ blob: Blob; contentType: string }> {
   const headers = new Headers();
   if (!options.skipAuth) {
     const token = getAuthToken();
@@ -210,7 +209,10 @@ export async function apiDownloadBlob(
     }
   }
 
-  const response = await fetch(resolveApiUrl(pathOrUrl), { headers });
+  const response = await fetch(resolveApiUrl(pathOrUrl), {
+    headers,
+    signal: options.signal,
+  });
   if (!response.ok) {
     let payload: ApiErrorPayload = {};
     try {
@@ -226,12 +228,26 @@ export async function apiDownloadBlob(
   }
 
   const blob = await response.blob();
+  const contentType = response.headers.get('Content-Type') || blob.type || 'application/octet-stream';
+  return { blob, contentType };
+}
+
+export function triggerBlobDownload(blob: Blob, filename: string): void {
   const objectUrl = window.URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = objectUrl;
-  anchor.download = fallbackFilename;
+  anchor.download = filename;
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();
   window.setTimeout(() => window.URL.revokeObjectURL(objectUrl), 1000);
+}
+
+export async function apiDownloadBlob(
+  pathOrUrl: string,
+  fallbackFilename: string,
+  options: { skipAuth?: boolean } = {}
+): Promise<void> {
+  const { blob } = await apiFetchBlob(pathOrUrl, options);
+  triggerBlobDownload(blob, fallbackFilename);
 }
