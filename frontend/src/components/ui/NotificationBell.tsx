@@ -24,14 +24,16 @@ interface NotificationBellProps {
   refreshSignal?: number;
 }
 
-const LABELS: Record<Lang, { title: string; empty: string; markRead: string }> = {
-  ar: { title: 'الإشعارات', empty: 'لا توجد إشعارات', markRead: 'تمت القراءة' },
-  fr: { title: 'Notifications', empty: 'Aucune notification', markRead: 'Lu' },
-  en: { title: 'Notifications', empty: 'No notifications', markRead: 'Read' },
+const LABELS: Record<Lang, { title: string; empty: string; markRead: string; markAll: string }> = {
+  ar: { title: 'الإشعارات', empty: 'لا توجد إشعارات', markRead: 'تمت القراءة', markAll: 'تحديد الكل كمقروء' },
+  fr: { title: 'Notifications', empty: 'Aucune notification', markRead: 'Lu', markAll: 'Tout lire' },
+  en: { title: 'Notifications', empty: 'No notifications', markRead: 'Read', markAll: 'Mark all read' },
 };
 
 function resolveTabFromLink(link?: string | null): PortalTabId | null {
   if (!link) return null;
+  if (link.includes('wishes')) return 'wishes';
+  if (link.includes('dashboards')) return 'dashboards';
   if (link.includes('timetable') || link.includes('/edt')) return 'timetable';
   if (
     link.includes('attendance') ||
@@ -96,8 +98,12 @@ export function NotificationBell({
       }
     }
     void fetchNotifications();
+    const timer = window.setInterval(() => {
+      void fetchNotifications();
+    }, 5000);
     return () => {
       active = false;
+      window.clearInterval(timer);
     };
   }, [userId, refreshSignal]);
 
@@ -161,11 +167,26 @@ export function NotificationBell({
         <div className="absolute end-0 z-50 mt-2 w-80 max-w-[90vw] overflow-hidden rounded-2xl border border-[#E5E5EA] bg-white shadow-xl">
           <div className="flex items-center justify-between border-b border-[#F0F0F5] px-4 py-2.5">
             <span className="text-xs font-bold text-[#1D1D1F]">{t.title}</span>
-            {unreadCount > 0 && (
-              <span className="rounded-full bg-[#FDECEB] px-2 py-0.5 font-mono text-[10px] font-semibold text-[#DC220B]">
-                {unreadCount}
-              </span>
-            )}
+            <div className="flex items-center gap-2">
+              {unreadCount > 0 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await apiRequest('/notifications/read-all', { method: 'PATCH' });
+                      setItems((prev) => prev.map((n) => ({ ...n, lue: true, lu: true })));
+                      setUnreadCount(0);
+                    }}
+                    className="text-[10px] font-semibold text-[#00752E] hover:underline cursor-pointer"
+                  >
+                    {t.markAll}
+                  </button>
+                  <span className="rounded-full bg-[#FDECEB] px-2 py-0.5 font-mono text-[10px] font-semibold text-[#DC220B]">
+                    {unreadCount}
+                  </span>
+                </>
+              )}
+            </div>
           </div>
 
           <div className="max-h-80 divide-y divide-[#F5F5F7] overflow-y-auto">

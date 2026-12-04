@@ -26,6 +26,9 @@ import progresRoutes from './routes/progres.routes.js';
 import wishesRoutes from './routes/wishes.routes.js';
 import supervisionRoutes from './routes/supervision.routes.js';
 import cvRoutes from './routes/cv.routes.js';
+import governanceRoutes from './routes/governance.routes.js';
+import editionsRoutes from './routes/editions.routes.js';
+import dashboardsRoutes from './routes/dashboards.routes.js';
 
 interface HttpError extends Error {
   status?: number;
@@ -144,6 +147,9 @@ app.use('/api/progres', progresRoutes);
 app.use('/api/wishes', wishesRoutes);
 app.use('/api/supervision', supervisionRoutes);
 app.use('/api/cv', cvRoutes);
+app.use('/api/governance', governanceRoutes);
+app.use('/api/editions', editionsRoutes);
+app.use('/api/dashboards', dashboardsRoutes);
 
 app.use((err: HttpError, _req: Request, res: Response, _next: NextFunction) => {
   console.error(err);

@@ -19,20 +19,21 @@ import {
 } from './timetable-data.service.js';
 import { getSeanceEdtId } from './timetable-scope.service.js';
 
-function getOccurrenceEndMs(occ: SeanceOccurrence): number | null {
+function getOccurrenceStartPlus15Ms(occ: SeanceOccurrence): number | null {
   const dateStr = occ.date_seance?.slice(0, 10);
   if (!dateStr) return null;
 
-  let endTime = occ.heure_fin?.trim();
-  if (!endTime && occ.creneau_horaire) {
+  let startTime = occ.heure_debut?.trim();
+  if (!startTime && occ.creneau_horaire) {
     const parsed = parseSlotToMinutes(occ.creneau_horaire);
-    if (parsed) endTime = parsed.endStr;
+    if (parsed) startTime = parsed.startStr;
   }
-  if (!endTime) endTime = '17:30';
+  if (!startTime) startTime = '08:00';
 
-  const iso = `${dateStr}T${endTime.length === 5 ? `${endTime}:00` : endTime}`;
+  const iso = `${dateStr}T${startTime.length === 5 ? `${startTime}:00` : startTime}`;
   const ts = Date.parse(iso);
-  return Number.isNaN(ts) ? null : ts;
+  if (Number.isNaN(ts)) return null;
+  return ts + 15 * 60_000;
 }
 
 function buildNotificationEntry(params: {
@@ -226,21 +227,21 @@ export async function getTeacherAbsencesFast(
       signals: ordered,
     };
   }
-  return detectTeacherAbsences(new Date(), preloadedCtx);
+  return detectTeacherAbsences(new Date(Date.now() + store.demoClockOffsetMs), preloadedCtx);
 }
 
 /**
- * Automatically scans elapsed scheduled occurrences (statut = PLANIFIEE whose end time has passed)
+ * Automatically scans scheduled occurrences (statut = PLANIFIEE whose start + 15 min has passed — RG-14 / AE-02)
  * for missing teacher activity:
  * - No QR session started for that occurrence/date
  * - No attendance records for that occurrence/date
  * - No active W4 rattrapage/replacement request covering the seance
  *
- * Flags the occurrence as a detected teacher absence (SIGNALE), notifies the Chef de Département (N1)
+ * Flags the occurrence as ABSENT_PRESUME / SIGNALE, notifies the Chef de Département (N1)
  * and the teacher (A2) idempotently, and logs an immutable audit event.
  */
 export async function detectTeacherAbsences(
-  referenceNow: Date = new Date(),
+  referenceNow: Date = new Date(Date.now() + store.demoClockOffsetMs),
   preloadedCtx?: FullTimetableContext
 ): Promise<{
   scannedCount: number;
@@ -336,8 +337,8 @@ async function runDetectSweep(
     const edt = edtId ? edtMap.get(edtId) : undefined;
     if (edt && edt.statut !== 'PUBLIE') continue;
 
-    const endMs = getOccurrenceEndMs(occ);
-    if (endMs === null || endMs > nowMs) continue;
+    const detectThresholdMs = getOccurrenceStartPlus15Ms(occ);
+    if (detectThresholdMs === null || detectThresholdMs > nowMs) continue;
 
     scannedCount += 1;
 
@@ -393,6 +394,7 @@ async function runDetectSweep(
     };
 
     store.teacher_absences.push(signal);
+    occ.statut = 'ABSENT_PRESUME';
     existingSignalsByOcc.set(occ.id, signal);
     newlyDetectedCount += 1;
 

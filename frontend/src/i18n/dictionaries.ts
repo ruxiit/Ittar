@@ -9,6 +9,7 @@ export type PortalTabId =
   | 'progres'
   | 'audit'
   | 'wishes'
+  | 'dashboards'
   | 'supervision'
   | 'cv';
 
@@ -567,7 +568,8 @@ export const dictionaries: Record<Lang, Dictionary> = {
         resources: 'الموارد المحمية (M3)',
         progres: 'PROGRES قراءة فقط',
         audit: 'الإقصاء والتدقيق',
-        wishes: 'بطاقة الرغبات والأعباء',
+        wishes: 'بطاقة الرغبات والأعباء (M0)',
+        dashboards: 'القيادة والإصدارات (M5/M6)',
         supervision: 'تأطير المذكرات',
         cv: 'السيرة الأكاديمية وORCID',
       },
@@ -952,7 +954,8 @@ export const dictionaries: Record<Lang, Dictionary> = {
         resources: 'Ressources (M3)',
         progres: 'PROGRES Lecture Seule',
         audit: 'Exclusions & Audit',
-        wishes: 'Vœux & Charges',
+        wishes: 'Vœux & Charges (M0)',
+        dashboards: 'Pilotage & Éditions (M5/M6)',
         supervision: 'Mémoires & Thèses',
         cv: 'CV Académique & ORCID',
       },
@@ -1337,7 +1340,8 @@ export const dictionaries: Record<Lang, Dictionary> = {
         resources: 'Resources (M3)',
         progres: 'PROGRES Read-Only',
         audit: 'Exclusions & Audit',
-        wishes: 'Wishes & Workload',
+        wishes: 'Wishes & Workload (M0)',
+        dashboards: 'Dashboards & Editions (M5/M6)',
         supervision: 'Thesis Supervision',
         cv: 'Academic CV & ORCID',
       },

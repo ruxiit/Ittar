@@ -33,8 +33,9 @@ import { M2AttendancePanel } from '@/components/portal/M2AttendancePanel';
 import { M3ResourcesPanel } from '@/components/portal/M3ResourcesPanel';
 import { ProgresReadOnlyPanel } from '@/components/portal/ProgresReadOnlyPanel';
 import { W3ExclusionsAuditPanel } from '@/components/portal/W3ExclusionsAuditPanel';
+import { M0WishesPanel } from '@/components/portal/M0WishesPanel';
+import { M6DashboardsGovernancePanel } from '@/components/portal/M6DashboardsGovernancePanel';
 import {
-  M4WishesPanel,
   M5SupervisionPanel,
   M6CvOrcidPanel,
 } from '@/components/portal/BonusModulesPanel';
@@ -366,7 +367,19 @@ function PortalWorkspace() {
               />
             )}
 
-            {activeTab === 'wishes' && <M4WishesPanel userRole={authUser.role} />}
+            {activeTab === 'wishes' && (
+              <M0WishesPanel
+                userRole={authUser.role}
+                onDataChanged={handleDataChanged}
+              />
+            )}
+
+            {activeTab === 'dashboards' && (
+              <M6DashboardsGovernancePanel
+                userRole={authUser.role}
+                onDataChanged={handleDataChanged}
+              />
+            )}
 
             {activeTab === 'supervision' && <M5SupervisionPanel userRole={authUser.role} />}
 

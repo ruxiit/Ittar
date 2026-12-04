@@ -20,6 +20,7 @@ function getErrorMessage(err: unknown): string {
 
 export const DEMO_PRESETS: Record<DemoPreset, string> = {
   N1: 'chef.dept@ubma.dz',
+  N1_MATH: 'chef.math@ubma.dz',
   A2: 'prof.algo@ubma.dz',
   A1_G1: 'etudiant.g1@ubma.dz',
   A1_G2: 'etudiant.g2@ubma.dz',
@@ -92,6 +93,16 @@ export const store = {
   privateFiles: initial.privateFiles,
   audit_logs: initial.audit_logs,
   notifications: initial.notifications,
+  calendrier_universitaire: initial.calendrier_universitaire,
+  attributions_salles: initial.attributions_salles,
+  grilles_horaires: initial.grilles_horaires,
+  parametres_departement: initial.parametres_departement,
+  inscriptions_dettes: initial.inscriptions_dettes,
+  campagnes_voeux: initial.campagnes_voeux,
+  voeux: initial.voeux,
+  affectations: initial.affectations,
+  absences_enseignants: initial.absences_enseignants,
+  demoClockOffsetMs: 0,
   chaosState,
   progresIdempotencyKeys,
   progresAbsenceMessages,
@@ -134,6 +145,16 @@ export function resetStore(): void {
   }
   store.audit_logs.splice(0, store.audit_logs.length, ...fresh.audit_logs);
   store.notifications.splice(0, store.notifications.length, ...fresh.notifications);
+  store.calendrier_universitaire = { ...fresh.calendrier_universitaire };
+  store.attributions_salles.splice(0, store.attributions_salles.length, ...fresh.attributions_salles);
+  store.grilles_horaires.splice(0, store.grilles_horaires.length, ...fresh.grilles_horaires);
+  store.parametres_departement.splice(0, store.parametres_departement.length, ...fresh.parametres_departement);
+  store.inscriptions_dettes.splice(0, store.inscriptions_dettes.length, ...fresh.inscriptions_dettes);
+  store.campagnes_voeux.splice(0, store.campagnes_voeux.length, ...fresh.campagnes_voeux);
+  store.voeux.splice(0, store.voeux.length, ...fresh.voeux);
+  store.affectations.splice(0, store.affectations.length, ...fresh.affectations);
+  store.absences_enseignants.splice(0, store.absences_enseignants.length, ...fresh.absences_enseignants);
+  store.demoClockOffsetMs = 0;
   store.chaosState.r13Offline = false;
   store.chaosState.progresOffline = false;
   store.progresIdempotencyKeys.clear();

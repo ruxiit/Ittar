@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { ShieldAlert, Sparkles, Wifi, WifiOff } from 'lucide-react';
+import { Clock, ShieldAlert, Sparkles, Wifi, WifiOff } from 'lucide-react';
 import { getApiBaseUrl } from '@/config/index';
 import { clearApiCache } from '@/lib/api';
 import { useLanguage } from '@/i18n/LanguageProvider';
@@ -294,6 +294,26 @@ export function DemoControlBar({
                   }`}
                 />
                 <span>{t.portal.demoBar.r13Toggle}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await fetch(`${getApiBaseUrl()}/mocks/clock/advance`, {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ minutes: 15 }),
+                    });
+                    clearApiCache();
+                  } catch {
+                    // ignore
+                  }
+                }}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-[#E5E5EA] bg-[#F5F5F7] px-2.5 py-1 text-xs font-medium text-[#1D1D1F] hover:bg-[#EAF6EE]"
+              >
+                <Clock className="h-3 w-3 text-[#00752E]" />
+                <span>+15m</span>
               </button>
 
               <button
