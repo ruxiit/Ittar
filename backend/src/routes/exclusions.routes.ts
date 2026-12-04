@@ -246,6 +246,11 @@ exclusionsRouter.get(
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const user = req.user!;
+      if (user.role === ROLES.N3_RECTORAT || user.role === ROLES.A3_ATS) {
+        return res.status(403).json({
+          error: "Accès refusé : ce profil n'a pas accès aux décisions d'exclusion",
+        });
+      }
       const queryStatut =
         typeof req.query.statut === 'string' ? req.query.statut.trim().toUpperCase() : '';
       const queryEtudiantId =
@@ -885,6 +890,11 @@ exclusionsRouter.get(
     try {
       const { id } = req.params;
       const user = req.user!;
+      if (user.role === ROLES.N3_RECTORAT || user.role === ROLES.A3_ATS) {
+        return res.status(403).json({
+          error: "Accès refusé : ce profil n'a pas accès aux décisions d'exclusion",
+        });
+      }
       const decision = await findDecisionById(id);
 
       if (!decision) {
@@ -901,8 +911,7 @@ exclusionsRouter.get(
         }
       } else if (
         user.role !== ROLES.N1_CHEF_DEPT &&
-        user.role !== ROLES.N2_DOYEN &&
-        user.role !== ROLES.N3_RECTORAT
+        user.role !== ROLES.N2_DOYEN
       ) {
         return res.status(403).json({
           error: 'Accès refusé : rôle insuffisant pour télécharger ce document officiel',

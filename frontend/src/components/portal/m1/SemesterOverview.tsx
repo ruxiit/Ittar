@@ -135,7 +135,7 @@ export function SemesterOverview({
                   {w.start.slice(5)} → {w.end.slice(5)}
                 </div>
                 <div className="mt-1 font-mono text-[10px] font-semibold text-[#1D1D1F]">
-                  {totalWeekCount} {labels.colStatus === 'الحالة' ? 'حصة' : 'séances'}
+                  {totalWeekCount} {labels.colStatus === 'الحالة' ? 'حصة' : labels.colStatus === 'Status' ? 'sessions' : 'séances'}
                 </div>
               </button>
             );

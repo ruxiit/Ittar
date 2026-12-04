@@ -622,7 +622,7 @@ export const dictionaries: Record<Lang, Dictionary> = {
           title: 'عون مصلحة التدريس ATS',
           userName: 'نادية بلقاسم',
           department: 'مصلحة التدريس · UBMA',
-          summary: 'الاطلاع على الجداول والموارد وشهادات الإقصاء.',
+          summary: 'الاطلاع على جداول التوقيت وحالة القاعات.',
         },
         N2: {
           code: 'N2',
@@ -1032,7 +1032,7 @@ export const dictionaries: Record<Lang, Dictionary> = {
           title: 'Personnel ATS — Scolarité',
           userName: 'Nadia Belkacem',
           department: 'Scolarité · UBMA',
-          summary: 'Consultation des emplois du temps et éditions logistiques.',
+          summary: 'Consultation des emplois du temps et état des salles.',
         },
         N2: {
           code: 'N2',
@@ -1442,7 +1442,7 @@ export const dictionaries: Record<Lang, Dictionary> = {
           title: 'Administrative Registry Staff',
           userName: 'Nadia Belkacem',
           department: 'Registry · UBMA',
-          summary: 'Read-only timetable, room occupancy, and official records.',
+          summary: 'Read-only timetable view and room status.',
         },
         N2: {
           code: 'N2',

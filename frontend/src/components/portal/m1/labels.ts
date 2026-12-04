@@ -293,10 +293,10 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
       JEUDI: 'الخميس',
     },
     sessionTypes: {
-      CM: 'Cour',
+      CM: 'محاضرة',
       TD: 'TD',
       TP: 'TP',
-      EMD: 'EMD',
+      EMD: 'امتحان EMD',
     },
     statuses: {
       BROUILLON: 'مسودة',
@@ -456,7 +456,7 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
       JEUDI: 'Jeudi',
     },
     sessionTypes: {
-      CM: 'Cour',
+      CM: 'Cours',
       TD: 'TD',
       TP: 'TP',
       EMD: 'EMD',
@@ -619,7 +619,7 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
       JEUDI: 'Thursday',
     },
     sessionTypes: {
-      CM: 'Cour',
+      CM: 'Lecture',
       TD: 'TD',
       TP: 'TP',
       EMD: 'EMD',

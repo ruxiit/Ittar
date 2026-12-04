@@ -52,7 +52,7 @@ function isCampaignClosedForSubmission(c: CampagneVoeux): boolean {
 router.get(
   '/',
   authenticateJWT,
-  requireRole(ROLES.A2_ENSEIGNANT, ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN, ROLES.N3_RECTORAT),
+  requireRole(ROLES.A2_ENSEIGNANT, ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN),
   (req: Request, res: Response) => {
     const user = req.user!;
     const requestedDeptId =
@@ -494,7 +494,7 @@ router.post(
                 : mod?.specialite ?? '',
             niveau:
               typeof c.niveau === 'string' && c.niveau.trim()
-                ? c.niveau.trim()
+                ? c.niveau.trim().toUpperCase()
                 : mod?.niveau ?? 'L3',
             type,
             creneaux_preferes: Array.isArray(c.creneaux_preferes)
@@ -861,7 +861,7 @@ router.post(
 router.get(
   '/pdf',
   authenticateJWT,
-  requireRole(ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN, ROLES.N3_RECTORAT),
+  requireRole(ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const requestedDeptId =

@@ -312,5 +312,77 @@ describe('CDC Ver 2.0 — M0, M1..M6 & RG Rules Verification', () => {
     const dashN2 = await api('/api/dashboards/overview', { token: n2Token });
     assert.equal(dashN2.status, 200);
     assert.equal((dashN2.data.departments as unknown[]).length, 2);
+
+    // LMD Decree No. 1165 Student Progression & Debts on /api/governance/debts
+    const g1Debts = await api('/api/governance/debts', { token: a1G1Token });
+    assert.equal(g1Debts.status, 200);
+    const g1Prog = g1Debts.data.lmdProgression as {
+      decision: string;
+      yearEarnedCredits: number;
+      unvalidatedUnits: unknown[];
+    };
+    assert.equal(g1Prog.decision, 'Admis');
+    assert.equal(g1Prog.yearEarnedCredits, 60);
+    assert.equal(g1Prog.unvalidatedUnits.length, 0);
+
+    const a1G2Token = await loginPreset('A1_G2');
+    const g2Debts = await api('/api/governance/debts', { token: a1G2Token });
+    assert.equal(g2Debts.status, 200);
+    const g2Prog = g2Debts.data.lmdProgression as {
+      decision: string;
+      unvalidatedUnits: Array<{ code: string }>;
+    };
+    assert.equal(g2Prog.decision, 'Admis avec dettes');
+    assert.ok(g2Prog.unvalidatedUnits.some((u) => u.code === 'ALGO3'));
+
+    const g2DebtList = g2Debts.data.debts as Array<{
+      id: string;
+      overlaps: Array<{ debt_seance_id: string; own_seance_id: string }>;
+      selectable_sessions: Array<{ id: string; kind: 'DEBT' | 'OWN' }>;
+    }>;
+    assert.ok(g2DebtList.length >= 1 && g2DebtList[0].overlaps.length >= 1);
+    assert.ok(g2DebtList[0].selectable_sessions.some((s) => s.kind === 'DEBT'));
+    assert.ok(g2DebtList[0].selectable_sessions.some((s) => s.kind === 'OWN'));
+
+    // E-10 / RG-21: Selecting the overlapping debt session reflects in EDT and Attendance Roster
+    const overlap = g2DebtList[0].overlaps[0];
+    const chooseRes = await api(`/api/governance/debts/${g2DebtList[0].id}/choose`, {
+      method: 'PATCH',
+      token: a1G2Token,
+      body: JSON.stringify({ seance_choisie_id: overlap.debt_seance_id }),
+    });
+    assert.equal(chooseRes.status, 200);
+
+    const g2EdtAfter = await api('/api/seances', { token: a1G2Token });
+    assert.equal(g2EdtAfter.status, 200);
+    const g2SeanceIds = (g2EdtAfter.data.seances as Array<{ id: string }>).map((s) => s.id);
+    assert.ok(g2SeanceIds.includes(overlap.debt_seance_id));
+    assert.ok(!g2SeanceIds.includes(overlap.own_seance_id));
+
+    const saraId = deterministicUuid(4, 31);
+    const debtRoster = await api(`/api/presences/seances/${overlap.debt_seance_id}/roster`, {
+      token: a2Token,
+    });
+    assert.equal(debtRoster.status, 200);
+    assert.ok(
+      (debtRoster.data.students as Array<{ etudiant_id: string }>).some(
+        (s) => s.etudiant_id === saraId
+      )
+    );
+    const skippedRoster = await api(`/api/presences/seances/${overlap.own_seance_id}/roster`, {
+      token: n1Token,
+    });
+    assert.equal(skippedRoster.status, 200);
+    assert.ok(
+      !(skippedRoster.data.students as Array<{ etudiant_id: string }>).some(
+        (s) => s.etudiant_id === saraId
+      )
+    );
+
+    // Reset E-10 choice after test and verify N1 debt lmd_summary badge
+    const n1Debts = await api('/api/governance/debts', { token: n1Token });
+    assert.equal(n1Debts.status, 200);
+    const n1FirstDebt = (n1Debts.data.debts as Array<{ lmd_summary?: { decision: string } }>)[0];
+    assert.equal(n1FirstDebt.lmd_summary?.decision, 'Admis avec dettes');
   });
 });

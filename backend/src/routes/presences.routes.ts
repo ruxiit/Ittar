@@ -562,7 +562,7 @@ export async function computeModuleAbsenceStats(
   );
   const scopedSeances =
     groupIds.length > 0
-      ? allModuleSeances.filter((s) => isStudentInSeanceSync(groupIds, s, groupesList))
+      ? allModuleSeances.filter((s) => isStudentInSeanceSync(groupIds, s, groupesList, etudiantId))
       : allModuleSeances;
 
   const moduleSeances = scopedSeances.length > 0 ? scopedSeances : allModuleSeances;
@@ -1196,22 +1196,19 @@ function canStaffAccessSeance(
     }
     return { ok: true };
   }
-  if (user.role === ROLES.N3_RECTORAT) {
-    return { ok: true };
-  }
   return { ok: false, error: 'Accès refusé : rôle insuffisant' };
 }
 
 /**
  * GET /api/presences
- * Lists presences strictly scoped by RBAC (A3_ATS forbidden per CDC matrix).
+ * Lists presences strictly scoped by RBAC (A3_ATS and N3_RECTORAT forbidden).
  */
 router.get('/', authenticateJWT, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const user = req.user!;
-    if (user.role === ROLES.A3_ATS) {
+    if (user.role === ROLES.A3_ATS || user.role === ROLES.N3_RECTORAT) {
       return res.status(403).json({
-        error: "Accès refusé : le profil ATS n'a pas accès au suivi des présences",
+        error: "Accès refusé : ce profil n'a pas accès au suivi des présences",
       });
     }
 
@@ -1358,7 +1355,7 @@ router.get('/', authenticateJWT, async (req: Request, res: Response, next: NextF
 router.get(
   '/seances/:seanceId/roster',
   authenticateJWT,
-  requireRole(ROLES.A2_ENSEIGNANT, ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN, ROLES.N3_RECTORAT),
+  requireRole(ROLES.A2_ENSEIGNANT, ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN),
   async (req: Request<{ seanceId: string }>, res: Response, next: NextFunction) => {
     try {
       const { seanceId } = req.params;
@@ -1486,7 +1483,7 @@ router.get(
 router.get(
   '/summary',
   authenticateJWT,
-  requireRole(ROLES.A2_ENSEIGNANT, ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN, ROLES.N3_RECTORAT),
+  requireRole(ROLES.A2_ENSEIGNANT, ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const user = req.user!;
@@ -1722,7 +1719,7 @@ router.patch(
 router.get(
   '/export',
   authenticateJWT,
-  requireRole(ROLES.A2_ENSEIGNANT, ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN, ROLES.N3_RECTORAT),
+  requireRole(ROLES.A2_ENSEIGNANT, ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const groupeId = typeof req.query.groupe_id === 'string' ? req.query.groupe_id.trim() : '';
@@ -1941,7 +1938,7 @@ router.post(
         new Set<string>([...(req.user!.group_ids ?? []), ...fetchedGroupIds])
       );
 
-      if (!isStudentInSeanceSync(studentGroupIds, seance, groupesList)) {
+      if (!isStudentInSeanceSync(studentGroupIds, seance, groupesList, req.user!.id)) {
         return res.status(403).json({
           error: "Accès refusé : vous n'appartenez pas au groupe ou à la section de cette séance",
         });
@@ -2256,7 +2253,7 @@ router.post(
         getUserGroupIds(etudiantId),
         loadGroupes(),
       ]);
-      if (!isStudentInSeanceSync(targetStudentGroups, seance, groupesList)) {
+      if (!isStudentInSeanceSync(targetStudentGroups, seance, groupesList, etudiantId)) {
         return res.status(400).json({
           error: "L'étudiant n'est pas inscrit dans le groupe ou la section de cette séance",
         });

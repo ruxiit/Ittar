@@ -470,7 +470,13 @@ export function SeanceWizardDrawer({
                     <div className="font-semibold">{conflictMsg}</div>
                     {resolutions.length > 0 && (
                       <div className="space-y-1">
-                        <div className="font-bold text-[#1D1D1F]">Propositions E-04 (1 clic) :</div>
+                        <div className="font-bold text-[#1D1D1F]">
+                          {labels.colStatus === 'الحالة'
+                            ? 'مقترحات الحل E-04 (بنقرة واحدة):'
+                            : labels.colStatus === 'Status'
+                              ? 'E-04 Resolution Proposals (1-click):'
+                              : 'Propositions E-04 (1 clic) :'}
+                        </div>
                         <div className="flex flex-wrap gap-1.5">
                           {resolutions.map((prop) => (
                             <button

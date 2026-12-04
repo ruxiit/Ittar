@@ -13,6 +13,237 @@ import {
 import { ApiError, apiDownloadBlob, apiRequest } from '@/lib/api';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { useLanguage } from '@/i18n/LanguageProvider';
+import type { Lang } from '@/i18n/dictionaries';
+import {
+  StudentLmdDebtsSection,
+  type LmdProgressionResult,
+  type RetakeDebtItem,
+} from './StudentLmdDebtsSection';
+
+const M6_LABELS: Record<
+  Lang,
+  {
+    loadError: string;
+    pdfError: string;
+    gridSavedMsg: (type: string) => string;
+    gridError: string;
+    settingsSavedMsg: string;
+    opError: string;
+    dashN2Title: string;
+    dashN3Title: string;
+    dashN1Title: string;
+    thresholdPrefix: string;
+    tb01Label: string;
+    tb02Label: string;
+    toMakeupSuffix: string;
+    tb03Label: string;
+    tb04Label: string;
+    m5Title: string;
+    allSpecialties: string;
+    d01Btn: string;
+    d02Btn: string;
+    d03Btn: string;
+    d04Btn: string;
+    d05Btn: string;
+    settingsTitle: string;
+    saveSettingsBtn: string;
+    absenceThresholdLabel: string;
+    tdWeightLabel: string;
+    tpWeightLabel: string;
+    countCmLabel: string;
+    absencesCountedTag: string;
+    refLoadsTitle: string;
+    gridLabelPrefix: string;
+    saveGridBtnPrefix: string;
+    breakStartLabel: string;
+    breakDurationLabel: string;
+    roomAllocTitle: string;
+    roomAllocSavedMsg: (code: string) => string;
+    roomAllocError: string;
+    calendarTitle: string;
+    saveN3Btn: string;
+    calendarSavedMsg: string;
+    calendarError: string;
+    semester1Label: string;
+    ramadanLabel: string;
+    emdPeriodLabel: string;
+    holidaysLabel: string;
+    holidayDefaultLabel: string;
+    debtsTitle: string;
+    debtTag: string;
+    groupTag: string;
+    overlapsSuffix: string;
+    debtChoiceSavedMsg: (day: string, slot: string) => string;
+    debtChoiceError: string;
+    chosenTag: string;
+  }
+> = {
+  ar: {
+    loadError: 'خطأ في تحميل البيانات',
+    pdfError: 'خطأ أثناء إنشاء ملف PDF',
+    gridSavedMsg: (t) => `تم حفظ شبكة التوقيت ${t} بنجاح (E-00 / RG-02).`,
+    gridError: 'خطأ في التحقق من شبكة التوقيت',
+    settingsSavedMsg: 'تم حفظ إعدادات القسم وإعادة حساب الغيابات (P-00 / RG-15).',
+    opError: 'حدث خطأ',
+    dashN2Title: 'M6 — لوحة القيادة المقارنة للكلية (TB-05)',
+    dashN3Title: 'M6 — الإشراف المركزي لرئاسة الجامعة (TB-06)',
+    dashN1Title: 'M6 — لوحة قيادة القسم (TB-01 إلى TB-04)',
+    thresholdPrefix: 'العتبة:',
+    tb01Label: 'TB-01 · فوق عتبة الغياب',
+    tb02Label: 'TB-02 · غيابات الأساتذة',
+    toMakeupSuffix: 'للاستدراك',
+    tb03Label: 'TB-03 · الرغبات / الأعباء',
+    tb04Label: 'TB-04 · استغلال القاعات',
+    m5Title: 'M5 — الإصدارات الرسمية PDF (D-01 إلى D-05)',
+    allSpecialties: 'كل التخصصات',
+    d01Btn: 'D-01 جدول التخصص',
+    d02Btn: 'D-02 رزنامة الامتحانات',
+    d03Btn: 'D-03 جدول الأستاذ',
+    d04Btn: 'D-04 استغلال القاعة',
+    d05Btn: 'D-05 الحجم الساعي RG-15',
+    settingsTitle: 'P-00 / E-00 — إعدادات القسم (العتبة، المحاضرة CM، المعاملات RG-15/RG-18)',
+    saveSettingsBtn: 'حفظ الإعدادات',
+    absenceThresholdLabel: 'عتبة الغيابات (RG-12)',
+    tdWeightLabel: 'معامل TD (RG-15)',
+    tpWeightLabel: 'معامل TP (RG-15)',
+    countCmLabel: 'احتساب الغيابات في المحاضرة CM (RG-11)',
+    absencesCountedTag: '(غيابات محتسبة)',
+    refLoadsTitle: 'الأحجام المرجعية حسب الرتبة (RG-18، ساعة/أسبوع)',
+    gridLabelPrefix: 'الشبكة',
+    saveGridBtnPrefix: 'حفظ',
+    breakStartLabel: 'بداية الاستراحة',
+    breakDurationLabel: 'مدة الاستراحة (دقيقة)',
+    roomAllocTitle: 'C-02 / RG-05 — تخصيص القاعات والمدرجات للأقسام',
+    roomAllocSavedMsg: (c) => `تم تحديث تخصيص القاعة ${c}`,
+    roomAllocError: 'خطأ في تخصيص القاعة',
+    calendarTitle: 'C-01 / RG-19 — الرزنامة الجامعية (السداسيات، العطل، رمضان، الامتحانات)',
+    saveN3Btn: 'حفظ (N3)',
+    calendarSavedMsg: 'تم حفظ الرزنامة الجامعية لجميع الأقسام (C-01).',
+    calendarError: 'خطأ في حفظ الرزنامة',
+    semester1Label: 'السداسي الأول',
+    ramadanLabel: 'فترة رمضان',
+    emdPeriodLabel: 'فترة الامتحانات EMD',
+    holidaysLabel: 'أيام العطل الرسمية (RG-20)',
+    holidayDefaultLabel: 'عطلة رسمية',
+    debtsTitle: 'E-10 / RG-21 — مواد الديون واختيار الحصة عند التعارض',
+    debtTag: 'دين',
+    groupTag: 'الفوج',
+    overlapsSuffix: 'تداخل(ات) RG-21',
+    debtChoiceSavedMsg: (d, s) => `تم حفظ اختيار حصة الدين (${d} ${s}).`,
+    debtChoiceError: 'خطأ في حفظ الاختيار',
+    chosenTag: '✓ تم الاختيار',
+  },
+  fr: {
+    loadError: 'Erreur chargement',
+    pdfError: 'Erreur lors de la génération PDF',
+    gridSavedMsg: (t) => `Grille ${t} enregistrée (E-00 / RG-02).`,
+    gridError: 'Erreur de validation de grille',
+    settingsSavedMsg: 'Paramètres enregistrés et compteurs recalculés (P-00 / RG-15).',
+    opError: 'Erreur',
+    dashN2Title: 'M6 — Tableau de bord comparatif de la Faculté (TB-05)',
+    dashN3Title: 'M6 — Supervision Rectorat (TB-06)',
+    dashN1Title: 'M6 — Tableau de bord du Département (TB-01 à TB-04)',
+    thresholdPrefix: 'Seuil :',
+    tb01Label: 'TB-01 · Au-delà du seuil',
+    tb02Label: 'TB-02 · Absences ens.',
+    toMakeupSuffix: 'à rattraper',
+    tb03Label: 'TB-03 · Vœux / Charges',
+    tb04Label: 'TB-04 · Occupation salles',
+    m5Title: 'M5 — Éditions PDF officielles (D-01 à D-05)',
+    allSpecialties: 'Toutes spécialités',
+    d01Btn: 'D-01 EDT Spécialité',
+    d02Btn: 'D-02 Planning EMD',
+    d03Btn: 'D-03 EDT Enseignant',
+    d04Btn: 'D-04 Occupation Salle',
+    d05Btn: 'D-05 Volume RG-15',
+    settingsTitle: 'P-00 / E-00 — Paramétrage du département (Seuils, CM, Pondérations RG-15/RG-18)',
+    saveSettingsBtn: 'Enregistrer les paramètres',
+    absenceThresholdLabel: 'Seuil absences (RG-12)',
+    tdWeightLabel: 'Pondération TD (RG-15)',
+    tpWeightLabel: 'Pondération TP (RG-15)',
+    countCmLabel: 'Compter absences en CM (RG-11)',
+    absencesCountedTag: '(absences comptées)',
+    refLoadsTitle: 'Charges de référence par grade (RG-18, h/semaine)',
+    gridLabelPrefix: 'Grille',
+    saveGridBtnPrefix: 'Enregistrer',
+    breakStartLabel: 'Pause début',
+    breakDurationLabel: 'Durée pause (min)',
+    roomAllocTitle: 'C-02 / RG-05 — Attribution des salles et amphis aux départements',
+    roomAllocSavedMsg: (c) => `Attribution mise à jour pour ${c}`,
+    roomAllocError: 'Erreur attribution salle',
+    calendarTitle: 'C-01 / RG-19 — Calendrier Universitaire (Semestres, Jours fériés, Ramadan, EMD)',
+    saveN3Btn: 'Enregistrer (N3)',
+    calendarSavedMsg: 'Calendrier universitaire enregistré pour tous les départements (C-01).',
+    calendarError: 'Erreur enregistrement calendrier',
+    semester1Label: 'Semestre 1',
+    ramadanLabel: 'Période Ramadan',
+    emdPeriodLabel: 'Période EMD',
+    holidaysLabel: 'Jours fériés (RG-20)',
+    holidayDefaultLabel: 'Jour férié',
+    debtsTitle: 'E-10 / RG-21 — Matières en dette & choix de séance en cas de chevauchement',
+    debtTag: 'Dette',
+    groupTag: 'Groupe',
+    overlapsSuffix: 'chevauchement(s) RG-21',
+    debtChoiceSavedMsg: (d, s) => `Séance choisie enregistrée (${d} ${s}).`,
+    debtChoiceError: 'Erreur enregistrement choix',
+    chosenTag: '✓ Choisi',
+  },
+  en: {
+    loadError: 'Failed to load data',
+    pdfError: 'Error generating PDF',
+    gridSavedMsg: (t) => `${t} time grid saved (E-00 / RG-02).`,
+    gridError: 'Grid validation error',
+    settingsSavedMsg: 'Department settings saved and counters recalculated (P-00 / RG-15).',
+    opError: 'Error',
+    dashN2Title: 'M6 — Comparative Faculty Dashboard (TB-05)',
+    dashN3Title: 'M6 — Rectorate Global Oversight (TB-06)',
+    dashN1Title: 'M6 — Department Dashboard (TB-01 to TB-04)',
+    thresholdPrefix: 'Threshold:',
+    tb01Label: 'TB-01 · Over Threshold',
+    tb02Label: 'TB-02 · Staff Absences',
+    toMakeupSuffix: 'to make up',
+    tb03Label: 'TB-03 · Wishes / Loads',
+    tb04Label: 'TB-04 · Room Occupancy',
+    m5Title: 'M5 — Official PDF Editions (D-01 to D-05)',
+    allSpecialties: 'All specialties',
+    d01Btn: 'D-01 Specialty EDT',
+    d02Btn: 'D-02 EMD Exam Plan',
+    d03Btn: 'D-03 Teacher EDT',
+    d04Btn: 'D-04 Room Occupancy',
+    d05Btn: 'D-05 RG-15 Hours',
+    settingsTitle: 'P-00 / E-00 — Department Settings (Thresholds, Lecture, Weights RG-15/RG-18)',
+    saveSettingsBtn: 'Save Settings',
+    absenceThresholdLabel: 'Absence Threshold (RG-12)',
+    tdWeightLabel: 'TD Weight (RG-15)',
+    tpWeightLabel: 'TP Weight (RG-15)',
+    countCmLabel: 'Count Lecture (CM) Absences (RG-11)',
+    absencesCountedTag: '(counted)',
+    refLoadsTitle: 'Reference Teaching Loads by Rank (RG-18, hrs/week)',
+    gridLabelPrefix: 'Grid',
+    saveGridBtnPrefix: 'Save',
+    breakStartLabel: 'Break start',
+    breakDurationLabel: 'Break duration (min)',
+    roomAllocTitle: 'C-02 / RG-05 — Faculty Room & Hall Allocations',
+    roomAllocSavedMsg: (c) => `Updated allocation for ${c}`,
+    roomAllocError: 'Room allocation error',
+    calendarTitle: 'C-01 / RG-19 — University Academic Calendar (Semesters, Holidays, Ramadan, Exams)',
+    saveN3Btn: 'Save (N3)',
+    calendarSavedMsg: 'University calendar saved across all departments (C-01).',
+    calendarError: 'Failed to save calendar',
+    semester1Label: 'Semester 1',
+    ramadanLabel: 'Ramadan Period',
+    emdPeriodLabel: 'EMD Exam Period',
+    holidaysLabel: 'Public Holidays (RG-20)',
+    holidayDefaultLabel: 'Public Holiday',
+    debtsTitle: 'E-10 / RG-21 — Retake Courses & Overlap Session Selection',
+    debtTag: 'Retake',
+    groupTag: 'Group',
+    overlapsSuffix: 'overlap(s) RG-21',
+    debtChoiceSavedMsg: (d, s) => `Selected session saved (${d} ${s}).`,
+    debtChoiceError: 'Failed to save selection',
+    chosenTag: '✓ Selected',
+  },
+};
 
 interface Props {
   userRole: string;
@@ -21,6 +252,7 @@ interface Props {
 
 export function M6DashboardsGovernancePanel({ userRole, onDataChanged }: Props) {
   const { lang } = useLanguage();
+  const L = M6_LABELS[lang];
   const isN1 = userRole === 'N1_CHEF_DEPT';
   const isN2 = userRole === 'N2_DOYEN';
   const isN3 = userRole === 'N3_RECTORAT';
@@ -74,17 +306,8 @@ export function M6DashboardsGovernancePanel({ userRole, onDataChanged }: Props) 
   } | null>(null);
   const [allocDeptId, setAllocDeptId] = useState('');
 
-  const [debts, setDebts] = useState<
-    Array<{
-      id: string;
-      etudiant_nom: string;
-      module_code: string;
-      groupe_dette_code: string;
-      seance_choisie_id: string | null;
-      debt_seances: Array<{ id: string; type: string; jour_semaine: string; creneau_horaire: string; salle_code: string }>;
-      overlaps: Array<{ debt_seance_id: string; own_seance_id: string; jour_semaine: string; creneau_horaire: string; debt_label: string; own_label: string }>;
-    }>
-  >([]);
+  const [debts, setDebts] = useState<RetakeDebtItem[]>([]);
+  const [lmdProgression, setLmdProgression] = useState<LmdProgressionResult | null>(null);
 
   const [grids, setGrids] = useState<
     Array<{
@@ -113,7 +336,10 @@ export function M6DashboardsGovernancePanel({ userRole, onDataChanged }: Props) 
       try {
         const [calRes, debtRes, metaRes, dashRes, setRes, gridRes, roomRes] = await Promise.all([
           apiRequest<{ calendar: typeof calendar }>('/governance/calendar', { skipCache: true }),
-          apiRequest<{ debts: typeof debts }>('/governance/debts', { skipCache: true }),
+          apiRequest<{ debts: RetakeDebtItem[]; lmdProgression?: LmdProgressionResult | null }>(
+            '/governance/debts',
+            { skipCache: true }
+          ),
           apiRequest<NonNullable<typeof meta>>('/edt/meta', { skipCache: true }),
           isGovernance
             ? apiRequest<NonNullable<typeof dashboard>>('/dashboards/overview', { skipCache: true })
@@ -132,6 +358,7 @@ export function M6DashboardsGovernancePanel({ userRole, onDataChanged }: Props) 
         if (!active) return;
         setCalendar(calRes.calendar);
         setDebts(debtRes.debts ?? []);
+        setLmdProgression(debtRes.lmdProgression ?? null);
         setMeta(metaRes);
         if (metaRes.enseignants?.[0]?.id) {
           setPdfTeacherId((prev) => prev || metaRes.enseignants[0].id);
@@ -149,21 +376,21 @@ export function M6DashboardsGovernancePanel({ userRole, onDataChanged }: Props) 
           }
         }
       } catch (e) {
-        if (active) setErr(e instanceof ApiError ? e.message : 'Erreur chargement');
+        if (active) setErr(e instanceof ApiError ? e.message : L.loadError);
       }
     }
     void fetchAll();
     return () => {
       active = false;
     };
-  }, [isGovernance, isN1, isN2, isN3, refreshTick]);
+  }, [L.loadError, isGovernance, isN1, isN2, isN3, refreshTick]);
 
   async function downloadPdfSafe(path: string, filename: string) {
     setErr(null);
     try {
       await apiDownloadBlob(path, filename);
     } catch (e) {
-      setErr(e instanceof ApiError ? e.message : 'Erreur lors de la génération PDF');
+      setErr(e instanceof ApiError ? e.message : L.pdfError);
     }
   }
 
@@ -180,11 +407,11 @@ export function M6DashboardsGovernancePanel({ userRole, onDataChanged }: Props) 
         method: 'PUT',
         body: JSON.stringify(grid),
       });
-      setMsg(`Grille ${grid.type} enregistrée (E-00 / RG-02).`);
+      setMsg(L.gridSavedMsg(grid.type));
       setRefreshTick((n) => n + 1);
       onDataChanged?.();
     } catch (e) {
-      setErr(e instanceof ApiError ? e.message : 'Erreur de validation de grille');
+      setErr(e instanceof ApiError ? e.message : L.gridError);
     }
   }
 
@@ -207,11 +434,11 @@ export function M6DashboardsGovernancePanel({ userRole, onDataChanged }: Props) 
           })),
         }),
       });
-      setMsg(lang === 'ar' ? 'تم حفظ إعدادات القسم وإعادة الحساب' : 'Paramètres enregistrés et compteurs recalculés (P-00 / RG-15).');
+      setMsg(L.settingsSavedMsg);
       setRefreshTick((n) => n + 1);
       onDataChanged?.();
     } catch (e) {
-      setErr(e instanceof ApiError ? e.message : 'Erreur');
+      setErr(e instanceof ApiError ? e.message : L.opError);
     }
   }
 
@@ -220,17 +447,36 @@ export function M6DashboardsGovernancePanel({ userRole, onDataChanged }: Props) 
       {msg && <div className="rounded-2xl bg-[#EAF6EE] px-4 py-2.5 text-xs font-semibold text-[#005C24]">{msg}</div>}
       {err && <div className="rounded-2xl bg-[#FDECEB] px-4 py-2.5 text-xs font-semibold text-[#AC1300]">{err}</div>}
 
+      {/* Student Portal LMD Progression, Credits & Debts (Ministerial Decree No. 1165) */}
+      {isStudent && (
+        <StudentLmdDebtsSection
+          lang={lang}
+          lmdProgression={lmdProgression}
+          debts={debts}
+          onChooseSession={async (debtId, seanceId, day, slot) => {
+            setErr(null);
+            try {
+              await apiRequest(`/governance/debts/${debtId}/choose`, {
+                method: 'PATCH',
+                body: JSON.stringify({ seance_choisie_id: seanceId }),
+              });
+              setMsg(L.debtChoiceSavedMsg(day, slot));
+              setRefreshTick((n) => n + 1);
+              onDataChanged?.();
+            } catch (e) {
+              setErr(e instanceof ApiError ? e.message : L.debtChoiceError);
+            }
+          }}
+        />
+      )}
+
       {/* M6: Dashboards (TB-01 .. TB-06) */}
       {isGovernance && dashboard && (
         <section className="rounded-3xl border border-[#E5E5EA] bg-white p-5 space-y-4">
           <div className="flex items-center gap-2">
             <BarChart3 className="h-5 w-5 text-[#00752E]" />
             <h2 className="text-lg font-bold text-[#1D1D1F]">
-              {isN2
-                ? 'M6 — Tableau de bord comparatif de la Faculté (TB-05)'
-                : isN3
-                  ? 'M6 — Supervision Rectorat (TB-06)'
-                  : 'M6 — Tableau de bord du Département (TB-01 à TB-04)'}
+              {isN2 ? L.dashN2Title : isN3 ? L.dashN3Title : L.dashN1Title}
             </h2>
           </div>
 
@@ -242,31 +488,31 @@ export function M6DashboardsGovernancePanel({ userRole, onDataChanged }: Props) 
                     {d.departement_nom} ({d.departement_code})
                   </span>
                   <StatusBadge variant="green" mono>
-                    Seuil : {d.tb01.seuil_absences}
+                    {L.thresholdPrefix} {d.tb01.seuil_absences}
                   </StatusBadge>
                 </div>
 
                 <div className="grid grid-cols-2 gap-2 text-xs">
                   <div className="rounded-xl bg-white p-2.5 border border-[#E5E5EA]">
-                    <div className="text-[#6E6E73]">TB-01 · Au-delà du seuil</div>
+                    <div className="text-[#6E6E73]">{L.tb01Label}</div>
                     <div className="font-mono text-base font-bold text-[#DC220B]">
                       {d.tb01.studentsOverThreshold.length}
                     </div>
                   </div>
                   <div className="rounded-xl bg-white p-2.5 border border-[#E5E5EA]">
-                    <div className="text-[#6E6E73]">TB-02 · Absences ens.</div>
+                    <div className="text-[#6E6E73]">{L.tb02Label}</div>
                     <div className="font-mono text-base font-bold text-[#D97706]">
-                      {d.tb02.totalTeacherAbsences} ({d.tb02.sessionsToReplaceOrMakeup} à rattraper)
+                      {d.tb02.totalTeacherAbsences} ({d.tb02.sessionsToReplaceOrMakeup} {L.toMakeupSuffix})
                     </div>
                   </div>
                   <div className="rounded-xl bg-white p-2.5 border border-[#E5E5EA]">
-                    <div className="text-[#6E6E73]">TB-03 · Vœux / Charges</div>
+                    <div className="text-[#6E6E73]">{L.tb03Label}</div>
                     <div className="font-mono text-base font-bold text-[#00752E]">
                       {d.tb03.submissionRatePct}% · {d.tb03.totalCovered}/{d.tb03.totalNeeded}
                     </div>
                   </div>
                   <div className="rounded-xl bg-white p-2.5 border border-[#E5E5EA]">
-                    <div className="text-[#6E6E73]">TB-04 · Occupation salles</div>
+                    <div className="text-[#6E6E73]">{L.tb04Label}</div>
                     <div className="font-mono text-base font-bold text-[#0284C7]">
                       {d.tb04.avgOccupancyPct}%
                     </div>
@@ -283,9 +529,7 @@ export function M6DashboardsGovernancePanel({ userRole, onDataChanged }: Props) 
         <section className="rounded-3xl border border-[#E5E5EA] bg-white p-5 space-y-3">
           <div className="flex items-center gap-2">
             <FileText className="h-5 w-5 text-[#00752E]" />
-            <h3 className="text-sm font-bold text-[#1D1D1F]">
-              M5 — Éditions PDF officielles (D-01 à D-05)
-            </h3>
+            <h3 className="text-sm font-bold text-[#1D1D1F]">{L.m5Title}</h3>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {Array.from(new Set((meta?.sections ?? []).map((s) => s.filiere).filter(Boolean))).length > 0 && (
@@ -294,7 +538,7 @@ export function M6DashboardsGovernancePanel({ userRole, onDataChanged }: Props) 
                 onChange={(e) => setPdfFiliere(e.target.value)}
                 className="rounded-full border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-1.5 text-xs"
               >
-                <option value="">Toutes spécialités</option>
+                <option value="">{L.allSpecialties}</option>
                 {Array.from(new Set((meta?.sections ?? []).map((s) => s.filiere).filter(Boolean))).map((fil) => (
                   <option key={fil} value={fil}>
                     {fil}
@@ -313,7 +557,7 @@ export function M6DashboardsGovernancePanel({ userRole, onDataChanged }: Props) 
               className="inline-flex items-center gap-1.5 rounded-full bg-[#00752E] px-3 py-1.5 text-xs font-semibold text-white cursor-pointer"
             >
               <Download className="h-3.5 w-3.5" />
-              <span>D-01 EDT Spécialité</span>
+              <span>{L.d01Btn}</span>
             </button>
             <button
               type="button"
@@ -326,7 +570,7 @@ export function M6DashboardsGovernancePanel({ userRole, onDataChanged }: Props) 
               className="inline-flex items-center gap-1.5 rounded-full bg-[#0284C7] px-3 py-1.5 text-xs font-semibold text-white cursor-pointer"
             >
               <Download className="h-3.5 w-3.5" />
-              <span>D-02 Planning EMD</span>
+              <span>{L.d02Btn}</span>
             </button>
 
             <select
@@ -351,7 +595,7 @@ export function M6DashboardsGovernancePanel({ userRole, onDataChanged }: Props) 
               className="inline-flex items-center gap-1 rounded-full border border-[#E5E5EA] bg-white px-3 py-1.5 text-xs font-semibold cursor-pointer"
             >
               <Download className="h-3.5 w-3.5" />
-              <span>D-03 EDT Enseignant</span>
+              <span>{L.d03Btn}</span>
             </button>
             <button
               type="button"
@@ -364,7 +608,7 @@ export function M6DashboardsGovernancePanel({ userRole, onDataChanged }: Props) 
               className="inline-flex items-center gap-1 rounded-full border border-[#E5E5EA] bg-white px-3 py-1.5 text-xs font-semibold cursor-pointer"
             >
               <Download className="h-3.5 w-3.5" />
-              <span>D-05 Volume RG-15</span>
+              <span>{L.d05Btn}</span>
             </button>
 
             <select
@@ -389,7 +633,7 @@ export function M6DashboardsGovernancePanel({ userRole, onDataChanged }: Props) 
               className="inline-flex items-center gap-1 rounded-full border border-[#E5E5EA] bg-white px-3 py-1.5 text-xs font-semibold cursor-pointer"
             >
               <Download className="h-3.5 w-3.5" />
-              <span>D-04 Occupation Salle</span>
+              <span>{L.d04Btn}</span>
             </button>
           </div>
         </section>
@@ -401,22 +645,20 @@ export function M6DashboardsGovernancePanel({ userRole, onDataChanged }: Props) 
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Sliders className="h-5 w-5 text-[#00752E]" />
-              <h3 className="text-sm font-bold text-[#1D1D1F]">
-                P-00 / E-00 — Paramétrage du département (Seuils, CM, Pondérations RG-15/RG-18)
-              </h3>
+              <h3 className="text-sm font-bold text-[#1D1D1F]">{L.settingsTitle}</h3>
             </div>
             <button
               type="button"
               onClick={() => void saveSettings()}
               className="rounded-full bg-[#00752E] px-4 py-1.5 text-xs font-semibold text-white cursor-pointer"
             >
-              Enregistrer les paramètres
+              {L.saveSettingsBtn}
             </button>
           </div>
 
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 text-xs">
             <label className="space-y-1">
-              <span className="font-semibold text-[#6E6E73]">Seuil absences (RG-12)</span>
+              <span className="font-semibold text-[#6E6E73]">{L.absenceThresholdLabel}</span>
               <input
                 type="number"
                 min={1}
@@ -431,7 +673,7 @@ export function M6DashboardsGovernancePanel({ userRole, onDataChanged }: Props) 
               />
             </label>
             <label className="space-y-1">
-              <span className="font-semibold text-[#6E6E73]">Pondération TD (RG-15)</span>
+              <span className="font-semibold text-[#6E6E73]">{L.tdWeightLabel}</span>
               <input
                 type="number"
                 step="0.05"
@@ -447,7 +689,7 @@ export function M6DashboardsGovernancePanel({ userRole, onDataChanged }: Props) 
               />
             </label>
             <label className="space-y-1">
-              <span className="font-semibold text-[#6E6E73]">Pondération TP (RG-15)</span>
+              <span className="font-semibold text-[#6E6E73]">{L.tpWeightLabel}</span>
               <input
                 type="number"
                 step="0.05"
@@ -473,7 +715,7 @@ export function M6DashboardsGovernancePanel({ userRole, onDataChanged }: Props) 
                   })
                 }
               />
-              <span>Compter absences en CM (RG-11)</span>
+              <span>{L.countCmLabel}</span>
             </label>
           </div>
 
@@ -496,14 +738,14 @@ export function M6DashboardsGovernancePanel({ userRole, onDataChanged }: Props) 
                   }
                 />
                 <span className="font-mono font-bold">{m.code}</span>
-                <span className="text-[#6E6E73]">(absences comptées)</span>
+                <span className="text-[#6E6E73]">{L.absencesCountedTag}</span>
               </label>
             ))}
           </div>
 
           {/* RG-18 Reference Loads per Grade */}
           <div className="rounded-2xl border border-[#E5E5EA] bg-[#FBFBFD] p-3 text-xs space-y-2">
-            <div className="font-bold text-[#1D1D1F]">Charges de référence par grade (RG-18, h/semaine)</div>
+            <div className="font-bold text-[#1D1D1F]">{L.refLoadsTitle}</div>
             <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
               {Object.entries(settings.params.charges_reference).map(([grade, hours]) => (
                 <label key={grade} className="space-y-1">
@@ -539,18 +781,18 @@ export function M6DashboardsGovernancePanel({ userRole, onDataChanged }: Props) 
               {grids.map((g) => (
                 <div key={g.type} className="rounded-2xl border border-[#E5E5EA] bg-[#FBFBFD] p-3 text-xs space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2 font-bold">
-                    <span>Grille {g.type} (E-00)</span>
+                    <span>{L.gridLabelPrefix} {g.type} (E-00)</span>
                     <button
                       type="button"
                       onClick={() => void saveGrid(g)}
                       className="rounded-full bg-[#1D1D1F] px-2.5 py-1 text-[11px] font-semibold text-white cursor-pointer hover:bg-[#3A3A3C]"
                     >
-                      Enregistrer {g.type}
+                      {L.saveGridBtnPrefix} {g.type}
                     </button>
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     <label className="space-y-0.5">
-                      <span className="text-[11px] text-[#6E6E73]">Pause début</span>
+                      <span className="text-[11px] text-[#6E6E73]">{L.breakStartLabel}</span>
                       <input
                         type="time"
                         value={g.pause_debut}
@@ -563,7 +805,7 @@ export function M6DashboardsGovernancePanel({ userRole, onDataChanged }: Props) 
                       />
                     </label>
                     <label className="space-y-0.5">
-                      <span className="text-[11px] text-[#6E6E73]">Durée pause (min)</span>
+                      <span className="text-[11px] text-[#6E6E73]">{L.breakDurationLabel}</span>
                       <input
                         type="number"
                         min={0}
@@ -643,9 +885,7 @@ export function M6DashboardsGovernancePanel({ userRole, onDataChanged }: Props) 
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Building2 className="h-5 w-5 text-[#D97706]" />
-              <h3 className="text-sm font-bold text-[#1D1D1F]">
-                C-02 / RG-05 — Attribution des salles et amphis aux départements
-              </h3>
+              <h3 className="text-sm font-bold text-[#1D1D1F]">{L.roomAllocTitle}</h3>
             </div>
             <select
               value={allocDeptId}
@@ -682,11 +922,11 @@ export function M6DashboardsGovernancePanel({ userRole, onDataChanged }: Props) 
                         method: 'PUT',
                         body: JSON.stringify({ departement_id: allocDeptId, salle_codes: next }),
                       });
-                      setMsg(`Attribution mise à jour pour ${room.code}`);
+                      setMsg(L.roomAllocSavedMsg(room.code));
                       setRefreshTick((n) => n + 1);
                       onDataChanged?.();
                     } catch (e) {
-                      setErr(e instanceof ApiError ? e.message : 'Erreur attribution salle');
+                      setErr(e instanceof ApiError ? e.message : L.roomAllocError);
                     }
                   }}
                   className={`rounded-full border px-3 py-1.5 text-xs font-mono cursor-pointer ${
@@ -703,15 +943,13 @@ export function M6DashboardsGovernancePanel({ userRole, onDataChanged }: Props) 
         </section>
       )}
 
-      {/* C-01: University Calendar */}
-      {calendar && (
+      {/* C-01: University Calendar (hidden from Student Debts tab) */}
+      {!isStudent && calendar && (
         <section className="rounded-3xl border border-[#E5E5EA] bg-white p-5 space-y-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Calendar className="h-5 w-5 text-[#0284C7]" />
-              <h3 className="text-sm font-bold text-[#1D1D1F]">
-                C-01 / RG-19 — Calendrier Universitaire (Semestres, Jours fériés, Ramadan, EMD)
-              </h3>
+              <h3 className="text-sm font-bold text-[#1D1D1F]">{L.calendarTitle}</h3>
             </div>
             {isN3 && (
               <button
@@ -724,22 +962,22 @@ export function M6DashboardsGovernancePanel({ userRole, onDataChanged }: Props) 
                       method: 'PUT',
                       body: JSON.stringify(calendar),
                     });
-                    setMsg('Calendrier universitaire enregistré pour tous les départements (C-01).');
+                    setMsg(L.calendarSavedMsg);
                     setRefreshTick((n) => n + 1);
                     onDataChanged?.();
                   } catch (e) {
-                    setErr(e instanceof ApiError ? e.message : 'Erreur enregistrement calendrier');
+                    setErr(e instanceof ApiError ? e.message : L.calendarError);
                   }
                 }}
                 className="rounded-full bg-[#DC220B] px-3 py-1.5 text-xs font-semibold text-white cursor-pointer"
               >
-                Enregistrer (N3)
+                {L.saveN3Btn}
               </button>
             )}
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 text-xs">
             <div className="rounded-xl bg-[#FBFBFD] p-2.5 border border-[#E5E5EA] space-y-1">
-              <div className="text-[#6E6E73]">Semestre 1</div>
+              <div className="text-[#6E6E73]">{L.semester1Label}</div>
               {isN3 ? (
                 <div className="flex flex-col gap-1 font-mono">
                   <input
@@ -760,7 +998,7 @@ export function M6DashboardsGovernancePanel({ userRole, onDataChanged }: Props) 
               )}
             </div>
             <div className="rounded-xl bg-[#FBFBFD] p-2.5 border border-[#E5E5EA] space-y-1">
-              <div className="text-[#6E6E73]">Période Ramadan</div>
+              <div className="text-[#6E6E73]">{L.ramadanLabel}</div>
               {isN3 ? (
                 <div className="flex flex-col gap-1 font-mono">
                   <input
@@ -781,7 +1019,7 @@ export function M6DashboardsGovernancePanel({ userRole, onDataChanged }: Props) 
               )}
             </div>
             <div className="rounded-xl bg-[#FBFBFD] p-2.5 border border-[#E5E5EA] space-y-1">
-              <div className="text-[#6E6E73]">Période EMD</div>
+              <div className="text-[#6E6E73]">{L.emdPeriodLabel}</div>
               {isN3 ? (
                 <div className="flex flex-col gap-1 font-mono">
                   <input
@@ -802,7 +1040,7 @@ export function M6DashboardsGovernancePanel({ userRole, onDataChanged }: Props) 
               )}
             </div>
             <div className="rounded-xl bg-[#FBFBFD] p-2.5 border border-[#E5E5EA] space-y-1">
-              <div className="text-[#6E6E73]">Jours fériés (RG-20)</div>
+              <div className="text-[#6E6E73]">{L.holidaysLabel}</div>
               {isN3 ? (
                 <input
                   type="text"
@@ -816,7 +1054,7 @@ export function M6DashboardsGovernancePanel({ userRole, onDataChanged }: Props) 
                         .filter(Boolean)
                         .map((date, i) => ({
                           date,
-                          label: calendar.jours_feries[i]?.label ?? 'Jour férié',
+                          label: calendar.jours_feries[i]?.label ?? L.holidayDefaultLabel,
                         })),
                     })
                   }
@@ -833,62 +1071,42 @@ export function M6DashboardsGovernancePanel({ userRole, onDataChanged }: Props) 
         </section>
       )}
 
-      {/* RG-21 / E-10: Indebted Students */}
-      {(isStudent || isN1) && debts.length > 0 && (
+      {/* RG-21 / E-10: Indebted Students Overview for N1 */}
+      {isN1 && debts.length > 0 && (
         <section className="rounded-3xl border border-[#E5E5EA] bg-white p-5 space-y-3">
           <div className="flex items-center gap-2">
             <Users className="h-5 w-5 text-[#0F766E]" />
-            <h3 className="text-sm font-bold text-[#1D1D1F]">
-              E-10 / RG-21 — Matières en dette & choix de séance en cas de chevauchement
-            </h3>
+            <h3 className="text-sm font-bold text-[#1D1D1F]">{L.debtsTitle}</h3>
           </div>
           <div className="space-y-2">
             {debts.map((d) => (
               <div key={d.id} className="rounded-2xl border border-[#E5E5EA] bg-[#FBFBFD] p-3 text-xs space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-bold">
-                    {d.etudiant_nom} — Dette {d.module_code} (Groupe {d.groupe_dette_code})
+                    {d.etudiant_nom} — {L.debtTag} {d.module_code} ({L.groupTag} {d.groupe_dette_code})
                   </span>
-                  {d.overlaps.length > 0 && (
-                    <StatusBadge variant="orange">
-                      {d.overlaps.length} chevauchement(s) RG-21
-                    </StatusBadge>
-                  )}
-                </div>
-                {isStudent && d.debt_seances.length > 0 && (
-                  <div className="flex flex-wrap gap-2">
-                    {d.debt_seances.map((ds) => {
-                      const chosen = d.seance_choisie_id === ds.id;
-                      return (
-                        <button
-                          key={ds.id}
-                          type="button"
-                          onClick={async () => {
-                            setErr(null);
-                            try {
-                              await apiRequest(`/governance/debts/${d.id}/choose`, {
-                                method: 'PATCH',
-                                body: JSON.stringify({ seance_choisie_id: ds.id }),
-                              });
-                              setMsg(`Séance choisie enregistrée (${ds.jour_semaine} ${ds.creneau_horaire}).`);
-                              setRefreshTick((n) => n + 1);
-                              onDataChanged?.();
-                            } catch (e) {
-                              setErr(e instanceof ApiError ? e.message : 'Erreur enregistrement choix');
-                            }
-                          }}
-                          className={`rounded-full border px-3 py-1 text-[11px] font-mono cursor-pointer ${
-                            chosen
-                              ? 'border-[#00752E] bg-[#00752E] text-white'
-                              : 'border-[#E5E5EA] bg-white text-[#1D1D1F]'
-                          }`}
-                        >
-                          {ds.type} {ds.jour_semaine} {ds.creneau_horaire} ({ds.salle_code}) {chosen ? '✓ Choisi' : ''}
-                        </button>
-                      );
-                    })}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {d.lmd_summary && (
+                      <StatusBadge
+                        variant={
+                          d.lmd_summary.decision === 'Admis' || d.lmd_summary.decision === 'Diplômé'
+                            ? 'green'
+                            : d.lmd_summary.decision === 'Admis avec dettes'
+                              ? 'orange'
+                              : 'red'
+                        }
+                        mono
+                      >
+                        {d.lmd_summary.level} · {d.lmd_summary.decision} ({d.lmd_summary.yearEarnedCredits}/60)
+                      </StatusBadge>
+                    )}
+                    {d.overlaps.length > 0 && (
+                      <StatusBadge variant="orange">
+                        {d.overlaps.length} {L.overlapsSuffix}
+                      </StatusBadge>
+                    )}
                   </div>
-                )}
+                </div>
               </div>
             ))}
           </div>

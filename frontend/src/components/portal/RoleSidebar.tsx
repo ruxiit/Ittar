@@ -180,8 +180,8 @@ export const ROLE_SIDEBAR_CONFIG: Record<CanonicalRole, RoleTheme> = {
     },
     items: {
       dashboards: {
-        label: { ar: 'الديون والتقويم', fr: 'Dettes & Calendrier', en: 'Debts & Calendar' },
-        desc: { ar: 'اختيار حصص الديون والعطل', fr: 'Choix séances dette (RG-21)', en: 'Debt session choice' },
+        label: { ar: 'الديون والمسار LMD', fr: 'Dettes & Progression LMD', en: 'Debts & LMD Credits' },
+        desc: { ar: 'حساب الأرصدة واختيار حصص الديون', fr: 'Crédits LMD & choix séances (RG-21)', en: 'LMD credits & debt sessions' },
       },
       timetable: {
         label: { ar: 'جدول التوقيت', fr: 'Emploi du temps', en: 'Timetable' },
@@ -218,30 +218,14 @@ export const ROLE_SIDEBAR_CONFIG: Record<CanonicalRole, RoleTheme> = {
       en: 'ATS Portal',
     },
     scopeSubtitle: {
-      ar: 'المتابعة الإدارية والتوثيق',
-      fr: 'Suivi Administratif',
-      en: 'Administrative Operations',
+      ar: 'الاطلاع على الجداول والقاعات',
+      fr: 'Consultation EDT & Salles',
+      en: 'Timetables & Room Status',
     },
     items: {
       timetable: {
         label: { ar: 'جداول التوقيت', fr: 'Emplois du temps', en: 'Timetables' },
         desc: { ar: 'متابعة التوقيت والقاعات', fr: 'Consultation & PDF', en: 'View & PDF export' },
-      },
-      resources: {
-        label: { ar: 'الموارد البيداغوجية', fr: 'Ressources pédagogiques', en: 'Course Resources' },
-        desc: { ar: 'اطلاع على الملفات المحمية', fr: 'Consultation sécurisée', en: 'Secure read-only access' },
-      },
-      attendance: {
-        label: { ar: 'الغيابات والتبريرات', fr: 'Absences & Justifs', en: 'Attendance Logs' },
-        desc: { ar: 'متابعة التبريرات المسجلة', fr: 'Suivi administratif', en: 'Track justifications' },
-      },
-      progres: {
-        label: { ar: 'سجل PROGRES', fr: 'Registre PROGRES', en: 'PROGRES Records' },
-        desc: { ar: 'استعلام رسمي للقراءة فقط', fr: 'Consultation lecture seule', en: 'Read-only verification' },
-      },
-      audit: {
-        label: { ar: 'الإقصاءات والتدقيق', fr: 'Dossiers Exclusions', en: 'Exclusions & Audit' },
-        desc: { ar: 'شهادات PDF وسجل الأثر', fr: 'Certificats & journaux', en: 'Certificates & logs' },
       },
     },
   },
@@ -318,26 +302,6 @@ export const ROLE_SIDEBAR_CONFIG: Record<CanonicalRole, RoleTheme> = {
       dashboards: {
         label: { ar: 'التقويم ولوحة الجامعة', fr: 'Calendrier & Rectorat', en: 'Calendar & Rectorate' },
         desc: { ar: 'التقويم الجامعي ومؤشرات الكليات', fr: 'Calendrier C-01 & TB-06', en: 'C-01 Calendar & TB-06' },
-      },
-      wishes: {
-        label: { ar: 'رغبات الكليات (قراءة)', fr: 'Vœux & Charges (M0)', en: 'Wishes (Read-only)' },
-        desc: { ar: 'متابعة مركزية', fr: 'Consultation globale', en: 'Institutional view' },
-      },
-      audit: {
-        label: { ar: 'الرقابة والتدقيق', fr: 'Audit & Gouvernance', en: 'Audit & Compliance' },
-        desc: { ar: 'سجل الأثر الكامل والإقصاءات', fr: 'Journal immuable & W3', en: 'Full immutable audit log' },
-      },
-      progres: {
-        label: { ar: 'مؤشرات PROGRES', fr: 'Registre PROGRES', en: 'PROGRES Lookup' },
-        desc: { ar: 'النتائج الرسمية للقراءة فقط', fr: 'Lecture seule', en: 'Read-only inspection' },
-      },
-      timetable: {
-        label: { ar: 'نظرة الجداول', fr: 'Emplois du temps', en: 'Timetable Overview' },
-        desc: { ar: 'متابعة التزام الكليات', fr: 'Consultation globale', en: 'Institutional schedule view' },
-      },
-      resources: {
-        label: { ar: 'الموارد البيداغوجية', fr: 'Ressources pédagogiques', en: 'Course Resources' },
-        desc: { ar: 'اطلاع مركزي للقراءة فقط', fr: 'Consultation centrale', en: 'Institutional read-only view' },
       },
     },
   },

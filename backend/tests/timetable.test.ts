@@ -746,10 +746,24 @@ describe('RBAC Matrix across all 6 Roles + W4 + M2 Integration', () => {
     });
     assert.equal(n2UnlockOk.status, 200);
 
-    // N3 reads KPIs
+    // N3 reads KPIs & dashboards/calendar only, and is blocked from removed modules
     const n3Stats = await api('/api/edt/stats', { token: n3Token });
     assert.equal(n3Stats.status, 200);
     assert.ok(typeof n3Stats.data.totalEdts === 'number');
+    const n3Audit = await api('/api/audit', { token: n3Token });
+    assert.equal(n3Audit.status, 403);
+    const n3Wishes = await api('/api/wishes', { token: n3Token });
+    assert.equal(n3Wishes.status, 403);
+    const n3Exclusions = await api('/api/exclusions', { token: n3Token });
+    assert.equal(n3Exclusions.status, 403);
+    const n3Resources = await api('/api/resources', { token: n3Token });
+    assert.equal(n3Resources.status, 403);
+    const n3Presences = await api('/api/presences', { token: n3Token });
+    assert.equal(n3Presences.status, 403);
+    const n3Progres = await api('/api/mocks/progres/grades/00000004-0000-4000-8000-000000000001', {
+      token: n3Token,
+    });
+    assert.equal(n3Progres.status, 403);
 
     // A2 cannot view drafts
     const a2Seances = await api('/api/seances', { token: a2Token });
@@ -772,11 +786,17 @@ describe('RBAC Matrix across all 6 Roles + W4 + M2 Integration', () => {
     });
     assert.equal(a2CreateResource.status, 201);
 
-    // CDC v6 matrix: A3 (scolarité/logistique) has no presences module access
+    // CDC v6 matrix: A3 (scolarité/logistique) only consults timetables & room status
     const a3Presences = await api('/api/presences', { token: a3Token });
     assert.equal(a3Presences.status, 403);
     const a3Justifs = await api('/api/justificatifs', { token: a3Token });
     assert.equal(a3Justifs.status, 403);
+    const a3Resources = await api('/api/resources', { token: a3Token });
+    assert.equal(a3Resources.status, 403);
+    const a3Progres = await api('/api/mocks/progres/grades/00000004-0000-4000-8000-000000000001', {
+      token: a3Token,
+    });
+    assert.equal(a3Progres.status, 403);
   });
 
   it('completes W4 rattrapage workflow without unlocking EDT', async () => {

@@ -47,13 +47,13 @@ export const RBAC_MATRIX: Record<CanonicalRole, Record<RbacModule, AccessLevel>>
     supervision: 'none',
     exclusions: 'none',
   },
-  // A3 ATS: EDT en lecture (support logistique).
+  // A3 ATS: EDT en lecture (support logistique / état des salles uniquement).
   A3_ATS: {
     timetable: 'read',
     wishes: 'none',
     dashboards: 'none',
     attendance: 'none',
-    resources: 'full',
+    resources: 'none',
     cv: 'none',
     supervision: 'none',
     exclusions: 'none',
@@ -80,16 +80,16 @@ export const RBAC_MATRIX: Record<CanonicalRole, Record<RbacModule, AccessLevel>>
     supervision: 'none',
     exclusions: 'full',
   },
-  // N3 Rectorat: calendrier universitaire (C-01), consultation globale & indicateurs (TB-06).
+  // N3 Rectorat: calendrier universitaire (C-01) & tableau de bord rectorat (TB-06) uniquement.
   N3_RECTORAT: {
-    timetable: 'read',
-    wishes: 'read',
+    timetable: 'none',
+    wishes: 'none',
     dashboards: 'full',
-    attendance: 'read',
-    resources: 'read',
+    attendance: 'none',
+    resources: 'none',
     cv: 'none',
     supervision: 'none',
-    exclusions: 'read',
+    exclusions: 'none',
   },
 };
 
@@ -97,10 +97,10 @@ export const RBAC_MATRIX: Record<CanonicalRole, Record<RbacModule, AccessLevel>>
 const PROGRES_ACCESS: Record<CanonicalRole, AccessLevel> = {
   A1_ETUDIANT: 'read',
   A2_ENSEIGNANT: 'none',
-  A3_ATS: 'read',
+  A3_ATS: 'none',
   N1_CHEF_DEPT: 'read',
   N2_DOYEN: 'read',
-  N3_RECTORAT: 'read',
+  N3_RECTORAT: 'none',
 };
 
 export interface RolePermissions {
@@ -160,8 +160,6 @@ export const ROLE_PERMISSIONS: Record<CanonicalRole, RolePermissions> = {
   },
   A3_ATS: {
     ...NO_PERMISSIONS,
-    canManageCv: true,
-    canManageSupervision: true,
   },
   N1_CHEF_DEPT: {
     ...NO_PERMISSIONS,
@@ -181,7 +179,6 @@ export const ROLE_PERMISSIONS: Record<CanonicalRole, RolePermissions> = {
   },
   N3_RECTORAT: {
     ...NO_PERMISSIONS,
-    canReadAuditLog: true,
   },
 };
 
@@ -228,7 +225,7 @@ export function tabsForRole(role: CanonicalRole): PortalTabId[] {
   const allowed = DEFAULT_TAB_ORDER.filter((tab) => moduleTabAccess(role, tab) !== 'none');
 
   // Governance roles land on their primary workspace (exclusions/audit).
-  if (role === 'N2_DOYEN' || role === 'N3_RECTORAT') {
+  if (role === 'N2_DOYEN') {
     return [
       ...allowed.filter((tab) => tab === 'audit'),
       ...allowed.filter((tab) => tab !== 'audit'),

@@ -41,7 +41,7 @@ function parseLimit(raw: unknown, defaultLimit: number, maxLimit: number): numbe
 auditRouter.get(
   '/',
   authenticateJWT,
-  requireRole(ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN, ROLES.N3_RECTORAT),
+  requireRole(ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const entiteType =

@@ -13,7 +13,7 @@ const router = Router();
 router.get(
   '/sync',
   authenticateJWT,
-  requireRole(ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN, ROLES.N3_RECTORAT),
+  requireRole(ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN),
   (_req, res) => {
     res.json(getProgresSyncState());
   }
@@ -27,7 +27,7 @@ router.get(
 router.post(
   '/sync/retry',
   authenticateJWT,
-  requireRole(ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN, ROLES.N3_RECTORAT),
+  requireRole(ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN),
   async (_req, res, next) => {
     try {
       const result = await flushPendingProgresSyncs();

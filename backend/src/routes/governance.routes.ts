@@ -4,6 +4,7 @@ import { parseSlotToMinutes } from '../config/timetable.constants.js';
 import store, { ROLES } from '../data/store.js';
 import { authenticateJWT, requireRole } from '../middleware/auth.middleware.js';
 import { logAudit } from '../services/audit.service.js';
+import { buildStudentLmdProgression, type LmdProgressionResult } from '../services/lmd-progression.service.js';
 import { getDeptParams } from '../services/wishes.service.js';
 import type { CreneauGrille, GrilleHoraire, ParametreDepartement } from '../types/domain.js';
 
@@ -422,6 +423,36 @@ router.patch(
   }
 );
 
+function computeStudentLmdSummary(
+  studentId: string,
+  userMap: Map<string, (typeof store.utilisateurs)[number]>,
+  modMap: Map<string, (typeof store.modules)[number]>
+): LmdProgressionResult {
+  const student = userMap.get(studentId);
+  const deptId = student?.departement_id ?? store.departements[0]?.id;
+  const deptModules = store.modules
+    .filter((m) => !deptId || m.departement_id === deptId)
+    .map((m) => ({
+      code: m.code,
+      name: m.nom ?? m.intitule ?? m.code,
+      niveau: m.niveau,
+      credits: m.credits,
+    }));
+  const studentDebts = store.inscriptions_dettes.filter((d) => d.etudiant_id === studentId);
+  const debtModuleCodes = studentDebts.map((d) => modMap.get(d.module_id)?.code ?? d.module_id);
+  const excludedModuleCodes = store.decisions_exclusion
+    .filter((dec) => dec.etudiant_id === studentId && dec.statut === 'CONFIRMEE')
+    .map((dec) => modMap.get(dec.module_id)?.code ?? dec.module_id);
+
+  return buildStudentLmdProgression({
+    studentId,
+    hasActiveDebtRegistration: studentDebts.length > 0,
+    debtModuleCodes,
+    excludedModuleCodes,
+    departmentModules: deptModules,
+  });
+}
+
 /**
  * RG-21 / E-10: List indebted student records & detect overlaps with regular group sessions.
  */
@@ -477,6 +508,7 @@ router.get('/debts', authenticateJWT, (req: Request, res: Response) => {
       debt_label: string;
       own_label: string;
     }> = [];
+    const overlappingOwnIds = new Set<string>();
 
     for (const ds of debtSeances) {
       for (const os of ownSeances) {
@@ -489,6 +521,7 @@ router.get('/debts', authenticateJWT, (req: Request, res: Response) => {
           const pB = parseSlotToMinutes(os.creneau_horaire);
           if (pA && pB && pA.start < pB.end && pB.start < pA.end) {
             const ownMod = modMap.get(os.module_id);
+            overlappingOwnIds.add(os.id);
             overlaps.push({
               debt_seance_id: ds.id,
               own_seance_id: os.id,
@@ -501,6 +534,37 @@ router.get('/debts', authenticateJWT, (req: Request, res: Response) => {
         }
       }
     }
+
+    const selectableSessions = [
+      ...debtSeances.map((s) => ({
+        id: s.id,
+        kind: 'DEBT' as const,
+        module_code: mod?.code ?? debt.module_id,
+        group_code: debtGrp?.code ?? debt.groupe_dette_id,
+        type: s.type,
+        jour_semaine: s.jour_semaine ?? '',
+        creneau_horaire: s.creneau_horaire ?? '',
+        salle_code: s.salle_code,
+      })),
+      ...ownSeances
+        .filter((s) => overlappingOwnIds.has(s.id))
+        .map((s) => {
+          const ownMod = modMap.get(s.module_id);
+          const ownGrp = s.groupe_id ? grpMap.get(s.groupe_id) : undefined;
+          return {
+            id: s.id,
+            kind: 'OWN' as const,
+            module_code: ownMod?.code ?? s.module_id,
+            group_code: ownGrp?.code ?? 'Groupe',
+            type: s.type,
+            jour_semaine: s.jour_semaine ?? '',
+            creneau_horaire: s.creneau_horaire ?? '',
+            salle_code: s.salle_code,
+          };
+        }),
+    ];
+
+    const lmdProg = computeStudentLmdSummary(debt.etudiant_id, userMap, modMap);
 
     return {
       ...debt,
@@ -515,11 +579,26 @@ router.get('/debts', authenticateJWT, (req: Request, res: Response) => {
         creneau_horaire: s.creneau_horaire,
         salle_code: s.salle_code,
       })),
+      selectable_sessions: selectableSessions,
       overlaps,
+      lmd_summary: {
+        level: lmdProg.level,
+        decision: lmdProg.decision,
+        yearEarnedCredits: lmdProg.yearEarnedCredits,
+        cumulativeCredits: lmdProg.cumulativeCredits,
+        requiredCumulativeCredits: lmdProg.requiredCumulativeCredits,
+        unvalidatedCount: lmdProg.unvalidatedUnits.length,
+        hasExclusionPenalty: lmdProg.hasExclusionPenalty,
+      },
     };
   });
 
-  res.json({ debts: enriched });
+  const lmdProgression =
+    user.role === ROLES.A1_ETUDIANT
+      ? computeStudentLmdSummary(user.id, userMap, modMap)
+      : null;
+
+  res.json({ debts: enriched, lmdProgression });
 });
 
 /**
@@ -539,6 +618,25 @@ router.patch(
       const seanceId = typeof req.body?.seance_choisie_id === 'string' ? req.body.seance_choisie_id.trim() : '';
       if (!seanceId) {
         return res.status(400).json({ error: 'seance_choisie_id est requis' });
+      }
+      const ownGroupIds = new Set(
+        store.etudiant_groupes.filter((eg) => eg.etudiant_id === req.user!.id).map((eg) => eg.groupe_id)
+      );
+      const debtGrp = store.groupes.find((g) => g.id === debt.groupe_dette_id);
+      const validChoice = store.seances.some(
+        (s) =>
+          s.id === seanceId &&
+          !s.archivee &&
+          s.statut !== 'ANNULEE' &&
+          ((s.module_id === debt.module_id &&
+            (s.groupe_id === debt.groupe_dette_id ||
+              (!s.groupe_id && s.section_id === debtGrp?.section_id))) ||
+            (s.groupe_id && ownGroupIds.has(s.groupe_id)))
+      );
+      if (!validChoice) {
+        return res.status(400).json({
+          error: 'Séance invalide pour ce dossier de dette',
+        });
       }
       debt.seance_choisie_id = seanceId;
 

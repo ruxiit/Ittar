@@ -1,3 +1,4 @@
+import { parseSlotToMinutes } from '../config/timetable.constants.js';
 import store, { ROLES, isSupabaseActive, loadInscriptionsEtudiantes } from '../data/store.js';
 import { loadCachedGroupes } from './timetable-data.service.js';
 import type {
@@ -24,6 +25,15 @@ export function isEdtLocked(edt: EmploiDuTemps): boolean {
 export function isSeancePublished(seance: Seance): boolean {
   if (seance.archivee) return false;
   return seance.statut === 'PUBLIEE' || seance.statut === 'RATTRAPAGE';
+}
+
+function doSeancesOverlap(a: Seance, b: Seance): boolean {
+  if (a.id === b.id) return false;
+  if (!a.jour_semaine || !b.jour_semaine || a.jour_semaine !== b.jour_semaine) return false;
+  if (!a.creneau_horaire || !b.creneau_horaire) return false;
+  const pA = parseSlotToMinutes(a.creneau_horaire);
+  const pB = parseSlotToMinutes(b.creneau_horaire);
+  return Boolean(pA && pB && pA.start < pB.end && pB.start < pA.end);
 }
 
 export function getUserSectionIdsSync(
@@ -96,6 +106,17 @@ export function filterVisibleSeances(
   const userGroupSet = new Set(user.group_ids ?? []);
   const userSectionSet = getUserSectionIdsSync(user, groupes);
 
+  const studentDebts =
+    user.role === ROLES.A1_ETUDIANT
+      ? store.inscriptions_dettes.filter((d) => d.etudiant_id === user.id)
+      : [];
+  const chosenDebtSeanceIds = new Set(
+    studentDebts
+      .map((d) => d.seance_choisie_id)
+      .filter((id): id is string => Boolean(id))
+  );
+  const chosenDebtSeances = seances.filter((x) => chosenDebtSeanceIds.has(x.id));
+
   return seances.filter((s) => {
     if (s.archivee) return false;
 
@@ -105,7 +126,15 @@ export function filterVisibleSeances(
 
     if (edtId && !visibleEdtIds.has(edtId)) {
       // Teacher A2 might teach across published EDTs even outside own department
-      if (user.role !== ROLES.A2_ENSEIGNANT) {
+      // Student A1 may also see a chosen/enrolled debt seance
+      const isStudentDebtSeance =
+        user.role === ROLES.A1_ETUDIANT &&
+        studentDebts.some(
+          (d) =>
+            d.seance_choisie_id === s.id ||
+            (d.module_id === s.module_id && s.groupe_id === d.groupe_dette_id)
+        );
+      if (user.role !== ROLES.A2_ENSEIGNANT && !isStudentDebtSeance) {
         return false;
       }
       if (!edt || !isEdtPublished(edt)) return false;
@@ -114,6 +143,15 @@ export function filterVisibleSeances(
     switch (user.role) {
       case ROLES.A1_ETUDIANT: {
         if (!isSeancePublished(s)) return false;
+        // E-10 / RG-21: If the student selected a session on an overlapping slot, reflect that choice in EDT
+        if (chosenDebtSeanceIds.has(s.id)) return true;
+        if (chosenDebtSeances.some((chosen) => doSeancesOverlap(chosen, s))) {
+          return false;
+        }
+        const matchesDebt = studentDebts.some(
+          (d) => d.module_id === s.module_id && s.groupe_id === d.groupe_dette_id
+        );
+        if (matchesDebt) return true;
         if (s.type === 'CM' || !s.groupe_id) {
           return Boolean(s.section_id && userSectionSet.has(s.section_id));
         }
@@ -188,8 +226,19 @@ export function assertN2OwnsEdt(
 export function isStudentInSeanceSync(
   studentGroupIds: string[],
   seance: Seance,
-  groupes: Groupe[]
+  groupes: Groupe[],
+  studentId?: string
 ): boolean {
+  if (studentId) {
+    const debts = store.inscriptions_dettes.filter((d) => d.etudiant_id === studentId);
+    for (const d of debts) {
+      if (d.seance_choisie_id === seance.id) return true;
+      if (d.seance_choisie_id) {
+        const chosen = store.seances.find((s) => s.id === d.seance_choisie_id);
+        if (chosen && doSeancesOverlap(chosen, seance)) return false;
+      }
+    }
+  }
   const groupSet = new Set(studentGroupIds);
   if (seance.groupe_id) {
     return groupSet.has(seance.groupe_id);
@@ -224,11 +273,24 @@ export async function getSeanceRecipientStudentIds(
     ? new Set([seance.groupe_id])
     : new Set(groupes.filter((g) => g.section_id === seance.section_id).map((g) => g.id));
 
-  return Array.from(
-    new Set(
-      inscriptions
-        .filter((i) => targetGroupIds.has(i.groupe_id))
-        .map((i) => i.etudiant_id)
-    )
+  const recipientSet = new Set(
+    inscriptions
+      .filter((i) => targetGroupIds.has(i.groupe_id))
+      .map((i) => i.etudiant_id)
   );
+
+  // Reflect indebted students' chosen overlapping session (E-10 / RG-21) in attendance & notifications
+  for (const debt of store.inscriptions_dettes) {
+    if (!debt.seance_choisie_id) continue;
+    if (debt.seance_choisie_id === seance.id) {
+      recipientSet.add(debt.etudiant_id);
+    } else {
+      const chosen = store.seances.find((s) => s.id === debt.seance_choisie_id);
+      if (chosen && doSeancesOverlap(chosen, seance)) {
+        recipientSet.delete(debt.etudiant_id);
+      }
+    }
+  }
+
+  return Array.from(recipientSet);
 }

@@ -454,6 +454,12 @@ router.get(
         });
       }
 
+      if (req.user.role === ROLES.A3_ATS || req.user.role === ROLES.N3_RECTORAT) {
+        return res.status(403).json({
+          error: "Accès refusé : ce profil n'a pas accès au registre PROGRES",
+        });
+      }
+
       if (req.user.role === ROLES.A1_ETUDIANT && req.user.id !== etudiantId) {
         return res.status(403).json({
           error: 'Accès refusé : un étudiant ne peut consulter que ses propres notes PROGRES',

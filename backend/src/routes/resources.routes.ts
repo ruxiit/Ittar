@@ -434,6 +434,11 @@ router.get('/', authenticateJWT, async (req: Request, res: Response, next: NextF
         : undefined;
 
     const user = req.user;
+    if (user?.role === ROLES.A3_ATS || user?.role === ROLES.N3_RECTORAT) {
+      return res.status(403).json({
+        error: "Accès refusé : ce profil n'a pas accès aux ressources pédagogiques",
+      });
+    }
     const isStudent = user?.role === ROLES.A1_ETUDIANT;
     const isTeacher = user?.role === ROLES.A2_ENSEIGNANT;
 
@@ -858,7 +863,19 @@ router.get(
         });
       }
 
+      if (req.user?.role === ROLES.A3_ATS || req.user?.role === ROLES.N3_RECTORAT) {
+        return res.status(403).json({
+          error: "Accès refusé : ce profil n'a pas accès aux ressources pédagogiques",
+        });
+      }
+
       // CRITICAL ENROLLMENT CHECK (M3 Security)
+      if (req.user?.role === ROLES.A3_ATS || req.user?.role === ROLES.N3_RECTORAT) {
+        return res.status(403).json({
+          error: "Accès refusé : ce profil n'a pas accès aux ressources pédagogiques",
+        });
+      }
+
       if (req.user?.role === ROLES.A1_ETUDIANT) {
         const enrolled = await isStudentEnrolledInModule(req.user.id, resource.module_id);
         if (!enrolled) {
@@ -1168,6 +1185,12 @@ router.get(
       const resource = await findResourceById(id);
       if (!resource) {
         return res.status(404).json({ error: `Ressource '${id}' introuvable` });
+      }
+
+      if (req.user?.role === ROLES.A3_ATS || req.user?.role === ROLES.N3_RECTORAT) {
+        return res.status(403).json({
+          error: "Accès refusé : ce profil n'a pas accès aux ressources pédagogiques",
+        });
       }
 
       if (req.user?.role === ROLES.A1_ETUDIANT) {
