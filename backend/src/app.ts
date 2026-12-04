@@ -33,10 +33,17 @@ interface HttpError extends Error {
 
 function isAllowedCorsOrigin(origin: string | undefined): boolean {
   if (!origin) return true;
+  const normalizedOrigin = origin.replace(/\/+$/, '');
+  const configuredOrigins = config.app.corsOrigin
+    .split(',')
+    .map((entry) => entry.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+
   if (
-    origin === config.app.corsOrigin ||
-    origin === 'http://localhost:3000' ||
-    origin === 'http://127.0.0.1:3000'
+    configuredOrigins.includes('*') ||
+    configuredOrigins.includes(normalizedOrigin) ||
+    normalizedOrigin === 'http://localhost:3000' ||
+    normalizedOrigin === 'http://127.0.0.1:3000'
   ) {
     return true;
   }
