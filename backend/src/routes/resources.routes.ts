@@ -5,6 +5,7 @@ import config from '../../config/index.js';
 import { supabaseAdmin } from '../../config/supabase.js';
 import store, {
   ROLES,
+  findUserById,
   isStudentEnrolledInModule,
   isSupabaseActive,
 } from '../data/store.js';
@@ -380,6 +381,7 @@ async function storePrivateResourceFile(
  */
 router.get('/', authenticateJWT, async (req: Request, res: Response, next: NextFunction) => {
   try {
+    await syncCommentsFromDb();
     const moduleIdParam =
       typeof req.query.module_id === 'string' && req.query.module_id.trim()
         ? req.query.module_id.trim()
@@ -1047,8 +1049,37 @@ router.get(
   }
 );
 
-function enrichComment(c: RessourceCommentaire) {
-  const author = store.utilisateurs.find((u) => u.id === c.auteur_id);
+/**
+ * Merges persisted R-06 comments from Supabase into the in-memory cache so they
+ * survive backend restarts and page refreshes. Optionally scoped to one resource.
+ */
+async function syncCommentsFromDb(resourceId?: string): Promise<void> {
+  if (!isSupabaseActive() || !supabaseAdmin) return;
+  try {
+    let query = supabaseAdmin.from('ressource_commentaires').select('*');
+    if (resourceId) query = query.eq('ressource_id', resourceId);
+    const { data, error } = await query;
+    if (error || !Array.isArray(data)) {
+      if (error) console.warn('[Resources] Supabase comments load failed:', error.message);
+      return;
+    }
+    const byId = new Map(store.ressource_commentaires.map((c) => [c.id, c]));
+    for (const row of data as RessourceCommentaire[]) {
+      const existing = byId.get(row.id);
+      if (existing) {
+        Object.assign(existing, row);
+      } else {
+        store.ressource_commentaires.push(row);
+      }
+    }
+  } catch (err) {
+    console.warn('[Resources] Supabase comments load fallback to memory:', err);
+  }
+}
+
+async function enrichCommentAsync(c: RessourceCommentaire) {
+  const author =
+    store.utilisateurs.find((u) => u.id === c.auteur_id) ?? (await findUserById(c.auteur_id));
   return {
     ...c,
     auteur_nom: author?.nom_complet ?? 'Utilisateur',
@@ -1080,10 +1111,13 @@ router.get(
         }
       }
 
-      const comments = store.ressource_commentaires
-        .filter((c) => c.ressource_id === id)
-        .sort((a, b) => a.created_at.localeCompare(b.created_at))
-        .map(enrichComment);
+      await syncCommentsFromDb(id);
+      const comments = await Promise.all(
+        store.ressource_commentaires
+          .filter((c) => c.ressource_id === id)
+          .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))
+          .map(enrichCommentAsync)
+      );
 
       return res.json({ count: comments.length, comments });
     } catch (err) {
@@ -1128,6 +1162,7 @@ router.post(
       let resolvedParentId: string | null = null;
       let parentAuthorId: string | null = null;
       if (typeof body.parent_id === 'string' && body.parent_id.trim()) {
+        await syncCommentsFromDb(id);
         const parent = store.ressource_commentaires.find(
           (c) => c.id === body.parent_id && c.ressource_id === id
         );
@@ -1149,6 +1184,21 @@ router.post(
         created_at: nowIso,
         updated_at: nowIso,
       };
+
+      if (isSupabaseActive() && supabaseAdmin) {
+        const { data, error } = await supabaseAdmin
+          .from('ressource_commentaires')
+          .insert(entry)
+          .select('*')
+          .single();
+        if (error) {
+          console.error('[Resources] Supabase comment insert failed:', error.message);
+          return res.status(500).json({
+            error: "Impossible d'enregistrer le commentaire. Veuillez réessayer.",
+          });
+        }
+        if (data) Object.assign(entry, data);
+      }
       store.ressource_commentaires.push(entry);
 
       if (req.user!.role === ROLES.A1_ETUDIANT && resource.enseignant_id !== req.user!.id) {
@@ -1181,7 +1231,7 @@ router.post(
         details: { ressource_id: id, parent_id: resolvedParentId },
       });
 
-      return res.status(201).json({ comment: enrichComment(entry) });
+      return res.status(201).json({ comment: await enrichCommentAsync(entry) });
     } catch (err) {
       return next(err);
     }
