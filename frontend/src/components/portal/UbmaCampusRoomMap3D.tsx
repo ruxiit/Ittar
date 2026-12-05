@@ -74,7 +74,7 @@ function getLineMapStyle(useVectorCarto: boolean): string | maplibregl.StyleSpec
 
   const tileUrl = CARTO_API_KEY
     ? `https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png?key=${encodeURIComponent(CARTO_API_KEY)}`
-    : 'https://basemaps.cartocdn.com/light_all/{z}/{x}/{y}@2x.png';
+    : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 
   return {
     version: 8,
@@ -84,7 +84,7 @@ function getLineMapStyle(useVectorCarto: boolean): string | maplibregl.StyleSpec
         tiles: [tileUrl],
         tileSize: 256,
         maxzoom: 19,
-        attribution: '© OpenStreetMap · CARTO',
+        attribution: CARTO_API_KEY ? '© OpenStreetMap · CARTO' : '© OpenStreetMap contributors',
       },
       'ubma-campus-buildings': {
         type: 'geojson',
