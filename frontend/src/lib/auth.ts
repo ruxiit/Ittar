@@ -5,9 +5,23 @@ export type CanonicalRole =
   | 'A1_ETUDIANT'
   | 'A2_ENSEIGNANT'
   | 'A3_ATS'
+  | 'R2_ADJOINT'
   | 'N1_CHEF_DEPT'
   | 'N2_DOYEN'
   | 'N3_RECTORAT';
+
+export type DelegatablePermission =
+  | 'CONFIRM_EXCLUSIONS'
+  | 'UNLOCK_TIMETABLE'
+  | 'MANAGE_EXAM_SCHEDULES'
+  | 'ALLOCATE_ROOMS'
+  | 'APPROVE_MODULE_REQUESTS'
+  | 'VIEW_DASHBOARDS_PDF'
+  | 'VIEW_ATTENDANCE_PROGRES'
+  | 'VIEW_RESOURCES'
+  | 'READ_ADMIN_AUDIT_LOG'
+  | 'EDIT_UNIVERSITY_CALENDAR'
+  | 'MANAGE_DEPT_TIMETABLE';
 
 export interface AuthSessionUser {
   id: string;
@@ -18,6 +32,7 @@ export interface AuthSessionUser {
   departement_id?: string | null;
   faculte_id?: string | null;
   group_ids: string[];
+  delegated_permissions?: DelegatablePermission[];
 }
 
 export const TOKEN_STORAGE_KEY = 'ittar_token';
@@ -27,6 +42,7 @@ const VALID_ROLES = new Set<CanonicalRole>([
   'A1_ETUDIANT',
   'A2_ENSEIGNANT',
   'A3_ATS',
+  'R2_ADJOINT',
   'N1_CHEF_DEPT',
   'N2_DOYEN',
   'N3_RECTORAT',
@@ -50,6 +66,9 @@ export function normalizeAuthUser(raw: Partial<AuthSessionUser> | null | undefin
     departement_id: raw.departement_id ?? null,
     faculte_id: raw.faculte_id ?? null,
     group_ids: Array.isArray(raw.group_ids) ? raw.group_ids.map(String) : [],
+    delegated_permissions: Array.isArray(raw.delegated_permissions)
+      ? (raw.delegated_permissions.map(String) as DelegatablePermission[])
+      : [],
   };
 }
 
@@ -65,6 +84,8 @@ export function roleToDemoPreset(
     }
     case 'A3_ATS':
       return 'A3';
+    case 'R2_ADJOINT':
+      return 'R2';
     case 'N2_DOYEN':
       return 'N2';
     case 'N3_RECTORAT':
@@ -237,6 +258,14 @@ export const AUTH_QUICK_ACCOUNTS: QuickLoginAccount[] = [
     labelAr: 'عون إداري ATS',
     labelFr: 'Agent ATS',
     labelEn: 'ATS Staff',
+  },
+  {
+    code: 'R2',
+    role: 'R2_ADJOINT',
+    email: 'adjoint@ubma.dz',
+    labelAr: 'نائب العميد للبيداغوجيا (R2)',
+    labelFr: 'Adjoint Pédagogie (R2)',
+    labelEn: 'Pedagogy Deputy (R2)',
   },
   {
     code: 'N2',

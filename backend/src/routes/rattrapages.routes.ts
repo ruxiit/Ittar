@@ -10,7 +10,11 @@ import {
   parseSlotToMinutes,
 } from '../config/timetable.constants.js';
 import store, { ROLES, isSupabaseActive } from '../data/store.js';
-import { authenticateJWT, requireRole } from '../middleware/auth.middleware.js';
+import {
+  authenticateJWT,
+  requireRole,
+  requireRoleOrDelegated,
+} from '../middleware/auth.middleware.js';
 import { logAudit } from '../services/audit.service.js';
 import {
   buildEffectiveSeancesForDate,
@@ -113,7 +117,13 @@ async function createNotif(params: {
 router.get(
   '/',
   authenticateJWT,
-  requireRole(ROLES.A2_ENSEIGNANT, ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN, ROLES.N3_RECTORAT),
+  requireRoleOrDelegated(
+    ['UNLOCK_TIMETABLE', 'MANAGE_EXAM_SCHEDULES', 'VIEW_DASHBOARDS_PDF'],
+    ROLES.A2_ENSEIGNANT,
+    ROLES.N1_CHEF_DEPT,
+    ROLES.N2_DOYEN,
+    ROLES.N3_RECTORAT
+  ),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const user = req.user!;
@@ -126,7 +136,7 @@ router.get(
         if (user.role === ROLES.N1_CHEF_DEPT) {
           return !user.departement_id || d.departement_id === user.departement_id;
         }
-        if (user.role === ROLES.N2_DOYEN) {
+        if (user.role === ROLES.N2_DOYEN || user.role === ROLES.R2_ADJOINT) {
           if (!user.faculte_id) return true;
           const dept = deptMap.get(d.departement_id);
           return dept?.faculte_id === user.faculte_id;
@@ -1120,7 +1130,7 @@ function filterSignalsByRole(
     if (user.role === ROLES.N1_CHEF_DEPT) {
       return !user.departement_id || !sig.departement_id || sig.departement_id === user.departement_id;
     }
-    if (user.role === ROLES.N2_DOYEN && user.faculte_id) {
+    if ((user.role === ROLES.N2_DOYEN || user.role === ROLES.R2_ADJOINT) && user.faculte_id) {
       const dept = deptMap.get(sig.departement_id);
       return !dept || dept.faculte_id === user.faculte_id;
     }
@@ -1135,7 +1145,13 @@ function filterSignalsByRole(
 router.get(
   '/teacher-absences',
   authenticateJWT,
-  requireRole(ROLES.A2_ENSEIGNANT, ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN, ROLES.N3_RECTORAT),
+  requireRoleOrDelegated(
+    ['UNLOCK_TIMETABLE', 'MANAGE_EXAM_SCHEDULES', 'VIEW_DASHBOARDS_PDF'],
+    ROLES.A2_ENSEIGNANT,
+    ROLES.N1_CHEF_DEPT,
+    ROLES.N2_DOYEN,
+    ROLES.N3_RECTORAT
+  ),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const ctx = await loadTimetableContext();
@@ -1172,7 +1188,13 @@ router.get(
 router.post(
   '/teacher-absences/scan',
   authenticateJWT,
-  requireRole(ROLES.A2_ENSEIGNANT, ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN, ROLES.N3_RECTORAT),
+  requireRoleOrDelegated(
+    ['UNLOCK_TIMETABLE', 'MANAGE_EXAM_SCHEDULES', 'VIEW_DASHBOARDS_PDF'],
+    ROLES.A2_ENSEIGNANT,
+    ROLES.N1_CHEF_DEPT,
+    ROLES.N2_DOYEN,
+    ROLES.N3_RECTORAT
+  ),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const rawRef = (req.body as { referenceNow?: unknown } | undefined)?.referenceNow;

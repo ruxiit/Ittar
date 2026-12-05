@@ -31,6 +31,7 @@ import editionsRoutes from './routes/editions.routes.js';
 import dashboardsRoutes from './routes/dashboards.routes.js';
 import academicRoutes from './routes/academic.routes.js';
 import schedulesRoutes from './routes/schedules.routes.js';
+import delegationsRoutes from './routes/delegations.routes.js';
 
 interface HttpError extends Error {
   status?: number;
@@ -154,6 +155,7 @@ app.use('/api/editions', editionsRoutes);
 app.use('/api/dashboards', dashboardsRoutes);
 app.use('/api/academic', academicRoutes);
 app.use('/api/schedules', schedulesRoutes);
+app.use('/api/delegations', delegationsRoutes);
 
 app.use((err: HttpError, _req: Request, res: Response, _next: NextFunction) => {
   console.error(err);

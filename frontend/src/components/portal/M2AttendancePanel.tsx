@@ -42,6 +42,7 @@ import { QrCameraScanner, parseQrText, type QrScanPayload } from './QrCameraScan
 export interface M2AttendancePanelProps {
   userRole: string;
   userId: string;
+  delegatedPermissions?: string[];
   initialSeanceId?: string | null;
   initialQrScan?: { seanceId: string; token: string } | null;
   onQrScanConsumed?: () => void;
@@ -999,6 +1000,7 @@ function JustificationTimeline({
 export function M2AttendancePanel({
   userRole,
   userId,
+  delegatedPermissions = [],
   initialSeanceId,
   initialQrScan,
   onQrScanConsumed,
@@ -3349,7 +3351,11 @@ export function M2AttendancePanel({
                 syncBusy={syncBusy}
                 onSyncProgres={handleSyncProgres}
                 syncResultMsg={syncResultMsg}
-                canSyncProgres={userRole === 'N2_DOYEN'}
+                canSyncProgres={
+                  userRole === 'N2_DOYEN' ||
+                  (userRole === 'R2_ADJOINT' &&
+                    delegatedPermissions.includes('VIEW_ATTENDANCE_PROGRES'))
+                }
                 copy={copy}
               />
               <FlaggedStudentsCard studentStats={summaryData.studentStats} copy={copy} />

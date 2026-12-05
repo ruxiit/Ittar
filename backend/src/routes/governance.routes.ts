@@ -2,7 +2,11 @@ import crypto from 'node:crypto';
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { parseSlotToMinutes } from '../config/timetable.constants.js';
 import store, { ROLES } from '../data/store.js';
-import { authenticateJWT, requireRole } from '../middleware/auth.middleware.js';
+import {
+  authenticateJWT,
+  requireRole,
+  requireRoleOrDelegated,
+} from '../middleware/auth.middleware.js';
 import { logAudit } from '../services/audit.service.js';
 import { buildStudentLmdProgression, type LmdProgressionResult } from '../services/lmd-progression.service.js';
 import { getDeptParams } from '../services/wishes.service.js';
@@ -109,7 +113,13 @@ router.put(
 router.get(
   '/room-allocations',
   authenticateJWT,
-  requireRole(ROLES.A3_ATS, ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN, ROLES.N3_RECTORAT),
+  requireRoleOrDelegated(
+    ['ALLOCATE_ROOMS', 'VIEW_DASHBOARDS_PDF'],
+    ROLES.A3_ATS,
+    ROLES.N1_CHEF_DEPT,
+    ROLES.N2_DOYEN,
+    ROLES.N3_RECTORAT
+  ),
   (req: Request, res: Response) => {
     const user = req.user!;
     const deptFilter =
@@ -137,7 +147,7 @@ router.get(
 router.put(
   '/room-allocations',
   authenticateJWT,
-  requireRole(ROLES.N2_DOYEN),
+  requireRoleOrDelegated('ALLOCATE_ROOMS', ROLES.N2_DOYEN),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const body = (req.body ?? {}) as {
@@ -325,7 +335,13 @@ router.put(
 router.get(
   '/settings',
   authenticateJWT,
-  requireRole(ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN, ROLES.N3_RECTORAT, ROLES.A2_ENSEIGNANT),
+  requireRoleOrDelegated(
+    ['VIEW_DASHBOARDS_PDF', 'ALLOCATE_ROOMS'],
+    ROLES.N1_CHEF_DEPT,
+    ROLES.N2_DOYEN,
+    ROLES.N3_RECTORAT,
+    ROLES.A2_ENSEIGNANT
+  ),
   (req: Request, res: Response) => {
     const deptId =
       (typeof req.query.departement_id === 'string' && req.query.departement_id.trim()) ||
@@ -471,7 +487,11 @@ router.get('/debts', authenticateJWT, (req: Request, res: Response) => {
     if (user.role === ROLES.N1_CHEF_DEPT && user.departement_id) {
       return deptId === user.departement_id;
     }
-    if (user.role === ROLES.N2_DOYEN && user.faculte_id && deptId) {
+    if (
+      (user.role === ROLES.N2_DOYEN || user.role === ROLES.R2_ADJOINT) &&
+      user.faculte_id &&
+      deptId
+    ) {
       return deptMap.get(deptId)?.faculte_id === user.faculte_id;
     }
     return true;

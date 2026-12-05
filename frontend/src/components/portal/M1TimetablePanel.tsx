@@ -69,6 +69,7 @@ export interface M1TimetablePanelProps {
   userRole: string;
   userId: string;
   userGroupIds?: string[];
+  delegatedPermissions?: string[];
   r13Offline: boolean;
   onDataChanged?: () => void;
   onOpenAttendance?: (seanceId: string) => void;
@@ -88,6 +89,7 @@ function slotSortMinutes(slot: string): number {
 export function M1TimetablePanel({
   userRole,
   userId,
+  delegatedPermissions = [],
   r13Offline,
   onDataChanged,
   onOpenAttendance,
@@ -98,9 +100,26 @@ export function M1TimetablePanel({
   const isN1 = userRole === 'N1_CHEF_DEPT';
   const isN2 = userRole === 'N2_DOYEN';
   const isN3 = userRole === 'N3_RECTORAT';
+  const isR2 = userRole === 'R2_ADJOINT';
   const isTeacher = userRole === 'A2_ENSEIGNANT';
   const isStudent = userRole === 'A1_ETUDIANT';
   const isAts = userRole === 'A3_ATS';
+
+  const canUnlockEdt =
+    isN2 || (isR2 && delegatedPermissions.includes('UNLOCK_TIMETABLE'));
+  const canManageExams =
+    isN1 || isN2 || (isR2 && delegatedPermissions.includes('MANAGE_EXAM_SCHEDULES'));
+  const canViewExams = canManageExams || isStudent || isTeacher;
+  const canManageRooms =
+    isN1 || isAts || isN2 || (isR2 && delegatedPermissions.includes('ALLOCATE_ROOMS'));
+  const hasTimetableGovStats =
+    isN1 ||
+    isN2 ||
+    isN3 ||
+    (isR2 &&
+      (delegatedPermissions.includes('UNLOCK_TIMETABLE') ||
+        delegatedPermissions.includes('MANAGE_EXAM_SCHEDULES') ||
+        delegatedPermissions.includes('VIEW_DASHBOARDS_PDF')));
 
   const [edts, setEdts] = useState<EdtItem[]>([]);
   const [meta, setMeta] = useState<EdtMetaResponse | null>(null);
@@ -182,19 +201,19 @@ export function M1TimetablePanel({
           apiRequest<{ emplois_du_temps: EdtItem[] }>('/edt'),
           apiRequest<EdtMetaResponse>('/edt/meta'),
           apiRequest<{ seances: SeanceItem[] }>('/seances'),
-          isTeacher || isN1 || isN2 || isN3
+          isTeacher || hasTimetableGovStats
             ? apiRequest<{ demandes: DemandeRattrapageItem[] }>('/rattrapages').catch(() => ({
                 demandes: [],
               }))
             : Promise.resolve({ demandes: [] }),
-          isTeacher || isN1 || isN2 || isN3
+          isTeacher || hasTimetableGovStats
             ? apiRequest<{ absences: TeacherAbsenceAlertItem[] }>(
                 '/rattrapages/teacher-absences'
               ).catch(() => ({
                 absences: [],
               }))
             : Promise.resolve({ absences: [] }),
-          isN1 || isN2 || isN3
+          hasTimetableGovStats
             ? apiRequest<EdtStatsResponse>('/edt/stats').catch(() => null)
             : Promise.resolve(null),
         ]);
@@ -229,7 +248,7 @@ export function M1TimetablePanel({
     return () => {
       active = false;
     };
-  }, [isN1, isN2, isN3, isStudent, isTeacher, refreshTick, showError, userId, userRole]);
+  }, [hasTimetableGovStats, isN1, isN2, isN3, isStudent, isTeacher, refreshTick, showError, userId, userRole]);
 
   const seances = useMemo(() => {
     if (!selectedEdtId) return [];
@@ -549,7 +568,7 @@ export function M1TimetablePanel({
 
   const handleUnlockSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedEdt || !isN2 || !unlockMotif.trim()) return;
+    if (!selectedEdt || !canUnlockEdt || !unlockMotif.trim()) return;
     setTogglingLock(true);
     setBanner(null);
     try {
@@ -812,7 +831,7 @@ export function M1TimetablePanel({
               <span>{labels.printPdf}</span>
             </button>
 
-            {(isN1 || isAts || isN2) && meta && (
+            {canManageRooms && meta && (
               <button
                 type="button"
                 onClick={() => setRoomsModalOpen(true)}
@@ -901,7 +920,7 @@ export function M1TimetablePanel({
               </button>
             )}
 
-            {isN2 && selectedEdt && isLocked && (
+            {canUnlockEdt && selectedEdt && isLocked && (
               <button
                 type="button"
                 disabled={togglingLock}
@@ -1029,7 +1048,7 @@ export function M1TimetablePanel({
                   {labels.structureView}
                 </button>
               )}
-              {(isN1 || isN2) && (
+              {canViewExams && (
                 <button
                   type="button"
                   onClick={() => setViewMode('exams')}
@@ -1039,11 +1058,17 @@ export function M1TimetablePanel({
                       : 'text-[#6E6E73] hover:text-[#1D1D1F]'
                   }`}
                 >
-                  {lang === 'ar'
-                    ? 'امتحانات EMD'
-                    : lang === 'fr'
-                      ? 'Examens EMD'
-                      : 'Exam Generator'}
+                  {canManageExams
+                    ? lang === 'ar'
+                      ? 'امتحانات EMD'
+                      : lang === 'fr'
+                        ? 'Examens EMD'
+                        : 'Exam Generator'
+                    : lang === 'ar'
+                      ? 'رزنامة الامتحانات'
+                      : lang === 'fr'
+                        ? 'Calendrier Examens'
+                        : 'Exam Timetable'}
                 </button>
               )}
             </div>
@@ -1174,9 +1199,12 @@ export function M1TimetablePanel({
             );
           };
 
-          if (viewMode === 'exams' && (isN1 || isN2)) {
+          if (viewMode === 'exams' && canViewExams) {
             return (
               <ExamScheduleGeneratorPanel
+                readOnly={!canManageExams}
+                userRole={userRole}
+                userId={userId}
                 onSaved={() => {
                   triggerRefresh();
                   onDataChanged?.();
@@ -1242,7 +1270,7 @@ export function M1TimetablePanel({
       </div>
 
       {/* Auto-Detected Teacher Absences + W4 Rattrapage Queue */}
-      {(isN1 || isTeacher || isN2 || isN3) && (
+      {(isTeacher || hasTimetableGovStats) && (
         <div className="space-y-4 print:hidden">
           <TeacherAbsenceAlertsCard
             absences={teacherAbsences}

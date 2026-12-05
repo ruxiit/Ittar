@@ -8,6 +8,9 @@ import {
   CheckCircle2,
   Dice5,
   Filter,
+  GripVertical,
+  LayoutGrid,
+  List,
   Loader2,
   Lock,
   Plus,
@@ -387,12 +390,22 @@ function getFridaysBetween(startIso: string, endIso: string): string[] {
 }
 
 interface Props {
+  readOnly?: boolean;
+  userRole?: string;
+  userId?: string;
   onSaved?: () => void;
 }
 
-export function ExamScheduleGeneratorPanel({ onSaved }: Props) {
+export function ExamScheduleGeneratorPanel({
+  readOnly = false,
+  userRole,
+  userId,
+  onSaved,
+}: Props) {
   const { lang } = useLanguage();
   const c = COPY[lang];
+  const isTeacher = userRole === 'A2_ENSEIGNANT';
+  const isStudent = userRole === 'A1_ETUDIANT';
 
   const [ctx, setCtx] = useState<ExamContextResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -440,6 +453,13 @@ export function ExamScheduleGeneratorPanel({ onSaved }: Props) {
   const [filterClassId, setFilterClassId] = useState('ALL');
   const [filterProfId, setFilterProfId] = useState('ALL');
   const [filterAmphiId, setFilterAmphiId] = useState('ALL');
+  const [onlyMyExams, setOnlyMyExams] = useState(false);
+
+  // Table layout & HTML5 Grab-and-Move drag state
+  const [displayMode, setDisplayMode] = useState<'grid' | 'cards'>('grid');
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [dropCellKey, setDropCellKey] = useState<string | null>(null);
+  const [dropCardId, setDropCardId] = useState<string | null>(null);
 
   // Manual adjust / swap modal
   const [editingEntry, setEditingEntry] = useState<ExamScheduleEntry | null>(null);
@@ -452,18 +472,58 @@ export function ExamScheduleGeneratorPanel({ onSaved }: Props) {
     let active = true;
     async function fetchContext() {
       try {
-        const data = await apiRequest<ExamContextResponse>('/schedules/context', {
-          skipCache: true,
-        });
-        if (!active) return;
-        setCtx(data);
-        setStartDate(data.defaultStartDate);
-        setTimeSlots(data.defaultTimeSlots);
-        setProfessors(data.professors);
-        setClasses(data.classes);
-        setModules(data.modules);
-        setAmphitheatres(data.amphitheatres);
-        setSavedSchedules(data.savedSchedules ?? []);
+        if (readOnly) {
+          const data = await apiRequest<{
+            departement_id: string;
+            defaultStartDate: string;
+            defaultTimeSlots: string[];
+            holidays: string[];
+            professors: ExamProfessorOption[];
+            classes: ExamClassOption[];
+            amphitheatres: ExamAmphiOption[];
+            schedules: SavedExamSchedule[];
+          }>('/schedules', { skipCache: true });
+          if (!active) return;
+          setStartDate(data.defaultStartDate);
+          setTimeSlots(data.defaultTimeSlots);
+          setProfessors(data.professors ?? []);
+          setClasses(data.classes ?? []);
+          setAmphitheatres(data.amphitheatres ?? []);
+          const list = data.schedules ?? [];
+          setSavedSchedules(list);
+          if (list[0]) {
+            setPreview({
+              ok: true,
+              seed: list[0].seed,
+              qualityScore: list[0].qualityScore,
+              schedulingMode: list[0].schedulingMode,
+              entries: list[0].entries,
+            });
+          }
+        } else {
+          const data = await apiRequest<ExamContextResponse>('/schedules/context', {
+            skipCache: true,
+          });
+          if (!active) return;
+          setCtx(data);
+          setStartDate(data.defaultStartDate);
+          setTimeSlots(data.defaultTimeSlots);
+          setProfessors(data.professors);
+          setClasses(data.classes);
+          setModules(data.modules);
+          setAmphitheatres(data.amphitheatres);
+          const list = data.savedSchedules ?? [];
+          setSavedSchedules(list);
+          if (list[0]) {
+            setPreview({
+              ok: true,
+              seed: list[0].seed,
+              qualityScore: list[0].qualityScore,
+              schedulingMode: list[0].schedulingMode,
+              entries: list[0].entries,
+            });
+          }
+        }
       } catch (e) {
         if (active) {
           setBanner({
@@ -479,7 +539,7 @@ export function ExamScheduleGeneratorPanel({ onSaved }: Props) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [readOnly]);
 
   /** Adjusts one pattern weight and proportionally normalizes remaining sliders to sum to 100. */
   function updatePatternWeight(target: ExamSpacingPattern, nextVal: number) {
@@ -594,62 +654,8 @@ export function ExamScheduleGeneratorPanel({ onSaved }: Props) {
     }
   }
 
-  async function handleApplyManualAdjust() {
-    if (!editingEntry || !preview?.entries) return;
+  async function commitValidatedEntries(nextEntries: ExamScheduleEntry[]) {
     setBanner(null);
-    let nextEntries: ExamScheduleEntry[];
-
-    if (swapTargetId) {
-      const target = preview.entries.find((e) => e.id === swapTargetId);
-      if (!target) return;
-      nextEntries = preview.entries.map((item) => {
-        if (item.id === editingEntry.id) {
-          return {
-            ...item,
-            date: target.date,
-            jourSemaine: target.jourSemaine,
-            timeSlot: target.timeSlot,
-            amphiId: target.amphiId,
-            amphiName: target.amphiName,
-            amphiCapacity: target.amphiCapacity,
-          };
-        }
-        if (item.id === target.id) {
-          return {
-            ...item,
-            date: editingEntry.date,
-            jourSemaine: editingEntry.jourSemaine,
-            timeSlot: editingEntry.timeSlot,
-            amphiId: editingEntry.amphiId,
-            amphiName: editingEntry.amphiName,
-            amphiCapacity: editingEntry.amphiCapacity,
-          };
-        }
-        return item;
-      });
-    } else {
-      const targetRoom = amphitheatres.find((a) => a.id === editAmphiId);
-      const parsedMs = Date.parse(`${editDate}T00:00:00Z`);
-      const dayNames = ['DIMANCHE', 'LUNDI', 'MARDI', 'MERCREDI', 'JEUDI', 'VENDREDI', 'SAMEDI'];
-      const jourSemaine = Number.isFinite(parsedMs)
-        ? dayNames[new Date(parsedMs).getUTCDay()]
-        : editingEntry.jourSemaine;
-
-      nextEntries = preview.entries.map((item) =>
-        item.id === editingEntry.id
-          ? {
-              ...item,
-              date: editDate,
-              jourSemaine,
-              timeSlot: editSlot,
-              amphiId: targetRoom?.id ?? item.amphiId,
-              amphiName: targetRoom?.name ?? item.amphiName,
-              amphiCapacity: targetRoom?.capacity ?? item.amphiCapacity,
-            }
-          : item
-      );
-    }
-
     try {
       await apiRequest<{ valid: true }>('/schedules/validate-swap', {
         method: 'POST',
@@ -675,15 +681,141 @@ export function ExamScheduleGeneratorPanel({ onSaved }: Props) {
     }
   }
 
+  async function handleDragSwapExams(sourceId: string, targetId: string) {
+    if (readOnly || !preview?.entries || sourceId === targetId) return;
+    const source = preview.entries.find((e) => e.id === sourceId);
+    const target = preview.entries.find((e) => e.id === targetId);
+    if (!source || !target) return;
+
+    const nextEntries = preview.entries.map((item) => {
+      if (item.id === source.id) {
+        return {
+          ...item,
+          date: target.date,
+          jourSemaine: target.jourSemaine,
+          timeSlot: target.timeSlot,
+          amphiId: target.amphiId,
+          amphiName: target.amphiName,
+          amphiCapacity: target.amphiCapacity,
+        };
+      }
+      if (item.id === target.id) {
+        return {
+          ...item,
+          date: source.date,
+          jourSemaine: source.jourSemaine,
+          timeSlot: source.timeSlot,
+          amphiId: source.amphiId,
+          amphiName: source.amphiName,
+          amphiCapacity: source.amphiCapacity,
+        };
+      }
+      return item;
+    });
+    await commitValidatedEntries(nextEntries);
+  }
+
+  async function handleDragMoveExam(sourceId: string, targetDate: string, targetSlot: string) {
+    if (readOnly || !preview?.entries) return;
+    if (isFridayIso(targetDate)) {
+      setBanner({ variant: 'error', message: `${targetDate} — ${c.fridayBannerDesc}` });
+      return;
+    }
+    const source = preview.entries.find((e) => e.id === sourceId);
+    if (!source) return;
+    if (source.date === targetDate && source.timeSlot === targetSlot) return;
+
+    const busyRoomsAtTarget = new Set(
+      preview.entries
+        .filter((e) => e.id !== source.id && e.date === targetDate && e.timeSlot === targetSlot)
+        .map((e) => e.amphiId)
+    );
+
+    const currentRoom = amphitheatres.find((a) => a.id === source.amphiId);
+    const chosenRoom =
+      (currentRoom &&
+        !busyRoomsAtTarget.has(currentRoom.id) &&
+        !(currentRoom.unavailableDates ?? []).includes(targetDate) &&
+        currentRoom) ||
+      amphitheatres.find(
+        (a) =>
+          !busyRoomsAtTarget.has(a.id) &&
+          !(a.unavailableDates ?? []).includes(targetDate) &&
+          a.capacity >= source.studentCount
+      ) ||
+      currentRoom;
+
+    const parsedMs = Date.parse(`${targetDate}T00:00:00Z`);
+    const dayNames = ['DIMANCHE', 'LUNDI', 'MARDI', 'MERCREDI', 'JEUDI', 'VENDREDI', 'SAMEDI'];
+    const jourSemaine = Number.isFinite(parsedMs)
+      ? dayNames[new Date(parsedMs).getUTCDay()]
+      : source.jourSemaine;
+
+    const nextEntries = preview.entries.map((item) =>
+      item.id === source.id
+        ? {
+            ...item,
+            date: targetDate,
+            jourSemaine,
+            timeSlot: targetSlot,
+            amphiId: chosenRoom?.id ?? item.amphiId,
+            amphiName: chosenRoom?.name ?? item.amphiName,
+            amphiCapacity: chosenRoom?.capacity ?? item.amphiCapacity,
+          }
+        : item
+    );
+    await commitValidatedEntries(nextEntries);
+  }
+
+  async function handleApplyManualAdjust() {
+    if (!editingEntry || !preview?.entries) return;
+    if (swapTargetId) {
+      await handleDragSwapExams(editingEntry.id, swapTargetId);
+      return;
+    }
+
+    const targetRoom = amphitheatres.find((a) => a.id === editAmphiId);
+    const parsedMs = Date.parse(`${editDate}T00:00:00Z`);
+    const dayNames = ['DIMANCHE', 'LUNDI', 'MARDI', 'MERCREDI', 'JEUDI', 'VENDREDI', 'SAMEDI'];
+    const jourSemaine = Number.isFinite(parsedMs)
+      ? dayNames[new Date(parsedMs).getUTCDay()]
+      : editingEntry.jourSemaine;
+
+    const nextEntries = preview.entries.map((item) =>
+      item.id === editingEntry.id
+        ? {
+            ...item,
+            date: editDate,
+            jourSemaine,
+            timeSlot: editSlot,
+            amphiId: targetRoom?.id ?? item.amphiId,
+            amphiName: targetRoom?.name ?? item.amphiName,
+            amphiCapacity: targetRoom?.capacity ?? item.amphiCapacity,
+          }
+        : item
+    );
+
+    await commitValidatedEntries(nextEntries);
+  }
+
   const filteredEntries = useMemo(() => {
     const all = preview?.entries ?? [];
     return all.filter((e) => {
+      if (onlyMyExams && isTeacher && userId && e.professorId !== userId) return false;
       if (filterClassId !== 'ALL' && e.classId !== filterClassId) return false;
       if (filterProfId !== 'ALL' && e.professorId !== filterProfId) return false;
       if (filterAmphiId !== 'ALL' && e.amphiId !== filterAmphiId) return false;
       return true;
     });
-  }, [preview?.entries, filterClassId, filterProfId, filterAmphiId]);
+  }, [preview?.entries, onlyMyExams, isTeacher, userId, filterClassId, filterProfId, filterAmphiId]);
+
+  const gridTimeSlots = useMemo(() => {
+    const set = new Set<string>(timeSlots);
+    for (const e of filteredEntries) {
+      if (e.timeSlot) set.add(e.timeSlot);
+    }
+    return Array.from(set).sort();
+  }, [timeSlots, filteredEntries]);
 
   // Group entries by date AND inject Friday closed banners within span
   const timelineDays = useMemo(() => {
@@ -731,26 +863,83 @@ export function ExamScheduleGeneratorPanel({ onSaved }: Props) {
         </div>
       )}
 
-      {/* Configuration Card */}
-      <section className="rounded-3xl border border-[#E5E5EA] bg-[#FBFBFD] p-5 space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex items-start gap-2.5">
-            <Calendar className="mt-0.5 h-5 w-5 text-[#00752E]" />
-            <div>
-              <h3 className="text-base font-bold text-[#1D1D1F]">{c.title}</h3>
-              <p className="text-xs text-[#6E6E73]">{c.subtitle}</p>
+      {/* Configuration Card (hidden for read-only A1/A2 viewers) */}
+      {readOnly ? (
+        <section className="rounded-3xl border border-[#E5E5EA] bg-[#FBFBFD] p-5 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-start gap-2.5">
+              <Calendar className="mt-0.5 h-5 w-5 text-[#00752E]" />
+              <div>
+                <h3 className="text-base font-bold text-[#1D1D1F]">
+                  {lang === 'ar'
+                    ? 'رزنامة الامتحانات الرسمية (EMD)'
+                    : lang === 'fr'
+                      ? 'Calendrier officiel des examens (EMD)'
+                      : 'Official Exam Timetable (EMD)'}
+                </h3>
+                <p className="text-xs text-[#6E6E73]">
+                  {isStudent
+                    ? lang === 'ar'
+                      ? 'رزنامة امتحانات فوجك وشعبتك — يوم الجمعة مغلق رسمياً.'
+                      : lang === 'fr'
+                        ? 'Planning des examens de votre section — le vendredi est fermé.'
+                        : 'Your cohort exam schedule — Friday is closed.'
+                    : lang === 'ar'
+                      ? 'جدول الامتحانات والمدرجات — يمكنك تصفية امتحاناتك.'
+                      : lang === 'fr'
+                        ? 'Planning des examens et amphithéâtres — filtrez vos examens.'
+                        : 'Exam schedule and amphitheatres — filter your assigned exams.'}
+                </p>
+              </div>
             </div>
+            {isTeacher && (
+              <button
+                type="button"
+                onClick={() => setOnlyMyExams((v) => !v)}
+                className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                  onlyMyExams
+                    ? 'bg-[#00752E] text-white'
+                    : 'border border-[#E5E5EA] bg-white text-[#1D1D1F] hover:bg-[#EAF6EE]'
+                }`}
+              >
+                {lang === 'ar'
+                  ? 'امتحاناتي فقط'
+                  : lang === 'fr'
+                    ? 'Mes examens uniquement'
+                    : 'My Exams Only'}
+              </button>
+            )}
           </div>
+          {!preview?.ok && (
+            <div className="rounded-2xl border border-[#E5E5EA] bg-white p-4 text-center text-xs text-[#6E6E73]">
+              {lang === 'ar'
+                ? 'لم يتم نشر رزنامة امتحانات بعد.'
+                : lang === 'fr'
+                  ? "Aucun planning d'examens n'a encore été publié."
+                  : 'No exam timetable has been published yet.'}
+            </div>
+          )}
+        </section>
+      ) : (
+        <section className="rounded-3xl border border-[#E5E5EA] bg-[#FBFBFD] p-5 space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              <Calendar className="mt-0.5 h-5 w-5 text-[#00752E]" />
+              <div>
+                <h3 className="text-base font-bold text-[#1D1D1F]">{c.title}</h3>
+                <p className="text-xs text-[#6E6E73]">{c.subtitle}</p>
+              </div>
+            </div>
 
-          <button
-            type="button"
-            onClick={() => setShowFacultyOverrides((v) => !v)}
-            className="inline-flex items-center gap-1.5 rounded-full border border-[#E5E5EA] bg-white px-3 py-1.5 text-xs font-semibold text-[#1D1D1F] cursor-pointer"
-          >
-            <Settings2 className="h-3.5 w-3.5" />
-            <span>{c.facultyOverridesToggle}</span>
-          </button>
-        </div>
+            <button
+              type="button"
+              onClick={() => setShowFacultyOverrides((v) => !v)}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#E5E5EA] bg-white px-3 py-1.5 text-xs font-semibold text-[#1D1D1F] cursor-pointer"
+            >
+              <Settings2 className="h-3.5 w-3.5" />
+              <span>{c.facultyOverridesToggle}</span>
+            </button>
+          </div>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 text-xs">
           <label className="space-y-1">
@@ -1055,6 +1244,7 @@ export function ExamScheduleGeneratorPanel({ onSaved }: Props) {
           )}
         </div>
       </section>
+      )}
 
       {/* Impossible Constraints Diagnostics */}
       {diagnostics.length > 0 && (
@@ -1090,6 +1280,33 @@ export function ExamScheduleGeneratorPanel({ onSaved }: Props) {
             </div>
 
             <div className="flex flex-wrap items-center gap-2 text-xs">
+              {/* Grid vs Cards View Toggle */}
+              <div className="inline-flex items-center rounded-full border border-[#E5E5EA] bg-[#F5F5F7] p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setDisplayMode('grid')}
+                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-semibold cursor-pointer ${
+                    displayMode === 'grid'
+                      ? 'bg-white text-[#1D1D1F] shadow-xs'
+                      : 'text-[#6E6E73] hover:text-[#1D1D1F]'
+                  }`}
+                >
+                  <LayoutGrid className="h-3 w-3" />
+                  <span>{lang === 'ar' ? 'جدول' : lang === 'fr' ? 'Tableau' : 'Grid'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDisplayMode('cards')}
+                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-semibold cursor-pointer ${
+                    displayMode === 'cards'
+                      ? 'bg-white text-[#1D1D1F] shadow-xs'
+                      : 'text-[#6E6E73] hover:text-[#1D1D1F]'
+                  }`}
+                >
+                  <List className="h-3 w-3" />
+                  <span>{lang === 'ar' ? 'بطاقات' : lang === 'fr' ? 'Liste' : 'List'}</span>
+                </button>
+              </div>
               <Filter className="h-3.5 w-3.5 text-[#6E6E73]" />
               <select
                 aria-label={c.filterClass}
@@ -1133,6 +1350,218 @@ export function ExamScheduleGeneratorPanel({ onSaved }: Props) {
             </div>
           </div>
 
+          {!readOnly && displayMode === 'grid' && (
+            <div className="rounded-xl border border-[#00752E]/20 bg-[#EAF6EE]/60 px-3 py-2 text-[11px] font-medium text-[#005C24]">
+              {lang === 'ar'
+                ? 'اسحب وأفلت أي امتحان في خلية أخرى للنقل أو فوق امتحان آخر للتبديل مع التحقق الفوري من التعارضات.'
+                : lang === 'fr'
+                  ? 'Glissez-déposez un examen vers une autre case pour le déplacer, ou sur un autre examen pour l’échanger (validation anti-conflit immédiate).'
+                  : 'Grab and drag any exam card to another slot to move it, or drop onto another exam card to swap with live conflict validation.'}
+            </div>
+          )}
+
+          {displayMode === 'grid' ? (
+            <div className="overflow-x-auto rounded-2xl border border-[#E5E5EA] bg-white">
+              <table className="w-full min-w-[760px] border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-[#E5E5EA] bg-[#F5F5F7]">
+                    <th className="sticky start-0 z-10 w-28 border-e border-[#E5E5EA] bg-[#F5F5F7] px-3 py-2.5 text-start font-mono text-[11px] font-bold text-[#6E6E73]">
+                      {lang === 'ar' ? 'الفترة' : lang === 'fr' ? 'Créneau' : 'Time Slot'}
+                    </th>
+                    {timelineDays.map((day) => (
+                      <th
+                        key={day.date}
+                        className={`min-w-[165px] border-e border-[#E5E5EA] px-3 py-2.5 text-start last:border-e-0 ${
+                          day.isFriday ? 'bg-[#FDECEB]/80 text-[#AC1300]' : 'text-[#1D1D1F]'
+                        }`}
+                      >
+                        <div className="font-mono text-[11px] font-bold">{day.date}</div>
+                        <div className="text-[10px] font-semibold opacity-80">
+                          {day.isFriday
+                            ? c.fridayBannerTitle
+                            : day.items[0]?.jourSemaine ?? ''}
+                        </div>
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#F0F0F5]">
+                  {gridTimeSlots.map((slot) => (
+                    <tr key={slot}>
+                      <td className="sticky start-0 z-10 border-e border-[#E5E5EA] bg-[#FBFBFD] px-3 py-3 align-top font-mono text-[11px] font-bold text-[#1D1D1F]">
+                        {slot}
+                      </td>
+                      {timelineDays.map((day) => {
+                        const cellKey = `${day.date}|${slot}`;
+                        const cellItems = day.isFriday
+                          ? []
+                          : day.items.filter((e) => e.timeSlot === slot);
+                        const isCellDropTarget = !day.isFriday && dropCellKey === cellKey;
+
+                        if (day.isFriday) {
+                          return (
+                            <td
+                              key={cellKey}
+                              onDragOver={(e) => {
+                                if (!readOnly && draggingId) e.preventDefault();
+                              }}
+                              onDrop={(e) => {
+                                if (!readOnly) {
+                                  e.preventDefault();
+                                  setDraggingId(null);
+                                  setDropCellKey(null);
+                                  setDropCardId(null);
+                                  setBanner({
+                                    variant: 'error',
+                                    message: `${day.date} — ${c.fridayBannerDesc}`,
+                                  });
+                                }
+                              }}
+                              className="border-e border-[#E5E5EA] bg-[#FDECEB]/35 px-2.5 py-3 text-center align-middle last:border-e-0"
+                            >
+                              <span className="inline-flex items-center gap-1 font-mono text-[10px] font-semibold text-[#AC1300]">
+                                <Lock className="h-3 w-3" />
+                                <span>{lang === 'ar' ? 'مغلق' : 'Fermé'}</span>
+                              </span>
+                            </td>
+                          );
+                        }
+
+                        return (
+                          <td
+                            key={cellKey}
+                            onDragOver={(e) => {
+                              if (readOnly || !draggingId) return;
+                              e.preventDefault();
+                              e.dataTransfer.dropEffect = 'move';
+                              if (dropCellKey !== cellKey) setDropCellKey(cellKey);
+                              if (dropCardId !== null) setDropCardId(null);
+                            }}
+                            onDragLeave={(e) => {
+                              if (
+                                !e.currentTarget.contains(e.relatedTarget as Node | null) &&
+                                dropCellKey === cellKey
+                              ) {
+                                setDropCellKey(null);
+                              }
+                            }}
+                            onDrop={(e) => {
+                              if (readOnly) return;
+                              e.preventDefault();
+                              const sourceId = draggingId || e.dataTransfer.getData('text/plain');
+                              setDraggingId(null);
+                              setDropCellKey(null);
+                              setDropCardId(null);
+                              if (sourceId) {
+                                void handleDragMoveExam(sourceId, day.date, slot);
+                              }
+                            }}
+                            className={`border-e border-[#E5E5EA] p-2 align-top last:border-e-0 transition-colors ${
+                              isCellDropTarget ? 'bg-[#EAF6EE] ring-2 ring-inset ring-[#00752E]/50' : ''
+                            }`}
+                          >
+                            <div className="space-y-1.5 min-h-[58px]">
+                              {cellItems.map((item) => {
+                                const isDragging = draggingId === item.id;
+                                const isSwapTarget =
+                                  Boolean(draggingId) &&
+                                  draggingId !== item.id &&
+                                  dropCardId === item.id;
+                                return (
+                                  <div
+                                    key={item.id}
+                                    draggable={!readOnly}
+                                    onDragStart={(e) => {
+                                      if (readOnly) return;
+                                      setDraggingId(item.id);
+                                      e.dataTransfer.effectAllowed = 'move';
+                                      e.dataTransfer.setData('text/plain', item.id);
+                                    }}
+                                    onDragEnd={() => {
+                                      setDraggingId(null);
+                                      setDropCellKey(null);
+                                      setDropCardId(null);
+                                    }}
+                                    onDragOver={(e) => {
+                                      if (readOnly || !draggingId || draggingId === item.id) return;
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      e.dataTransfer.dropEffect = 'move';
+                                      if (dropCardId !== item.id) setDropCardId(item.id);
+                                      if (dropCellKey !== null) setDropCellKey(null);
+                                    }}
+                                    onDragLeave={(e) => {
+                                      if (
+                                        !e.currentTarget.contains(e.relatedTarget as Node | null) &&
+                                        dropCardId === item.id
+                                      ) {
+                                        setDropCardId(null);
+                                      }
+                                    }}
+                                    onDrop={(e) => {
+                                      if (readOnly) return;
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      const sourceId =
+                                        draggingId || e.dataTransfer.getData('text/plain');
+                                      setDraggingId(null);
+                                      setDropCellKey(null);
+                                      setDropCardId(null);
+                                      if (sourceId && sourceId !== item.id) {
+                                        void handleDragSwapExams(sourceId, item.id);
+                                      }
+                                    }}
+                                    onClick={() => {
+                                      if (readOnly) return;
+                                      setEditingEntry(item);
+                                      setEditDate(item.date);
+                                      setEditSlot(item.timeSlot);
+                                      setEditAmphiId(item.amphiId);
+                                      setSwapTargetId('');
+                                    }}
+                                    className={`rounded-xl border p-2 transition-all ${
+                                      readOnly
+                                        ? 'border-[#E5E5EA] bg-[#FBFBFD]'
+                                        : 'cursor-grab active:cursor-grabbing border-[#00752E]/25 bg-[#F0F9F3] hover:shadow-xs'
+                                    } ${
+                                      isDragging
+                                        ? 'opacity-40 scale-[0.97]'
+                                        : isSwapTarget
+                                          ? 'border-[#0284C7] bg-[#EFF6FF] ring-2 ring-[#0284C7]/60'
+                                          : ''
+                                    }`}
+                                  >
+                                    <div className="flex items-center justify-between gap-1">
+                                      <span className="inline-flex items-center gap-1 font-mono text-[10px] font-bold text-[#00752E]">
+                                        {!readOnly && (
+                                          <GripVertical className="h-3 w-3 shrink-0 text-[#6E6E73]" />
+                                        )}
+                                        <span>{item.moduleCode}</span>
+                                      </span>
+                                      <span className="font-mono text-[10px] font-bold text-[#0284C7]">
+                                        {item.amphiId}
+                                      </span>
+                                    </div>
+                                    <div className="mt-0.5 truncate text-[11px] font-bold text-[#1D1D1F]">
+                                      {item.moduleName}
+                                    </div>
+                                    <div className="mt-0.5 flex items-center justify-between gap-1 text-[10px] text-[#6E6E73]">
+                                      <span className="truncate">{item.className}</span>
+                                      <span className="truncate">{item.professorName}</span>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
           <div className="space-y-3">
             {timelineDays.map((day) =>
               day.isFriday ? (
@@ -1161,7 +1590,37 @@ export function ExamScheduleGeneratorPanel({ onSaved }: Props) {
                     {day.items.map((item) => (
                       <div
                         key={item.id}
-                        className="flex flex-col justify-between gap-2 rounded-xl border border-[#E5E5EA] bg-white p-3 text-xs"
+                        draggable={!readOnly}
+                        onDragStart={(e) => {
+                          if (readOnly) return;
+                          setDraggingId(item.id);
+                          e.dataTransfer.effectAllowed = 'move';
+                          e.dataTransfer.setData('text/plain', item.id);
+                        }}
+                        onDragEnd={() => {
+                          setDraggingId(null);
+                          setDropCardId(null);
+                        }}
+                        onDragOver={(e) => {
+                          if (readOnly || !draggingId || draggingId === item.id) return;
+                          e.preventDefault();
+                          if (dropCardId !== item.id) setDropCardId(item.id);
+                        }}
+                        onDrop={(e) => {
+                          if (readOnly) return;
+                          e.preventDefault();
+                          const sourceId = draggingId || e.dataTransfer.getData('text/plain');
+                          setDraggingId(null);
+                          setDropCardId(null);
+                          if (sourceId && sourceId !== item.id) {
+                            void handleDragSwapExams(sourceId, item.id);
+                          }
+                        }}
+                        className={`flex flex-col justify-between gap-2 rounded-xl border border-[#E5E5EA] bg-white p-3 text-xs ${
+                          !readOnly ? 'cursor-grab active:cursor-grabbing' : ''
+                        } ${
+                          dropCardId === item.id ? 'border-[#0284C7] ring-2 ring-[#0284C7]/50' : ''
+                        }`}
                       >
                         <div className="space-y-1">
                           <div className="flex items-center justify-between gap-1">
@@ -1183,20 +1642,22 @@ export function ExamScheduleGeneratorPanel({ onSaved }: Props) {
                           <span className="font-mono text-[10px] text-[#8E8E93]">
                             {item.patternApplied}
                           </span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingEntry(item);
-                              setEditDate(item.date);
-                              setEditSlot(item.timeSlot);
-                              setEditAmphiId(item.amphiId);
-                              setSwapTargetId('');
-                            }}
-                            className="inline-flex items-center gap-1 rounded-full border border-[#E5E5EA] bg-[#F5F5F7] px-2.5 py-0.5 text-[11px] font-semibold hover:bg-[#EAF6EE] cursor-pointer"
-                          >
-                            <ArrowLeftRight className="h-3 w-3" />
-                            <span>{c.adjustBtn}</span>
-                          </button>
+                          {!readOnly && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingEntry(item);
+                                setEditDate(item.date);
+                                setEditSlot(item.timeSlot);
+                                setEditAmphiId(item.amphiId);
+                                setSwapTargetId('');
+                              }}
+                              className="inline-flex items-center gap-1 rounded-full border border-[#E5E5EA] bg-[#F5F5F7] px-2.5 py-0.5 text-[11px] font-semibold hover:bg-[#EAF6EE] cursor-pointer"
+                            >
+                              <ArrowLeftRight className="h-3 w-3" />
+                              <span>{c.adjustBtn}</span>
+                            </button>
+                          )}
                         </div>
                       </div>
                     ))}
@@ -1205,6 +1666,7 @@ export function ExamScheduleGeneratorPanel({ onSaved }: Props) {
               )
             )}
           </div>
+          )}
         </section>
       )}
 

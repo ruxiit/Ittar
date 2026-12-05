@@ -2,9 +2,11 @@
 
 import React, { Suspense, useCallback, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { AlertTriangle, Loader2, Menu, ShieldAlert } from 'lucide-react';
+import { Lock, AlertTriangle, Loader2, Menu, ShieldAlert } from 'lucide-react';
 import { useLanguage } from '@/i18n/LanguageProvider';
 import type { DemoPreset, PortalTabId } from '@/i18n/dictionaries';
+import { apiRequest } from '@/lib/api';
+import { tabsForRole } from '@/lib/rbac';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { LanguageSwitcher } from '@/components/ui/LanguageSwitcher';
 import { NotificationBell } from '@/components/ui/NotificationBell';
@@ -22,12 +24,11 @@ import {
   TOKEN_STORAGE_KEY,
   verifyCurrentSession,
   type AuthSessionUser,
+  type DelegatablePermission,
 } from '@/lib/auth';
-import {
-  ROLE_ALLOWED_TABS,
-  ROLE_SIDEBAR_CONFIG,
-  RoleSidebar,
-} from '@/components/portal/RoleSidebar';
+import { RoleSidebar, ROLE_SIDEBAR_CONFIG } from '@/components/portal/RoleSidebar';
+import { AdminLogPanel } from '@/components/portal/AdminLogPanel';
+import { DelegationPanel } from '@/components/portal/DelegationPanel';
 import { M1TimetablePanel } from '@/components/portal/M1TimetablePanel';
 import { M2AttendancePanel } from '@/components/portal/M2AttendancePanel';
 import { M3ResourcesPanel } from '@/components/portal/M3ResourcesPanel';
@@ -40,7 +41,7 @@ import {
   M6CvOrcidPanel,
 } from '@/components/portal/BonusModulesPanel';
 
-const VALID_PRESETS: DemoPreset[] = ['N1', 'N1_MATH', 'A2', 'A1_G1', 'A1_G2', 'A3', 'N2', 'N3'];
+const VALID_PRESETS: DemoPreset[] = ['N1', 'N1_MATH', 'A2', 'A1_G1', 'A1_G2', 'A3', 'R2', 'N2', 'N3'];
 
 function isValidPreset(value: string | null): value is DemoPreset {
   return Boolean(value && VALID_PRESETS.includes(value as DemoPreset));
@@ -55,6 +56,9 @@ function demoUserToAuthUser(demoUser: DemoUser): AuthSessionUser {
     matricule: demoUser.matricule ?? null,
     departement_id: demoUser.departement_id ?? null,
     group_ids: demoUser.group_ids ?? [],
+    delegated_permissions: Array.isArray(demoUser.delegated_permissions)
+      ? (demoUser.delegated_permissions as DelegatablePermission[])
+      : [],
   };
 }
 
@@ -91,13 +95,13 @@ function PortalWorkspace() {
         if (cancelled) return;
         const normalized = demoUserToAuthUser(user);
         setAuthUser(normalized);
-        const allowed = ROLE_ALLOWED_TABS[normalized.role];
+        const allowed = tabsForRole(normalized.role, normalized.delegated_permissions);
         const hasQrParams = Boolean(qrSeanceParam && qrTokenParam && allowed.includes('attendance'));
         if (hasQrParams && qrSeanceParam && qrTokenParam) {
           setPendingQrScan({ seanceId: qrSeanceParam.trim(), token: qrTokenParam.trim() });
           setSelectedTab('attendance');
         } else {
-          setSelectedTab(tabParam && allowed.includes(tabParam) ? tabParam : allowed[0]);
+          setSelectedTab(tabParam && allowed.includes(tabParam) ? tabParam : (allowed[0] ?? 'timetable'));
         }
         setAuthReady(true);
         return;
@@ -110,13 +114,13 @@ function PortalWorkspace() {
 
       if (optimisticUser) {
         setAuthUser(optimisticUser);
-        const allowed = ROLE_ALLOWED_TABS[optimisticUser.role];
+        const allowed = tabsForRole(optimisticUser.role, optimisticUser.delegated_permissions);
         const hasQrParams = Boolean(qrSeanceParam && qrTokenParam && allowed.includes('attendance'));
         if (hasQrParams && qrSeanceParam && qrTokenParam) {
           setPendingQrScan({ seanceId: qrSeanceParam.trim(), token: qrTokenParam.trim() });
           setSelectedTab('attendance');
         } else {
-          setSelectedTab(tabParam && allowed.includes(tabParam) ? tabParam : allowed[0]);
+          setSelectedTab(tabParam && allowed.includes(tabParam) ? tabParam : (allowed[0] ?? 'timetable'));
         }
         setAuthReady(true);
       }
@@ -133,13 +137,13 @@ function PortalWorkspace() {
 
       setAuthUser(verified);
       if (!optimisticUser) {
-        const allowed = ROLE_ALLOWED_TABS[verified.role];
+        const allowed = tabsForRole(verified.role, verified.delegated_permissions);
         const hasQrParams = Boolean(qrSeanceParam && qrTokenParam && allowed.includes('attendance'));
         if (hasQrParams && qrSeanceParam && qrTokenParam) {
           setPendingQrScan({ seanceId: qrSeanceParam.trim(), token: qrTokenParam.trim() });
           setSelectedTab('attendance');
         } else {
-          setSelectedTab(tabParam && allowed.includes(tabParam) ? tabParam : allowed[0]);
+          setSelectedTab(tabParam && allowed.includes(tabParam) ? tabParam : (allowed[0] ?? 'timetable'));
         }
         setAuthReady(true);
       }
@@ -156,9 +160,43 @@ function PortalWorkspace() {
   const handleUserChange = useCallback((nextUser: DemoUser) => {
     const normalized = demoUserToAuthUser(nextUser);
     setAuthUser(normalized);
-    const nextAllowed = ROLE_ALLOWED_TABS[normalized.role];
-    setSelectedTab((prev) => (nextAllowed.includes(prev) ? prev : nextAllowed[0]));
+    const nextAllowed = tabsForRole(normalized.role, normalized.delegated_permissions);
+    setSelectedTab((prev) =>
+      nextAllowed.includes(prev) ? prev : (nextAllowed[0] ?? 'timetable')
+    );
   }, []);
+
+  // Keep R2_ADJOINT delegated permissions synced when N2 updates them or on refresh
+  const currentUserId = authUser?.id;
+  const currentUserRole = authUser?.role;
+  useEffect(() => {
+    if (!currentUserId || currentUserRole !== 'R2_ADJOINT') return;
+    let active = true;
+    apiRequest<{ delegatedPermissions?: DelegatablePermission[] }>('/delegations/me', {
+      skipCache: true,
+    })
+      .then((res) => {
+        if (!active || !Array.isArray(res.delegatedPermissions)) return;
+        setAuthUser((prev) => {
+          if (!prev || prev.role !== 'R2_ADJOINT') return prev;
+          const prevList = prev.delegated_permissions ?? [];
+          const nextList = res.delegatedPermissions ?? [];
+          if (
+            prevList.length === nextList.length &&
+            prevList.every((x, i) => x === nextList[i])
+          ) {
+            return prev;
+          }
+          return { ...prev, delegated_permissions: nextList };
+        });
+      })
+      .catch(() => {
+        // ignore fallback
+      });
+    return () => {
+      active = false;
+    };
+  }, [currentUserId, currentUserRole, notifRefreshTick]);
 
   const handleChaosChange = useCallback((nextChaos: ChaosState) => {
     setChaos(nextChaos);
@@ -212,11 +250,11 @@ function PortalWorkspace() {
     );
   }
 
-  const allowedTabs = ROLE_ALLOWED_TABS[authUser.role];
+  const allowedTabs = tabsForRole(authUser.role, authUser.delegated_permissions);
   const activeTab = allowedTabs.includes(selectedTab) ? selectedTab : allowedTabs[0];
   const activePreset = roleToDemoPreset(authUser);
   const roleTheme = ROLE_SIDEBAR_CONFIG[authUser.role];
-  const activeSectionMeta = roleTheme.items[activeTab];
+  const activeSectionMeta = activeTab ? roleTheme.items[activeTab] : undefined;
 
   return (
     <div dir={dir} className="flex min-h-screen bg-[#FBFBFD] text-[#1D1D1F] print:block print:min-h-0 print:bg-white">
@@ -306,7 +344,9 @@ function PortalWorkspace() {
           <section className="hidden lg:flex flex-row items-center justify-between gap-3 rounded-3xl border border-[#E5E5EA] bg-white p-5 shadow-2xs print:hidden">
             <div className="min-w-0">
               <h1 className="text-lg font-bold tracking-tight text-[#1D1D1F] sm:text-xl">
-                {activeSectionMeta?.label[lang] ?? t.portal.tabs[activeTab]}
+                {activeTab
+                  ? activeSectionMeta?.label[lang] ?? t.portal.tabs[activeTab]
+                  : roleTheme.title[lang]}
               </h1>
             </div>
 
@@ -322,12 +362,35 @@ function PortalWorkspace() {
           </section>
 
           {/* Active Module Panel */}
-          <div key={`${authUser.id}-${authUser.role}-${activeTab}`}>
+          <div key={`${authUser.id}-${authUser.role}-${activeTab ?? 'none'}`}>
+            {authUser.role === 'R2_ADJOINT' && allowedTabs.length === 0 ? (
+              <section className="rounded-3xl border border-[#E5E5EA] bg-white p-8 text-center space-y-3">
+                <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#EFF6FF] text-[#1E3A8A]">
+                  <Lock className="h-6 w-6" />
+                </div>
+                <h2 className="text-base font-bold text-[#1D1D1F]">
+                  {lang === 'ar'
+                    ? 'حساب نائب العميد R2 — صفر صلاحيات مفعّلة حالياً'
+                    : lang === 'fr'
+                      ? 'Compte Adjoint Pédagogie (R2) — 0 permission active'
+                      : 'Pedagogy Deputy (R2) — 0 Active Permissions'}
+                </h2>
+                <p className="mx-auto max-w-lg text-xs leading-relaxed text-[#6E6E73] sm:text-sm">
+                  {lang === 'ar'
+                    ? 'في البداية لا يمتلك الدور R2 أي صلاحية. انتقل إلى حساب العميد (N2) ثم افتح تبويب «تفويض الصلاحيات R2» لتفعيل الحقوق التي يمتلكها N2.'
+                    : lang === 'fr'
+                      ? 'Au départ, R2 ne dispose d’aucune permission. Basculez sur le compte Doyen (N2) et ouvrez l’onglet « Délégation R2 » dans la barre latérale pour activer tout ou partie des droits détenus par N2.'
+                      : 'By default, R2 starts with zero permissions. Switch to the Dean (N2) account and open the "R2 Delegation" sidebar tab to toggle any N2-held permissions.'}
+                </p>
+              </section>
+            ) : null}
+
             {activeTab === 'timetable' && (
               <M1TimetablePanel
                 userRole={authUser.role}
                 userId={authUser.id}
                 userGroupIds={authUser.group_ids}
+                delegatedPermissions={authUser.delegated_permissions}
                 r13Offline={chaos.r13Offline}
                 onDataChanged={handleDataChanged}
               />
@@ -337,6 +400,7 @@ function PortalWorkspace() {
               <M2AttendancePanel
                 userRole={authUser.role}
                 userId={authUser.id}
+                delegatedPermissions={authUser.delegated_permissions}
                 initialQrScan={pendingQrScan}
                 onQrScanConsumed={handleQrScanConsumed}
                 onDataChanged={handleDataChanged}
@@ -347,6 +411,7 @@ function PortalWorkspace() {
               <M3ResourcesPanel
                 userId={authUser.id}
                 userRole={authUser.role}
+                delegatedPermissions={authUser.delegated_permissions}
               />
             )}
 
@@ -354,6 +419,7 @@ function PortalWorkspace() {
               <ProgresReadOnlyPanel
                 userId={authUser.id}
                 userRole={authUser.role}
+                delegatedPermissions={authUser.delegated_permissions}
                 progresOffline={chaos.progresOffline}
                 refreshSignal={notifRefreshTick}
               />
@@ -363,13 +429,21 @@ function PortalWorkspace() {
               <W3ExclusionsAuditPanel
                 userId={authUser.id}
                 userRole={authUser.role}
+                delegatedPermissions={authUser.delegated_permissions}
                 onDataChanged={handleDataChanged}
               />
             )}
 
+            {activeTab === 'delegation' && (
+              <DelegationPanel onDataChanged={handleDataChanged} />
+            )}
+
+            {activeTab === 'adminLog' && <AdminLogPanel userRole={authUser.role} />}
+
             {activeTab === 'wishes' && (
               <M0WishesPanel
                 userRole={authUser.role}
+                delegatedPermissions={authUser.delegated_permissions}
                 onDataChanged={handleDataChanged}
               />
             )}
@@ -377,6 +451,7 @@ function PortalWorkspace() {
             {activeTab === 'dashboards' && (
               <M6DashboardsGovernancePanel
                 userRole={authUser.role}
+                delegatedPermissions={authUser.delegated_permissions}
                 onDataChanged={handleDataChanged}
               />
             )}

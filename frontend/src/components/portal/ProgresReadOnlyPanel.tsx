@@ -22,6 +22,7 @@ import { StatusBadge } from '@/components/ui/StatusBadge';
 export interface ProgresReadOnlyPanelProps {
   userId?: string;
   userRole?: string;
+  delegatedPermissions?: string[];
   progresOffline?: boolean;
   refreshSignal?: number;
 }
@@ -99,6 +100,7 @@ type NormalizedRole =
   | 'A1_ETUDIANT'
   | 'A2_ENSEIGNANT'
   | 'A3_ATS'
+  | 'R2_ADJOINT'
   | 'N1_CHEF_DEPT'
   | 'N2_DOYEN'
   | 'N3_RECTORAT';
@@ -106,6 +108,7 @@ type NormalizedRole =
 function normalizeRole(raw?: string | null): NormalizedRole {
   const val = (raw || '').trim().toUpperCase();
   if (val === 'N1' || val === 'N1_CHEF_DEPT') return 'N1_CHEF_DEPT';
+  if (val === 'R2' || val === 'R2_ADJOINT') return 'R2_ADJOINT';
   if (val === 'N2' || val === 'N2_DOYEN') return 'N2_DOYEN';
   if (val === 'N3' || val === 'N3_RECTORAT') return 'N3_RECTORAT';
   if (val === 'A2' || val === 'A2_ENSEIGNANT') return 'A2_ENSEIGNANT';

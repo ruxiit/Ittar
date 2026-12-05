@@ -2,7 +2,10 @@ import crypto from 'node:crypto';
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { isSupabaseConfigured, supabaseAdmin } from '../../config/supabase.js';
 import store, { isSupabaseActive, ROLES } from '../data/store.js';
-import { authenticateJWT, requireRole } from '../middleware/auth.middleware.js';
+import {
+  authenticateJWT,
+  requireRoleOrDelegated,
+} from '../middleware/auth.middleware.js';
 import { logAudit } from '../services/audit.service.js';
 import {
   DEFAULT_EXAM_TIME_SLOTS,
@@ -141,6 +144,57 @@ function buildExamContextForDepartment(deptId: string): {
   return { professors, classes, modules, amphitheatres };
 }
 
+function ensureDefaultExamSchedules(): void {
+  if (store.exam_schedules.length > 0) return;
+  const primaryDept = store.departements[0];
+  if (!primaryDept) return;
+
+  const ctx = buildExamContextForDepartment(primaryDept.id);
+  if (ctx.modules.length === 0 || ctx.amphitheatres.length === 0) return;
+
+  const rawStart =
+    store.calendrier_universitaire.periode_emd_debut || '2026-12-19';
+  const startDate = nextValidExamDate(rawStart, true);
+  const holidays = (store.calendrier_universitaire.jours_feries ?? []).map((h) => h.date);
+
+  const solved = solveExamSchedule({
+    professors: ctx.professors,
+    classes: ctx.classes,
+    modules: ctx.modules,
+    amphitheatres: ctx.amphitheatres,
+    config: {
+      startDate,
+      includeSaturday: true,
+      maxExamsPerClassPerDay: 1,
+      keepBlocksContiguous: true,
+      schedulingMode: 'EVERY_TWO_DAYS',
+      timeSlots: [...DEFAULT_EXAM_TIME_SLOTS],
+      holidays,
+      seed: 101,
+    },
+  });
+
+  if (!solved.ok) return;
+
+  store.exam_schedules.push({
+    id: crypto.randomUUID(),
+    departement_id: primaryDept.id,
+    title: `Planning EMD ${primaryDept.code} — Semestre 1`,
+    semestre: 'S5',
+    startDate,
+    includeSaturday: true,
+    maxExamsPerClassPerDay: 1,
+    keepBlocksContiguous: true,
+    schedulingMode: 'EVERY_TWO_DAYS',
+    timeSlots: [...DEFAULT_EXAM_TIME_SLOTS],
+    seed: solved.seed,
+    qualityScore: solved.qualityScore,
+    entries: solved.entries,
+    createdBy: store.utilisateurs.find((u) => u.role === ROLES.N1_CHEF_DEPT)?.id ?? 'system',
+    created_at: new Date().toISOString(),
+  });
+}
+
 /**
  * GET /api/schedules/context
  * Returns professors, cohorts, modules, amphitheatres, and saved schedules for Exam Generation.
@@ -148,8 +202,9 @@ function buildExamContextForDepartment(deptId: string): {
 router.get(
   '/context',
   authenticateJWT,
-  requireRole(ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN),
+  requireRoleOrDelegated('MANAGE_EXAM_SCHEDULES', ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN),
   (req: Request, res: Response) => {
+    ensureDefaultExamSchedules();
     const deptId = resolveDeptIdForUser(req);
     const ctx = buildExamContextForDepartment(deptId);
     const rawStart =
@@ -174,16 +229,65 @@ router.get(
 
 /**
  * GET /api/schedules
- * Lists saved exam schedules scoped by department.
+ * Lists saved exam schedules scoped by role (including A1_ETUDIANT & A2_ENSEIGNANT).
  */
-router.get('/', authenticateJWT, (req: Request, res: Response) => {
-  const deptId = resolveDeptIdForUser(req);
-  const schedules =
-    req.user?.role === ROLES.N2_DOYEN
-      ? store.exam_schedules
-      : store.exam_schedules.filter((s) => !deptId || s.departement_id === deptId);
-  res.json({ schedules });
-});
+router.get(
+  '/',
+  authenticateJWT,
+  requireRoleOrDelegated(
+    ['MANAGE_EXAM_SCHEDULES', 'VIEW_DASHBOARDS_PDF', 'UNLOCK_TIMETABLE'],
+    ROLES.A1_ETUDIANT,
+    ROLES.A2_ENSEIGNANT,
+    ROLES.A3_ATS,
+    ROLES.N1_CHEF_DEPT,
+    ROLES.N2_DOYEN,
+    ROLES.N3_RECTORAT
+  ),
+  (req: Request, res: Response) => {
+    ensureDefaultExamSchedules();
+    const user = req.user!;
+    const deptId = resolveDeptIdForUser(req);
+    const ctx = buildExamContextForDepartment(deptId);
+    const rawStart =
+      store.calendrier_universitaire.periode_emd_debut ||
+      new Date().toISOString().slice(0, 10);
+    const defaultStartDate = nextValidExamDate(rawStart, true);
+
+    const baseList =
+      user.role === ROLES.N2_DOYEN ||
+      user.role === ROLES.N3_RECTORAT ||
+      user.role === ROLES.R2_ADJOINT
+        ? store.exam_schedules
+        : store.exam_schedules.filter((s) => !deptId || s.departement_id === deptId);
+
+    const schedules = baseList.map((sch) => {
+      if (user.role === ROLES.A1_ETUDIANT) {
+        const studentGroupSet = new Set(user.group_ids ?? []);
+        const studentSectionIds = new Set(
+          store.groupes
+            .filter((g) => studentGroupSet.has(g.id) && g.section_id)
+            .map((g) => g.section_id)
+        );
+        if (studentSectionIds.size > 0) {
+          const matching = sch.entries.filter((e) => studentSectionIds.has(e.classId));
+          if (matching.length > 0) {
+            return { ...sch, entries: matching };
+          }
+        }
+      }
+      return sch;
+    });
+
+    res.json({
+      departement_id: deptId,
+      defaultStartDate,
+      defaultTimeSlots: [...DEFAULT_EXAM_TIME_SLOTS],
+      holidays: (store.calendrier_universitaire.jours_feries ?? []).map((h) => h.date),
+      ...ctx,
+      schedules,
+    });
+  }
+);
 
 /**
  * POST /api/schedules/generate
@@ -192,7 +296,7 @@ router.get('/', authenticateJWT, (req: Request, res: Response) => {
 router.post(
   '/generate',
   authenticateJWT,
-  requireRole(ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN),
+  requireRoleOrDelegated('MANAGE_EXAM_SCHEDULES', ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN),
   (req: Request, res: Response, next: NextFunction) => {
     try {
       const deptId = resolveDeptIdForUser(req);
@@ -285,7 +389,7 @@ router.post(
 router.post(
   '/validate-swap',
   authenticateJWT,
-  requireRole(ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN),
+  requireRoleOrDelegated('MANAGE_EXAM_SCHEDULES', ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN),
   (req: Request, res: Response, next: NextFunction) => {
     try {
       const deptId = resolveDeptIdForUser(req);
@@ -330,7 +434,7 @@ router.post(
 router.post(
   '/save',
   authenticateJWT,
-  requireRole(ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN),
+  requireRoleOrDelegated('MANAGE_EXAM_SCHEDULES', ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const deptId = resolveDeptIdForUser(req);

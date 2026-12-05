@@ -13,9 +13,11 @@ import {
   ExternalLink,
   FileKey2,
   GraduationCap,
+  KeyRound,
   Lock,
   LogOut,
   QrCode,
+  ScrollText,
   ShieldCheck,
   X,
 } from 'lucide-react';
@@ -34,6 +36,7 @@ export const ROLE_ALLOWED_TABS: Record<CanonicalRole, PortalTabId[]> = {
   A2_ENSEIGNANT: tabsForRole('A2_ENSEIGNANT'),
   A1_ETUDIANT: tabsForRole('A1_ETUDIANT'),
   A3_ATS: tabsForRole('A3_ATS'),
+  R2_ADJOINT: tabsForRole('R2_ADJOINT'),
   N2_DOYEN: tabsForRole('N2_DOYEN'),
   N3_RECTORAT: tabsForRole('N3_RECTORAT'),
 };
@@ -229,6 +232,58 @@ export const ROLE_SIDEBAR_CONFIG: Record<CanonicalRole, RoleTheme> = {
       },
     },
   },
+  R2_ADJOINT: {
+    shortCode: 'R2',
+    badgeBg: 'bg-[#1E3A8A] text-white',
+    softBg: 'bg-[#EFF6FF]',
+    accentText: 'text-[#1E40AF]',
+    avatarBg: 'bg-[#1E3A8A]',
+    title: {
+      ar: 'نائب العميد للبيداغوجيا',
+      fr: 'Adjoint Pédagogie (R2)',
+      en: 'Pedagogy Deputy (R2)',
+    },
+    portalEyebrow: {
+      ar: 'فضاء التفويض R2',
+      fr: 'Espace Délégué R2',
+      en: 'Delegated Space R2',
+    },
+    scopeSubtitle: {
+      ar: 'صلاحيات مفوّضة من العميد N2',
+      fr: 'Droits délégués par N2',
+      en: 'N2 Delegated Permissions',
+    },
+    items: {
+      dashboards: {
+        label: { ar: 'لوحة الكلية والقاعات', fr: 'Faculté, Salles & PDF', en: 'Faculty, Rooms & PDF' },
+        desc: { ar: 'مهام مفوّضة من N2', fr: 'Droits délégués par N2', en: 'Delegated by N2' },
+      },
+      wishes: {
+        label: { ar: 'المواد والرغبات', fr: 'Modules & Vœux (M0)', en: 'Modules & Wishes' },
+        desc: { ar: 'مصادقة طلبات المقاييس', fr: 'Approbation modules', en: 'Module approvals' },
+      },
+      audit: {
+        label: { ar: 'اعتماد الإقصاءات', fr: 'Validation Exclusions', en: 'Exclusion Approvals' },
+        desc: { ar: 'قرارات الإقصاء بتفويض N2', fr: 'Statuer sur exclusions (N2)', en: 'Approve exclusions (N2)' },
+      },
+      progres: {
+        label: { ar: 'مؤشرات PROGRES', fr: 'Données PROGRES', en: 'PROGRES Records' },
+        desc: { ar: 'قراءة فقط بتفويض N2', fr: 'Lecture seule (délégation)', en: 'Read-only (delegated)' },
+      },
+      timetable: {
+        label: { ar: 'جداول الكلية والامتحانات', fr: 'Plannings & EMD', en: 'Timetables & EMD' },
+        desc: { ar: 'معاينة، فك القفل أو EMD', fr: 'EDT, déverrouillage & EMD', en: 'Inspect, unlock & exams' },
+      },
+      attendance: {
+        label: { ar: 'متابعة الحضور', fr: 'Suivi Présences', en: 'Attendance View' },
+        desc: { ar: 'اطلاع مفوّض', fr: 'Consultation déléguée', en: 'Delegated view' },
+      },
+      resources: {
+        label: { ar: 'موارد الكلية', fr: 'Ressources Faculté', en: 'Faculty Resources' },
+        desc: { ar: 'قراءة فقط', fr: 'Lecture seule', en: 'Read-only access' },
+      },
+    },
+  },
   N2_DOYEN: {
     shortCode: 'N2',
     badgeBg: 'bg-[#D97706] text-white',
@@ -262,6 +317,14 @@ export const ROLE_SIDEBAR_CONFIG: Record<CanonicalRole, RoleTheme> = {
       audit: {
         label: { ar: 'اعتماد الإقصاءات', fr: 'Validation Exclusions', en: 'Exclusion Approvals' },
         desc: { ar: 'التصديق وتوقيع PDF برمز QR', fr: 'Approbation & QR PDF', en: 'Sign-off & QR PDF' },
+      },
+      delegation: {
+        label: { ar: 'تفويض الصلاحيات R2', fr: 'Délégation R2', en: 'R2 Delegation' },
+        desc: { ar: 'منح وسحب حقوق نائب العميد', fr: 'Activer/retirer droits R2', en: 'Toggle R2 rights' },
+      },
+      adminLog: {
+        label: { ar: 'سجل التدقيق الإداري', fr: 'Journal Admin (Log)', en: 'Admin Audit Log' },
+        desc: { ar: 'تتبع العمليات والوفود N2/N3', fr: 'Audit système & délégations', en: 'System & delegation log' },
       },
       progres: {
         label: { ar: 'مؤشرات PROGRES', fr: 'Données PROGRES', en: 'PROGRES Records' },
@@ -302,6 +365,10 @@ export const ROLE_SIDEBAR_CONFIG: Record<CanonicalRole, RoleTheme> = {
       dashboards: {
         label: { ar: 'التقويم ولوحة الجامعة', fr: 'Calendrier & Rectorat', en: 'Calendar & Rectorate' },
         desc: { ar: 'التقويم الجامعي ومؤشرات الكليات', fr: 'Calendrier C-01 & TB-06', en: 'C-01 Calendar & TB-06' },
+      },
+      adminLog: {
+        label: { ar: 'سجل التدقيق الإداري', fr: 'Journal Admin (Log)', en: 'Admin Audit Log' },
+        desc: { ar: 'تتبع العمليات والوفود N2/N3', fr: 'Traçabilité globale N2/N3', en: 'Global N2/N3 audit trail' },
       },
     },
   },
@@ -379,6 +446,8 @@ const TAB_ICON_MAP: Record<PortalTabId, React.ComponentType<{ className?: string
   resources: FileKey2,
   progres: Lock,
   audit: ShieldCheck,
+  adminLog: ScrollText,
+  delegation: KeyRound,
   wishes: ClipboardList,
   dashboards: BarChart3,
   supervision: GraduationCap,
@@ -391,6 +460,8 @@ const TAB_FILLED_ICON_MAP: Record<PortalTabId, React.ComponentType<{ className?:
   resources: FilledResourcesIcon,
   progres: FilledLockIcon,
   audit: FilledAuditIcon,
+  adminLog: ScrollText,
+  delegation: KeyRound,
   wishes: ClipboardList,
   dashboards: BarChart3,
   supervision: GraduationCap,
@@ -463,7 +534,7 @@ function SidebarContent({
   const ui = UI_TEXT[lang];
   const isCollapsed = collapsed && !isMobileDrawer;
   const roleConfig = ROLE_SIDEBAR_CONFIG[user.role];
-  const allowedTabs = ROLE_ALLOWED_TABS[user.role];
+  const allowedTabs = tabsForRole(user.role, user.delegated_permissions);
 
   return (
     <div className="flex h-full flex-col justify-between bg-white text-[#1D1D1F]">

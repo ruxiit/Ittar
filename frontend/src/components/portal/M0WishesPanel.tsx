@@ -396,6 +396,7 @@ const M0_LABELS: Record<
 
 interface Props {
   userRole: string;
+  delegatedPermissions?: string[];
   onDataChanged?: () => void;
 }
 
@@ -666,14 +667,22 @@ function WishChoiceCard({
 
 /* ─── Main Component ─────────────────────────────────────────────────────── */
 
-export function M0WishesPanel({ userRole, onDataChanged }: Props) {
+export function M0WishesPanel({
+  userRole,
+  delegatedPermissions = [],
+  onDataChanged,
+}: Props) {
   const { lang } = useLanguage();
   const t = M0_LABELS[lang];
   const isRtl = lang === 'ar';
 
   const isTeacher = userRole === 'A2_ENSEIGNANT';
   const isN1 = userRole === 'N1_CHEF_DEPT';
-  const isGovernance = isN1 || userRole === 'N2_DOYEN' || userRole === 'N3_RECTORAT';
+  const isGovernance =
+    isN1 ||
+    userRole === 'N2_DOYEN' ||
+    userRole === 'N3_RECTORAT' ||
+    (userRole === 'R2_ADJOINT' && delegatedPermissions.includes('APPROVE_MODULE_REQUESTS'));
 
   const [data, setData] = useState<WishesPayload | null>(null);
   const [loading, setLoading] = useState(true);

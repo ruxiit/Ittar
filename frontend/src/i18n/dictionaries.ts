@@ -1,6 +1,6 @@
 export type Lang = 'ar' | 'fr' | 'en';
 
-export type DemoPreset = 'N1' | 'N1_MATH' | 'A2' | 'A1_G1' | 'A1_G2' | 'A3' | 'N2' | 'N3';
+export type DemoPreset = 'N1' | 'N1_MATH' | 'A2' | 'A1_G1' | 'A1_G2' | 'A3' | 'R2' | 'N2' | 'N3';
 
 export type PortalTabId =
   | 'timetable'
@@ -8,6 +8,8 @@ export type PortalTabId =
   | 'resources'
   | 'progres'
   | 'audit'
+  | 'adminLog'
+  | 'delegation'
   | 'wishes'
   | 'dashboards'
   | 'supervision'
@@ -568,6 +570,8 @@ export const dictionaries: Record<Lang, Dictionary> = {
         resources: 'الموارد المحمية (M3)',
         progres: 'PROGRES قراءة فقط',
         audit: 'الإقصاء والتدقيق',
+        adminLog: 'سجل التدقيق الإداري',
+        delegation: 'تفويض الصلاحيات R2',
         wishes: 'بطاقة الرغبات والأعباء (M0)',
         dashboards: 'القيادة والإصدارات (M5/M6)',
         supervision: 'تأطير المذكرات',
@@ -623,6 +627,14 @@ export const dictionaries: Record<Lang, Dictionary> = {
           userName: 'نادية بلقاسم',
           department: 'مصلحة التدريس · UBMA',
           summary: 'الاطلاع على جداول التوقيت وحالة القاعات.',
+        },
+        R2: {
+          code: 'R2',
+          label: 'نائب العميد (R2)',
+          title: 'نائب العميد المكلف بالبيداغوجيا',
+          userName: 'د. كمال بوزيد',
+          department: 'النيابة البيداغوجية · UBMA',
+          summary: 'يبدأ بصفر صلاحيات — تتفعّل صلاحياته فقط بما يفوضه له العميد N2 مع تتبّع كامل.',
         },
         N2: {
           code: 'N2',
@@ -978,6 +990,8 @@ export const dictionaries: Record<Lang, Dictionary> = {
         resources: 'Ressources (M3)',
         progres: 'PROGRES Lecture Seule',
         audit: 'Exclusions & Audit',
+        adminLog: 'Journal Admin (Log)',
+        delegation: 'Délégation R2',
         wishes: 'Vœux & Charges (M0)',
         dashboards: 'Pilotage & Éditions (M5/M6)',
         supervision: 'Mémoires & Thèses',
@@ -1033,6 +1047,14 @@ export const dictionaries: Record<Lang, Dictionary> = {
           userName: 'Nadia Belkacem',
           department: 'Scolarité · UBMA',
           summary: 'Consultation des emplois du temps et état des salles.',
+        },
+        R2: {
+          code: 'R2',
+          label: 'Adjoint Pédagogie (R2)',
+          title: 'Adjoint chargé de la pédagogie',
+          userName: 'Dr. Kamel Bouzid',
+          department: 'Adjoint Pédagogie · UBMA',
+          summary: 'Démarre avec 0 permission — droits activés uniquement par délégation du Doyen N2 avec traçabilité.',
         },
         N2: {
           code: 'N2',
@@ -1388,6 +1410,8 @@ export const dictionaries: Record<Lang, Dictionary> = {
         resources: 'Resources (M3)',
         progres: 'PROGRES Read-Only',
         audit: 'Exclusions & Audit',
+        adminLog: 'Admin Audit Log',
+        delegation: 'R2 Delegation',
         wishes: 'Wishes & Workload (M0)',
         dashboards: 'Dashboards & Editions (M5/M6)',
         supervision: 'Thesis Supervision',
@@ -1443,6 +1467,14 @@ export const dictionaries: Record<Lang, Dictionary> = {
           userName: 'Nadia Belkacem',
           department: 'Registry · UBMA',
           summary: 'Read-only timetable view and room status.',
+        },
+        R2: {
+          code: 'R2',
+          label: 'Pedagogy Deputy (R2)',
+          title: 'Pedagogy Deputy (Adjoint R2)',
+          userName: 'Dr. Kamel Bouzid',
+          department: 'Pedagogy Deputy · UBMA',
+          summary: 'Starts with 0 permissions — rights granted solely via N2 delegation with full action traceability.',
         },
         N2: {
           code: 'N2',

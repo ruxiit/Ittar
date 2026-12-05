@@ -1,6 +1,9 @@
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import store, { ROLES } from '../data/store.js';
-import { authenticateJWT, requireRole } from '../middleware/auth.middleware.js';
+import {
+  authenticateJWT,
+  requireRoleOrDelegated,
+} from '../middleware/auth.middleware.js';
 import {
   generateEdtEnseignantPdf,
   generateEdtSpecialitePdf,
@@ -77,7 +80,7 @@ function resolveScopedTeacherId(
 /**
  * D-01: Emploi du temps par spécialité (PDF)
  */
-router.get('/edt-specialite.pdf', authenticateJWT, async (req: Request, res: Response, next: NextFunction) => {
+router.get('/edt-specialite.pdf', authenticateJWT, requireRoleOrDelegated('VIEW_DASHBOARDS_PDF', ROLES.A1_ETUDIANT, ROLES.A2_ENSEIGNANT, ROLES.A3_ATS, ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN, ROLES.N3_RECTORAT), async (req: Request, res: Response, next: NextFunction) => {
   try {
     const specialite = typeof req.query.specialite === 'string' ? req.query.specialite.trim() : '';
     const deptId = resolveScopedDept(req, res);
@@ -94,7 +97,7 @@ router.get('/edt-specialite.pdf', authenticateJWT, async (req: Request, res: Res
 /**
  * D-02: Planning des EMD par spécialité (PDF)
  */
-router.get('/emd-specialite.pdf', authenticateJWT, async (req: Request, res: Response, next: NextFunction) => {
+router.get('/emd-specialite.pdf', authenticateJWT, requireRoleOrDelegated(['VIEW_DASHBOARDS_PDF', 'MANAGE_EXAM_SCHEDULES'], ROLES.A1_ETUDIANT, ROLES.A2_ENSEIGNANT, ROLES.A3_ATS, ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN, ROLES.N3_RECTORAT), async (req: Request, res: Response, next: NextFunction) => {
   try {
     const specialite = typeof req.query.specialite === 'string' ? req.query.specialite.trim() : '';
     const deptId = resolveScopedDept(req, res);
@@ -111,7 +114,7 @@ router.get('/emd-specialite.pdf', authenticateJWT, async (req: Request, res: Res
 /**
  * D-03: Emploi du temps par enseignant (PDF)
  */
-router.get('/edt-enseignant.pdf', authenticateJWT, async (req: Request, res: Response, next: NextFunction) => {
+router.get('/edt-enseignant.pdf', authenticateJWT, requireRoleOrDelegated('VIEW_DASHBOARDS_PDF', ROLES.A2_ENSEIGNANT, ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN, ROLES.N3_RECTORAT), async (req: Request, res: Response, next: NextFunction) => {
   try {
     const enseignantId = resolveScopedTeacherId(req, res);
     if (!enseignantId) return;
@@ -130,7 +133,7 @@ router.get('/edt-enseignant.pdf', authenticateJWT, async (req: Request, res: Res
 router.get(
   '/occupation-salle.pdf',
   authenticateJWT,
-  requireRole(ROLES.A3_ATS, ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN, ROLES.N3_RECTORAT),
+  requireRoleOrDelegated(['VIEW_DASHBOARDS_PDF', 'ALLOCATE_ROOMS'], ROLES.A3_ATS, ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN, ROLES.N3_RECTORAT),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const salleCode =
@@ -165,7 +168,7 @@ router.get(
 /**
  * D-05: Volume horaire hebdomadaire d'un enseignant (PDF)
  */
-router.get('/volume-horaire.pdf', authenticateJWT, async (req: Request, res: Response, next: NextFunction) => {
+router.get('/volume-horaire.pdf', authenticateJWT, requireRoleOrDelegated('VIEW_DASHBOARDS_PDF', ROLES.A2_ENSEIGNANT, ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN, ROLES.N3_RECTORAT), async (req: Request, res: Response, next: NextFunction) => {
   try {
     const enseignantId = resolveScopedTeacherId(req, res);
     if (!enseignantId) return;
