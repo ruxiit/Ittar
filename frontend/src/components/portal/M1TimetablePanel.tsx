@@ -15,7 +15,6 @@ import {
   Sparkles,
   Trash2,
   Unlock,
-  Wrench,
   X,
 } from 'lucide-react';
 import { apiDownloadBlob, apiRequest, clearApiCache } from '@/lib/api';
@@ -29,7 +28,6 @@ import {
   M1_LABELS,
   WORKING_DAYS,
   formatPrintFacultyAndDepartment,
-  formatRoomStatusBanner,
   formatTimetableError,
 } from './m1/labels';
 import type {
@@ -46,7 +44,6 @@ import { TimetableGrid } from './m1/TimetableGrid';
 import { SeanceWizardDrawer } from './m1/SeanceWizardDrawer';
 import { RattrapageModal } from './m1/RattrapageModal';
 import { RattrapageQueue } from './m1/RattrapageQueue';
-import { RoomStatusModal } from './m1/RoomStatusModal';
 import { TeacherAbsenceAlertsCard } from './m1/TeacherAbsenceAlertsCard';
 import { SemesterOverview } from './m1/SemesterOverview';
 import { RattrapageApproveModal } from './m1/RattrapageApproveModal';
@@ -113,8 +110,6 @@ export function M1TimetablePanel({
   const canManageExams =
     isN1 || isN2 || (isR2 && delegatedPermissions.includes('MANAGE_EXAM_SCHEDULES'));
   const canViewExams = canManageExams || isStudent || isTeacher;
-  const canManageRooms =
-    isN1 || isAts || isN2 || (isR2 && delegatedPermissions.includes('ALLOCATE_ROOMS'));
   const canViewAbsences =
     isN1 ||
     isN2 ||
@@ -177,7 +172,6 @@ export function M1TimetablePanel({
   const [newEdtSemestreId, setNewEdtSemestreId] = useState('');
   const [newEdtSemestre, setNewEdtSemestre] = useState('S5');
   const [deleteDraftOpen, setDeleteDraftOpen] = useState(false);
-  const [roomsModalOpen, setRoomsModalOpen] = useState(false);
   const [generateModalOpen, setGenerateModalOpen] = useState(false);
   const [conflictsEntry, setConflictsEntry] = useState<{
     key: string;
@@ -559,14 +553,6 @@ export function M1TimetablePanel({
     }
     return { day: WORKING_DAYS[0], slot: DAY_SLOTS[0] };
   }, [activeSeances]);
-
-  const maintenanceRoomsCount = useMemo(
-    () =>
-      (meta?.salles ?? []).filter(
-        (r) => (r.statut_r13 ?? 'DISPONIBLE').toUpperCase() !== 'DISPONIBLE'
-      ).length,
-    [meta]
-  );
 
   const handlePublish = async () => {
     if (!selectedEdt || !isN1 || isLocked) return;
@@ -957,22 +943,6 @@ export function M1TimetablePanel({
               <Printer className="h-3.5 w-3.5" />
               <span>{labels.printPdf}</span>
             </button>
-
-            {canManageRooms && meta && (
-              <button
-                type="button"
-                onClick={() => setRoomsModalOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-full bg-[#F5F5F7] px-3 py-1.5 text-xs font-semibold text-[#1D1D1F] hover:bg-[#EAEAEF]"
-              >
-                <Wrench className="h-3.5 w-3.5" />
-                <span>{labels.roomsBtn}</span>
-                {maintenanceRoomsCount > 0 && (
-                  <span className="rounded-full bg-[#FEF3C7] px-1.5 py-0.2 font-mono text-[10px] font-bold text-[#92400E]">
-                    {maintenanceRoomsCount}
-                  </span>
-                )}
-              </button>
-            )}
 
             {isN1 && meta && (
               <button
@@ -1669,25 +1639,6 @@ export function M1TimetablePanel({
             </div>
           </div>
         </div>
-      )}
-
-      {/* Room Maintenance Management Modal (A3 / N1 / N2) */}
-      {meta && (
-        <RoomStatusModal
-          open={roomsModalOpen}
-          salles={meta.salles}
-          labels={labels}
-          onClose={() => setRoomsModalOpen(false)}
-          onUpdated={(payload) => {
-            setBanner({
-              variant: payload.statut === 'MAINTENANCE' ? 'warning' : 'success',
-              message: formatRoomStatusBanner(payload, lang),
-            });
-            triggerRefresh();
-            onDataChanged?.();
-          }}
-          onError={showError}
-        />
       )}
 
       {/* Automatic Timetable Generator Modal (N1) */}
