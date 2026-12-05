@@ -82,6 +82,7 @@ CREATE POLICY "ittar_block_insert_private_buckets"
   TO anon, authenticated
   WITH CHECK (bucket_id NOT IN ('course-resources', 'absence-justifications'));
 
+
 DROP POLICY IF EXISTS "ittar_block_update_private_buckets" ON storage.objects;
 CREATE POLICY "ittar_block_update_private_buckets"
   ON storage.objects
