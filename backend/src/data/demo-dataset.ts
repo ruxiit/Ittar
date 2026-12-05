@@ -122,19 +122,25 @@ export function createDemoDataset(passwordRounds = 8, includeDefaultWishes = fal
     { id: deterministicUuid(1, 8), code: 'FSI-ENG', nom: "Faculté des Sciences de l'Ingénieur", universite: 'UBMA' },
   ];
 
-  // 2. Departments
+  // 2. Departments (FSI: INFO & MATH; FS: PHYS & CHIM)
   const DEPT_INFO_ID = deterministicUuid(2, 1);
   const DEPT_MATH_ID = deterministicUuid(2, 2);
+  const DEPT_PHYS_ID = deterministicUuid(2, 3);
+  const DEPT_CHIM_ID = deterministicUuid(2, 4);
   const departements: Departement[] = [
     { id: DEPT_INFO_ID, faculte_id: FACULTE_ID, code: 'INFO', nom: 'Informatique' },
     { id: DEPT_MATH_ID, faculte_id: FACULTE_ID, code: 'MATH', nom: 'Mathématiques' },
+    { id: DEPT_PHYS_ID, faculte_id: deterministicUuid(1, 2), code: 'PHYS', nom: 'Physique' },
+    { id: DEPT_CHIM_ID, faculte_id: deterministicUuid(1, 2), code: 'CHIM', nom: 'Chimie' },
   ];
 
-  // 3. Sections (L3 Info has 2 sections with independent CM schedules; L3 Math has 1 section)
+  // 3. Sections (L3 Info has 2 sections; L3 Math, L3 Phys, L3 Chim have 1 section each)
   const SEC_INFO_A_ID = deterministicUuid(20, 1);
   const SEC_INFO_B_ID = deterministicUuid(20, 2);
   const SEC_MATH_A_ID = deterministicUuid(20, 3);
   const SEC_IA_A_ID = deterministicUuid(20, 4);
+  const SEC_PHYS_A_ID = deterministicUuid(20, 5);
+  const SEC_CHIM_A_ID = deterministicUuid(20, 6);
   const sections: Section[] = [
     {
       id: SEC_INFO_A_ID,
@@ -170,6 +176,24 @@ export function createDemoDataset(passwordRounds = 8, includeDefaultWishes = fal
       nom: 'Section A — L1 Intelligence Artificielle',
       filiere: 'Intelligence Artificielle',
       niveau: 'L1',
+      annee_universitaire: ANNEE_UNIVERSITAIRE,
+    },
+    {
+      id: SEC_PHYS_A_ID,
+      departement_id: DEPT_PHYS_ID,
+      code: 'SEC-PHYS-A',
+      nom: 'Section A — L3 Physique',
+      filiere: 'Physique',
+      niveau: 'L3',
+      annee_universitaire: ANNEE_UNIVERSITAIRE,
+    },
+    {
+      id: SEC_CHIM_A_ID,
+      departement_id: DEPT_CHIM_ID,
+      code: 'SEC-CHIM-A',
+      nom: 'Section A — L3 Chimie',
+      filiere: 'Chimie',
+      niveau: 'L3',
       annee_universitaire: ANNEE_UNIVERSITAIRE,
     },
   ];
@@ -464,6 +488,9 @@ export function createDemoDataset(passwordRounds = 8, includeDefaultWishes = fal
   const RECTORAT_ID = deterministicUuid(7, 4);
   const CHEF_MATH_ID = deterministicUuid(7, 5);
   const ADJOINT_ID = deterministicUuid(7, 6);
+  const DOYEN_FS_ID = deterministicUuid(7, 7);
+  const PROF_PHYS_ID = deterministicUuid(6, 20);
+  const PROF_CHIM_ID = deterministicUuid(6, 21);
 
   utilisateurs.push(
     {
@@ -548,6 +575,54 @@ export function createDemoDataset(passwordRounds = 8, includeDefaultWishes = fal
       matricule: 'R2-ADJ-001',
       departement_id: null,
       faculte_id: FACULTE_ID,
+      actif: true,
+    },
+    {
+      id: DOYEN_FS_ID,
+      email: 'doyen.sciences@ubma.dz',
+      password_hash: passwordHash,
+      mot_de_passe_hash: passwordHash,
+      prenom: 'Mourad',
+      nom: 'Khelifa',
+      nom_complet: 'Pr. Mourad Khelifa',
+      role: ROLES.N2_DOYEN,
+      matricule: 'DOYEN-FS-001',
+      departement_id: null,
+      faculte_id: deterministicUuid(1, 2),
+      actif: true,
+    },
+    {
+      id: PROF_PHYS_ID,
+      email: 'prof.phys@ubma.dz',
+      password_hash: passwordHash,
+      mot_de_passe_hash: passwordHash,
+      prenom: 'Farid',
+      nom: 'Ziani',
+      nom_complet: 'Pr. Farid Ziani',
+      role: ROLES.A2_ENSEIGNANT,
+      matricule: 'ENS-PHYS-001',
+      departement_id: DEPT_PHYS_ID,
+      faculte_id: deterministicUuid(1, 2),
+      specialite: 'Physique Quantique',
+      grade: 'PR',
+      statut_enseignant: 'PERMANENT',
+      actif: true,
+    },
+    {
+      id: PROF_CHIM_ID,
+      email: 'prof.chim@ubma.dz',
+      password_hash: passwordHash,
+      mot_de_passe_hash: passwordHash,
+      prenom: 'Samira',
+      nom: 'Hamidi',
+      nom_complet: 'Dr. Samira Hamidi',
+      role: ROLES.A2_ENSEIGNANT,
+      matricule: 'ENS-CHIM-001',
+      departement_id: DEPT_CHIM_ID,
+      faculte_id: deterministicUuid(1, 2),
+      specialite: 'Chimie Organique',
+      grade: 'MCA',
+      statut_enseignant: 'PERMANENT',
       actif: true,
     }
   );
@@ -1925,6 +2000,24 @@ export function createDemoDataset(passwordRounds = 8, includeDefaultWishes = fal
       attribuee_par: DOYEN_ID,
       created_at: '2026-09-05T09:00:00.000Z',
     })),
+    ...['AMPHI-C', 'SALLE-M01'].map((code, idx) => ({
+      id: deterministicUuid(25, 60 + idx + 1),
+      salle_code: code,
+      departement_id: DEPT_PHYS_ID,
+      semestre: 'S5',
+      annee_universitaire: ANNEE_UNIVERSITAIRE,
+      attribuee_par: DOYEN_FS_ID,
+      created_at: '2026-09-05T09:00:00.000Z',
+    })),
+    ...['AMPHI-B', 'SALLE-M02'].map((code, idx) => ({
+      id: deterministicUuid(25, 70 + idx + 1),
+      salle_code: code,
+      departement_id: DEPT_CHIM_ID,
+      semestre: 'S5',
+      annee_universitaire: ANNEE_UNIVERSITAIRE,
+      attribuee_par: DOYEN_FS_ID,
+      created_at: '2026-09-05T09:00:00.000Z',
+    })),
   ];
 
   const DEFAULT_NORMAL_SLOTS = [
@@ -2008,6 +2101,32 @@ export function createDemoDataset(passwordRounds = 8, includeDefaultWishes = fal
       fenetre_appel_min: 15,
       delai_detection_absent_min: 15,
       updated_by: CHEF_MATH_ID,
+    },
+    {
+      id: deterministicUuid(27, 3),
+      departement_id: DEPT_PHYS_ID,
+      seuil_absences: 4,
+      compter_absences_cm: false,
+      ponderation_td: 1.0,
+      ponderation_tp: 0.75,
+      charges_reference: { PR: 6, MCA: 9, MCB: 9, MAA: 9, MAB: 9, VACATAIRE: 6 },
+      delai_justification_jours: 3,
+      fenetre_appel_min: 15,
+      delai_detection_absent_min: 15,
+      updated_by: DOYEN_FS_ID,
+    },
+    {
+      id: deterministicUuid(27, 4),
+      departement_id: DEPT_CHIM_ID,
+      seuil_absences: 5,
+      compter_absences_cm: false,
+      ponderation_td: 1.0,
+      ponderation_tp: 0.75,
+      charges_reference: { PR: 6, MCA: 9, MCB: 9, MAA: 9, MAB: 9, VACATAIRE: 6 },
+      delai_justification_jours: 3,
+      fenetre_appel_min: 15,
+      delai_detection_absent_min: 15,
+      updated_by: DOYEN_FS_ID,
     },
   ];
 

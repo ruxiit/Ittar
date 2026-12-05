@@ -196,7 +196,15 @@ let hydrationPromise: Promise<void> | null = null;
  * Hydrates in-memory store collections from Supabase so Supabase acts as the
  * single source of truth across server restarts (no-op when ITTAR_TEST_MODE=1).
  */
-export async function hydrateStoreFromSupabase(): Promise<void> {
+export function mergeById<T extends { id: string }>(target: T[], incoming: T[]): void {
+  const byId = new Map(target.map((item) => [item.id, item]));
+  for (const item of incoming) {
+    byId.set(item.id, item);
+  }
+  target.splice(0, target.length, ...byId.values());
+}
+
+async function hydrateStoreFromSupabase(): Promise<void> {
   if (!isSupabaseActive() || !supabaseAdmin) return;
   const admin = supabaseAdmin;
 
@@ -228,16 +236,16 @@ export async function hydrateStoreFromSupabase(): Promise<void> {
     ]);
 
     if (!facRes.error && Array.isArray(facRes.data) && facRes.data.length > 0) {
-      store.facultes.splice(0, store.facultes.length, ...(facRes.data as typeof store.facultes));
+      mergeById(store.facultes, facRes.data as typeof store.facultes);
     }
     if (!deptRes.error && Array.isArray(deptRes.data) && deptRes.data.length > 0) {
-      store.departements.splice(0, store.departements.length, ...(deptRes.data as typeof store.departements));
+      mergeById(store.departements, deptRes.data as typeof store.departements);
     }
     if (!secRes.error && Array.isArray(secRes.data) && secRes.data.length > 0) {
-      store.sections.splice(0, store.sections.length, ...(secRes.data as typeof store.sections));
+      mergeById(store.sections, secRes.data as typeof store.sections);
     }
     if (!grpRes.error && Array.isArray(grpRes.data) && grpRes.data.length > 0) {
-      store.groupes.splice(0, store.groupes.length, ...(grpRes.data as typeof store.groupes));
+      mergeById(store.groupes, grpRes.data as typeof store.groupes);
     }
     if (!userRes.error && Array.isArray(userRes.data) && userRes.data.length > 0) {
       const normalizedUsers = (userRes.data as Array<Record<string, unknown>>).map((u) => ({
@@ -247,7 +255,7 @@ export async function hydrateStoreFromSupabase(): Promise<void> {
             ? u.nom_complet
             : `${String(u.prenom ?? '')} ${String(u.nom ?? '')}`.trim(),
       })) as typeof store.utilisateurs;
-      store.utilisateurs.splice(0, store.utilisateurs.length, ...normalizedUsers);
+      mergeById(store.utilisateurs, normalizedUsers);
     }
     if (!modRes.error && Array.isArray(modRes.data) && modRes.data.length > 0) {
       const normalizedMods = (modRes.data as Array<Record<string, unknown>>).map((m) => ({
@@ -255,20 +263,15 @@ export async function hydrateStoreFromSupabase(): Promise<void> {
         nom: (m.nom as string) ?? (m.intitule as string) ?? '',
         intitule: (m.intitule as string) ?? (m.nom as string) ?? '',
       })) as typeof store.modules;
-      store.modules.splice(0, store.modules.length, ...normalizedMods);
+      mergeById(store.modules, normalizedMods);
     }
     if (!meRes.error && Array.isArray(meRes.data) && meRes.data.length > 0) {
-      store.module_enseignants.splice(
-        0,
-        store.module_enseignants.length,
-        ...(meRes.data as typeof store.module_enseignants)
-      );
+      mergeById(store.module_enseignants, meRes.data as typeof store.module_enseignants);
     }
     if (!paramsRes.error && Array.isArray(paramsRes.data) && paramsRes.data.length > 0) {
-      store.parametres_departement.splice(
-        0,
-        store.parametres_departement.length,
-        ...(paramsRes.data as typeof store.parametres_departement)
+      mergeById(
+        store.parametres_departement,
+        paramsRes.data as typeof store.parametres_departement
       );
     }
     if (!campRes.error && Array.isArray(campRes.data)) {
@@ -428,7 +431,7 @@ export async function getUserGroupIds(userId: string): Promise<string[]> {
         .select('groupe_id')
         .eq('etudiant_id', userId);
 
-      if (!error && Array.isArray(data)) {
+      if (!error && Array.isArray(data) && data.length > 0) {
         return data.map((row: { groupe_id: string }) => row.groupe_id);
       }
     } catch (err) {

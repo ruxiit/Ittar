@@ -61,6 +61,7 @@ function demoUserToAuthUser(demoUser: DemoUser): AuthSessionUser {
     role: demoUser.backendRole,
     matricule: demoUser.matricule ?? null,
     departement_id: demoUser.departement_id ?? null,
+    faculte_id: demoUser.faculte_id ?? null,
     group_ids: demoUser.group_ids ?? [],
     delegated_permissions: Array.isArray(demoUser.delegated_permissions)
       ? (demoUser.delegated_permissions as DelegatablePermission[])
@@ -168,6 +169,19 @@ function PortalWorkspace() {
     // Run on initial mount and if ?role= changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [roleParam]);
+
+  useEffect(() => {
+    function handleAuthInvalid() {
+      logoutSession();
+      const qs = searchParams.toString();
+      const nextTarget = qs ? `/portal?${qs}` : '/portal';
+      router.replace(`/login?next=${encodeURIComponent(nextTarget)}`);
+    }
+    window.addEventListener('ittar:auth-invalid', handleAuthInvalid);
+    return () => {
+      window.removeEventListener('ittar:auth-invalid', handleAuthInvalid);
+    };
+  }, [router, searchParams]);
 
   const handleUserChange = useCallback((nextUser: DemoUser) => {
     const normalized = demoUserToAuthUser(nextUser);

@@ -73,7 +73,7 @@ export function normalizeAuthUser(raw: Partial<AuthSessionUser> | null | undefin
 }
 
 export function roleToDemoPreset(
-  user: Pick<AuthSessionUser, 'role' | 'group_ids' | 'departement_id'>
+  user: Pick<AuthSessionUser, 'role' | 'group_ids' | 'departement_id' | 'faculte_id'>
 ): DemoPreset {
   switch (user.role) {
     case 'A2_ENSEIGNANT':

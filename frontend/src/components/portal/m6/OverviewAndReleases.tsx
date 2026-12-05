@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion, type PanInfo } from 'framer-motion';
 import {
   AlertTriangle,
@@ -206,36 +206,86 @@ export function OverviewAndReleases({
   onDownloadPdf,
 }: Props) {
   const isRtl = lang === 'ar';
+  const [activeFacultyIdx, setActiveFacultyIdx] = useState(0);
   const [activeDeptIdx, setActiveDeptIdx] = useState(0);
   const [deptDir, setDeptDir] = useState(1);
   const [openKpi, setOpenKpi] = useState<KpiKey | null>(null);
   const [busyPdf, setBusyPdf] = useState<string | null>(null);
   const [donePdf, setDonePdf] = useState<string | null>(null);
 
-  const departments = dashboard?.departments ?? [];
+  const rectoratFaculties = useMemo(() => {
+    if (dashboard?.scope !== 'RECTORAT') return [];
+    return (dashboard.faculties ?? []).filter((f) => f.departmentsCount > 0);
+  }, [dashboard]);
+
+  const safeFacultyIdx =
+    rectoratFaculties.length > 0 ? Math.min(activeFacultyIdx, rectoratFaculties.length - 1) : 0;
+  const activeFaculty = rectoratFaculties[safeFacultyIdx] ?? null;
+
+  const departments = useMemo(() => {
+    const all = dashboard?.departments ?? [];
+    if (activeFaculty) {
+      return all.filter((d) => d.faculte_id === activeFaculty.faculte_id);
+    }
+    return all;
+  }, [dashboard, activeFaculty]);
+
   const safeDeptIdx = departments.length > 0 ? Math.min(activeDeptIdx, departments.length - 1) : 0;
   const activeDept: DepartmentDashboard | null = departments[safeDeptIdx] ?? null;
 
+  const activeDeptId = activeDept?.departement_id ?? null;
+
   const specialtyOptions = useMemo(() => {
-    const list = Array.from(
-      new Set((meta?.sections ?? []).map((s) => s.filiere).filter(Boolean))
+    const sections = (meta?.sections ?? []).filter(
+      (s) => !activeDeptId || !s.departement_id || s.departement_id === activeDeptId
     );
+    const list = Array.from(new Set(sections.map((s) => s.filiere).filter(Boolean)));
     if (list.length === 0) return [];
     return [
       { value: '', label: L.allSpecialties },
       ...list.map((f) => ({ value: f, label: f })),
     ];
-  }, [meta, L.allSpecialties]);
+  }, [meta, activeDeptId, L.allSpecialties]);
 
-  const teacherOptions = useMemo(
-    () => (meta?.enseignants ?? []).map((t) => ({ value: t.id, label: t.nom_complet })),
-    [meta]
-  );
+  const teacherOptions = useMemo(() => {
+    const teachers = (meta?.enseignants ?? []).filter(
+      (t) => !activeDeptId || !t.departement_id || t.departement_id === activeDeptId
+    );
+    return teachers.map((t) => ({ value: t.id, label: t.nom_complet }));
+  }, [meta, activeDeptId]);
 
-  const roomOptions = useMemo(
-    () => (meta?.salles ?? []).map((s) => ({ value: s.code, label: s.code })),
-    [meta]
-  );
+  const roomOptions = useMemo(() => {
+    if (activeDept && activeDept.tb04.rooms.length > 0) {
+      return activeDept.tb04.rooms.map((r) => ({ value: r.salle_code, label: r.salle_code }));
+    }
+    return (meta?.salles ?? []).map((s) => ({ value: s.code, label: s.code }));
+  }, [activeDept, meta]);
+
+  useEffect(() => {
+    if (pdfFiliere && !specialtyOptions.some((o) => o.value === pdfFiliere)) {
+      setPdfFiliere('');
+    }
+  }, [pdfFiliere, specialtyOptions, setPdfFiliere]);
+
+  useEffect(() => {
+    if (teacherOptions.length > 0 && !teacherOptions.some((o) => o.value === pdfTeacherId)) {
+      setPdfTeacherId(teacherOptions[0].value);
+    }
+  }, [teacherOptions, pdfTeacherId, setPdfTeacherId]);
+
+  useEffect(() => {
+    if (roomOptions.length > 0 && !roomOptions.some((o) => o.value === pdfSalleCode)) {
+      setPdfSalleCode(roomOptions[0].value);
+    }
+  }, [roomOptions, pdfSalleCode, setPdfSalleCode]);
+
+  function selectFaculty(nextIdx: number) {
+    if (nextIdx === safeFacultyIdx) return;
+    setActiveFacultyIdx(nextIdx);
+    setActiveDeptIdx(0);
+    setDeptDir(1);
+    setOpenKpi(null);
+  }
 
   function selectDept(nextIdx: number, dirOverride?: number) {
     if (departments.length < 2 || nextIdx === safeDeptIdx) return;
@@ -269,13 +319,55 @@ export function OverviewAndReleases({
 
   return (
     <div className="space-y-4">
+      {/* 0. N3 Rectorate Faculty Switcher (enter any faculty to inspect its departments) */}
+      {rectoratFaculties.length > 0 && (
+        <div className="no-scrollbar flex flex-wrap items-center gap-2">
+          {rectoratFaculties.map((f, idx) => {
+            const active = idx === safeFacultyIdx;
+            return (
+              <button
+                key={f.faculte_id}
+                type="button"
+                onClick={() => selectFaculty(idx)}
+                className={`inline-flex cursor-pointer items-center gap-2 rounded-full border px-3.5 py-2 text-xs font-semibold transition-all ${
+                  active
+                    ? 'border-[#DC220B]/30 bg-[#FDECEB] text-[#AC1300] shadow-[0_1px_3px_rgba(220,34,11,0.12)]'
+                    : 'border-[#E5E5EA] bg-white text-[#6E6E73] hover:text-[#1D1D1F]'
+                }`}
+              >
+                <Building2 className="h-3.5 w-3.5 shrink-0" />
+                <span className="font-mono font-bold">{f.faculte_code}</span>
+                <span>{f.faculte_nom}</span>
+                <span
+                  className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] font-bold ${
+                    active ? 'bg-white text-[#AC1300]' : 'bg-[#F5F5F7] text-[#6E6E73]'
+                  }`}
+                >
+                  {f.departmentsCount}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {/* 1. Apple Bento Command KPIs */}
       {activeDept && (
         <section className="rounded-[28px] border border-[#E5E5EA] bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03)] sm:p-5 space-y-4">
-          {/* Minimal Header: Dept Pill(s) + Threshold */}
+          {/* Minimal Header: Faculty Badge (N2) + Dept Pill(s) + Threshold */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             {departments.length > 1 ? (
               <div className="no-scrollbar flex max-w-full items-center gap-1.5 overflow-x-auto">
+                {dashboard?.faculte_code && (
+                  <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#D97706]/30 bg-[#FEF3C7] px-3 py-1.5 text-xs font-bold text-[#92400E]">
+                    <span>{dashboard.faculte_code}</span>
+                    {dashboard.faculte_nom && (
+                      <span className="hidden sm:inline font-medium opacity-85">
+                        · {dashboard.faculte_nom}
+                      </span>
+                    )}
+                  </span>
+                )}
                 {departments.map((d, i) => {
                   const active = i === safeDeptIdx;
                   return (

@@ -584,15 +584,15 @@ export const dictionaries: Record<Lang, Dictionary> = {
       roles: {
         N1: {
           code: 'N1',
-          label: 'إدارة القسم (N1)',
-          title: 'رئيس القسم / المسؤول البيداغوجي',
+          label: 'رئيس قسم الإعلام الآلي (N1)',
+          title: 'رئيس قسم الإعلام الآلي / المسؤول البيداغوجي',
           userName: 'د. كريم منصوري',
           department: 'قسم الإعلام الآلي · L3',
           summary: 'إدارة الجداول ومنع التعارض، مراقبة PROGRES وسجل التدقيق الشامل.',
         },
         N1_MATH: {
           code: 'N1_MATH',
-          label: 'رئيس قسم الرياضيات',
+          label: 'رئيس قسم الرياضيات (*N1)',
           title: 'رئيس قسم الرياضيات (عزل الأقسام)',
           userName: 'د. سليم قشي',
           department: 'قسم الرياضيات · L3',
@@ -1006,15 +1006,15 @@ export const dictionaries: Record<Lang, Dictionary> = {
       roles: {
         N1: {
           code: 'N1',
-          label: 'Chef Dép. (N1)',
-          title: 'Chef de Département / Responsable Pédagogique',
+          label: 'Chef Info (N1)',
+          title: 'Chef de Département Informatique',
           userName: 'Dr. Karim Mansouri',
           department: 'Informatique · L3',
           summary: 'Pilotage des emplois du temps, garde 409, PROGRES et audit complet.',
         },
         N1_MATH: {
           code: 'N1_MATH',
-          label: 'Chef Math (N1)',
+          label: 'Chef Math (N1*)',
           title: 'Chef de Département Mathématiques (Isolation)',
           userName: 'Dr. Salim Gachi',
           department: 'Mathématiques · L3',
@@ -1428,15 +1428,15 @@ export const dictionaries: Record<Lang, Dictionary> = {
       roles: {
         N1: {
           code: 'N1',
-          label: 'Dept. Head (N1)',
-          title: 'Department Chair / Academic Coordinator',
+          label: 'CS Chair (N1)',
+          title: 'Computer Science Dept. Chair',
           userName: 'Dr. Karim Mansouri',
           department: 'Computer Science · L3',
           summary: 'Timetable governance, 409 conflict guard, PROGRES mirror, and full audit.',
         },
         N1_MATH: {
           code: 'N1_MATH',
-          label: 'Math Chair (N1)',
+          label: 'Math Chair (N1*)',
           title: 'Mathematics Dept. Chair (Isolated)',
           userName: 'Dr. Salim Gachi',
           department: 'Mathematics · L3',

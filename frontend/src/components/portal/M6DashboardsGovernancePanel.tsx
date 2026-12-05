@@ -94,14 +94,16 @@ export function M6DashboardsGovernancePanel({
             '/governance/debts',
             { skipCache: true }
           ),
-          apiRequest<EdtMetaSummary>('/edt/meta', { skipCache: true }),
+          canViewDashboards
+            ? apiRequest<EdtMetaSummary>('/edt/meta', { skipCache: true })
+            : Promise.resolve(null),
           canViewDashboards
             ? apiRequest<DashboardOverviewData>('/dashboards/overview', { skipCache: true })
             : Promise.resolve(null),
-          canViewDashboards
+          isN1
             ? apiRequest<DepartmentSettingsData>('/governance/settings', { skipCache: true })
             : Promise.resolve(null),
-          isN1 || canViewDashboards
+          isN1
             ? apiRequest<{ grids: TimeGridData[] }>('/governance/grids', { skipCache: true })
             : Promise.resolve(null),
         ]);
@@ -110,12 +112,14 @@ export function M6DashboardsGovernancePanel({
         setCalendar(calRes.calendar);
         setDebts(debtRes.debts ?? []);
         setLmdProgression(debtRes.lmdProgression ?? null);
-        setMeta(metaRes);
-        if (metaRes.enseignants?.[0]?.id) {
-          setPdfTeacherId((prev) => prev || metaRes.enseignants[0].id);
-        }
-        if (metaRes.salles?.[0]?.code) {
-          setPdfSalleCode((prev) => prev || metaRes.salles[0].code);
+        if (metaRes) {
+          setMeta(metaRes);
+          if (metaRes.enseignants?.[0]?.id) {
+            setPdfTeacherId((prev) => prev || metaRes.enseignants[0].id);
+          }
+          if (metaRes.salles?.[0]?.code) {
+            setPdfSalleCode((prev) => prev || metaRes.salles[0].code);
+          }
         }
         if (dashRes) setDashboard(dashRes);
         if (setRes) setSettings(setRes);

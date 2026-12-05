@@ -170,6 +170,15 @@ export async function apiRequest<T>(
     }
 
     if (!response.ok) {
+      if (
+        response.status === 401 &&
+        !skipAuth &&
+        !path.includes('/auth/login') &&
+        !path.includes('/auth/demo-switch') &&
+        typeof window !== 'undefined'
+      ) {
+        window.dispatchEvent(new CustomEvent('ittar:auth-invalid'));
+      }
       const payload = (parsed && typeof parsed === 'object' ? parsed : {}) as ApiErrorPayload;
       const msg =
         (typeof payload.message === 'string' && payload.message) ||

@@ -141,6 +141,7 @@ function computeDepartmentDashboard(departementId: string) {
     departement_id: departementId,
     departement_code: dept?.code ?? departementId,
     departement_nom: dept?.nom ?? departementId,
+    faculte_id: dept?.faculte_id ?? null,
     tb01: {
       seuil_absences: params.seuil_absences,
       compter_absences_cm: params.compter_absences_cm,
@@ -199,10 +200,13 @@ router.get(
       const facultyDepts = store.departements.filter(
         (d) => !user.faculte_id || d.faculte_id === user.faculte_id
       );
+      const fac = store.facultes.find((f) => f.id === user.faculte_id);
       const departments = facultyDepts.map((d) => computeDepartmentDashboard(d.id));
       return res.json({
         scope: 'FACULTE',
         faculte_id: user.faculte_id,
+        faculte_code: fac?.code ?? null,
+        faculte_nom: fac?.nom ?? null,
         departments,
       });
     }

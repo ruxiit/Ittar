@@ -62,6 +62,7 @@ export interface DemoUser {
   email?: string;
   matricule?: string | null;
   departement_id?: string | null;
+  faculte_id?: string | null;
   group_ids: string[];
   delegated_permissions?: string[];
   department: string;
@@ -80,6 +81,7 @@ interface BackendAuthUser {
   role: CanonicalRole;
   matricule?: string | null;
   departement_id?: string | null;
+  faculte_id?: string | null;
   group_ids?: string[];
   delegated_permissions?: string[];
 }
@@ -117,12 +119,14 @@ export async function switchDemoPresetApi(
 ): Promise<{ user: DemoUser; mode: 'live' | 'local' }> {
   const fallbackUser = buildFallbackDemoUser(preset, roleMeta);
 
+  let serverResponded = false;
   try {
     const response = await fetch(`${getApiBaseUrl()}/auth/demo-switch`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ preset }),
     });
+    serverResponded = true;
 
     if (!response.ok) {
       throw new Error(`HTTP ${response.status}`);
@@ -165,13 +169,15 @@ export async function switchDemoPresetApi(
 
     return { user: resolvedUser, mode: 'live' };
   } catch {
-    try {
-      window.localStorage.setItem('ittar_token', `local-demo-jwt-${preset}`);
-      window.localStorage.setItem('ittar_user', JSON.stringify(fallbackUser));
-    } catch {
-      // Ignore storage errors
+    if (!serverResponded) {
+      try {
+        window.localStorage.setItem('ittar_token', `local-demo-jwt-${preset}`);
+        window.localStorage.setItem('ittar_user', JSON.stringify(fallbackUser));
+      } catch {
+        // Ignore storage errors
+      }
     }
-    return { user: fallbackUser, mode: 'local' };
+    return { user: fallbackUser, mode: serverResponded ? 'live' : 'local' };
   }
 }
 

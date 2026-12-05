@@ -2,6 +2,7 @@ export interface DepartmentDashboard {
   departement_id: string;
   departement_code: string;
   departement_nom: string;
+  faculte_id?: string | null;
   tb01: {
     seuil_absences: number;
     compter_absences_cm: boolean;
@@ -46,8 +47,21 @@ export interface DepartmentDashboard {
   };
 }
 
+export interface FacultySummary {
+  faculte_id: string;
+  faculte_code: string;
+  faculte_nom: string;
+  departmentsCount: number;
+  studentsOverThreshold: number;
+  teacherAbsences: number;
+}
+
 export interface DashboardOverviewData {
   scope: string;
+  faculte_id?: string | null;
+  faculte_code?: string | null;
+  faculte_nom?: string | null;
+  faculties?: FacultySummary[];
   departments: DepartmentDashboard[];
 }
 
@@ -90,7 +104,7 @@ export interface TimeGridData {
 }
 
 export interface EdtMetaSummary {
-  enseignants: Array<{ id: string; nom_complet: string }>;
+  enseignants: Array<{ id: string; nom_complet: string; departement_id?: string | null }>;
   salles: Array<{ code: string; nom: string }>;
-  sections: Array<{ filiere: string }>;
+  sections: Array<{ filiere: string; departement_id?: string | null }>;
 }

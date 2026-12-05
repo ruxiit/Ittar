@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   Clock,
   Cpu,
+  ExternalLink,
   FolderOpen,
   Globe,
   GraduationCap,
@@ -27,7 +28,7 @@ import { IttarLogo } from '@/components/brand/IttarLogo';
 import { LanguageSwitcher } from '@/components/ui/LanguageSwitcher';
 
 export function Footer() {
-  const { t } = useLanguage();
+  const { t, lang } = useLanguage();
 
   const linkClass =
     'group inline-flex items-center gap-2 text-xs text-[#6E6E73] transition-colors hover:text-[#00752E]';
@@ -248,7 +249,24 @@ export function Footer() {
         {/* Bottom Bar */}
         <div className="flex flex-col items-start justify-between gap-4 border-t border-[#E5E5EA] pt-6 sm:flex-row sm:items-center">
           <p className="text-xs text-[#6E6E73]">{t.footer.copyright}</p>
-          <LanguageSwitcher compact />
+          <div className="flex flex-wrap items-center gap-3">
+            <a
+              href="https://ceil.univ-annaba.dz"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-2 rounded-full border border-[#E5E5EA] bg-[#F5F5F7] px-3.5 py-1.5 text-[11px] font-medium text-[#1D1D1F] transition-colors hover:border-[#00752E]/40 hover:bg-[#EAF6EE]"
+            >
+              <span>
+                {lang === 'ar'
+                  ? 'CEIL · الموارد اللغوية'
+                  : lang === 'fr'
+                    ? 'CEIL · Ressources linguistiques'
+                    : 'CEIL · Language Center'}
+              </span>
+              <ExternalLink className="h-3.5 w-3.5 text-[#00752E]" />
+            </a>
+            <LanguageSwitcher compact />
+          </div>
         </div>
       </div>
     </footer>
