@@ -179,6 +179,8 @@ const M0_LABELS: Record<
     filterMissing: string;
     filterExcess: string;
     wishesToggle: string;
+    modulesWishTitle: string;
+    teacherUnit: string;
     endCampaignBtn: string;
     saveNeedsBtn: string;
     remindBtn: string;
@@ -252,7 +254,9 @@ const M0_LABELS: Record<
     filterAll: 'الكل',
     filterMissing: 'عجز',
     filterExcess: 'فائض',
-    wishesToggle: 'الرغبات',
+    wishesToggle: 'رغبات الأساتذة',
+    modulesWishTitle: 'الرغبات حسب المقياس',
+    teacherUnit: 'أستاذ',
     endCampaignBtn: 'إنهاء الحملة',
     saveNeedsBtn: 'حفظ وإشعار',
     remindBtn: 'تذكير',
@@ -325,7 +329,9 @@ const M0_LABELS: Record<
     filterAll: 'Tout',
     filterMissing: 'Manque',
     filterExcess: 'Excès',
-    wishesToggle: 'Vœux',
+    wishesToggle: 'Vœux des enseignants',
+    modulesWishTitle: 'Vœux par module',
+    teacherUnit: 'enseignant(s)',
     endCampaignBtn: 'Clôturer la campagne',
     saveNeedsBtn: 'Enregistrer',
     remindBtn: 'Relancer',
@@ -398,7 +404,9 @@ const M0_LABELS: Record<
     filterAll: 'All',
     filterMissing: 'Missing',
     filterExcess: 'Excess',
-    wishesToggle: 'Wishes',
+    wishesToggle: 'Teacher Wishes',
+    modulesWishTitle: 'Wishes by Module',
+    teacherUnit: 'teacher(s)',
     endCampaignBtn: 'End Campaign',
     saveNeedsBtn: 'Save & notify',
     remindBtn: 'Remind',
@@ -1040,6 +1048,24 @@ export function M0WishesPanel({
   const hasSubmitted = Boolean(isTeacher && data?.wishes && data.wishes.length > 0);
   const isTeacherLocked = !campaign?.ouverte || hasSubmitted;
 
+  const moduleWishSummary = useMemo(() => {
+    const wishes = data?.wishes ?? [];
+    return modules.map((mod) => {
+      const teacherSet = new Set<string>();
+      for (const w of wishes) {
+        if (w.choix.some((c) => c.module_code === mod.code)) {
+          teacherSet.add(w.enseignant_id);
+        }
+      }
+      return {
+        id: mod.id,
+        code: mod.code,
+        name: mod.intitule ?? mod.nom ?? mod.code,
+        teacherCount: teacherSet.size,
+      };
+    });
+  }, [modules, data?.wishes]);
+
   const filteredCoverage = useMemo(() => {
     const rows = data?.coverage ?? [];
     if (coverageFilter === 'missing') return rows.filter((r) => r.missing > 0);
@@ -1332,582 +1358,125 @@ export function M0WishesPanel({
       )}
 
       {isGovernance && campaign && (
-        <div
-          onPointerDown={handleSwipeStart}
-          onPointerUp={handleSwipeEnd}
-          className="space-y-4"
-        >
-          {/* Apple Segmented Tab Bar */}
+        <div className="space-y-4">
+          {/* Top Action Bar: Title + End Campaign */}
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="inline-flex rounded-full bg-[#EAEAEF]/80 p-1">
-              {availableTabs.map((tab) => {
-                const active = activeTab === tab;
-                const label =
-                  tab === 'coverage' ? t.tabCoverage : tab === 'workloads' ? t.tabWorkloads : t.tabNeeds;
-                return (
-                  <button
-                    key={tab}
-                    type="button"
-                    onClick={() => setActiveTab(tab)}
-                    className={`relative px-4 py-1.5 rounded-full text-xs font-bold transition ${
-                      active ? 'text-[#1D1D1F]' : 'text-[#6E6E73] hover:text-[#1D1D1F]'
-                    }`}
-                  >
-                    {active && (
-                      <motion.span
-                        layoutId="m0-gov-tab-pill"
-                        transition={APPLE_SPRING}
-                        className="absolute inset-0 rounded-full bg-white shadow-[0_1px_4px_rgba(0,0,0,0.08)]"
-                      />
-                    )}
-                    <span className="relative z-10 flex items-center gap-1.5">
-                      {tab === 'coverage' && <SolidBookIcon className="w-3.5 h-3.5" />}
-                      {tab === 'workloads' && <SolidUsersIcon className="w-3.5 h-3.5" />}
-                      {tab === 'needs' && <SolidClipboardIcon className="w-3.5 h-3.5" />}
-                      <span>{label}</span>
-                    </span>
-                  </button>
-                );
-              })}
+            <div className="inline-flex items-center gap-2 rounded-full bg-white border border-black/[0.06] px-4 py-1.5 text-xs font-bold text-[#1D1D1F] shadow-[0_1px_4px_rgba(0,0,0,0.03)]">
+              <SolidBookIcon className="w-3.5 h-3.5 text-[#00752E]" />
+              <span>{t.modulesWishTitle}</span>
+              <span className="rounded-full bg-[#F5F5F7] px-2 py-0.5 text-[11px] font-mono text-[#6E6E73]">
+                {moduleWishSummary.length}
+              </span>
             </div>
 
-            {/* Compact Context Actions */}
-            {isN1 && activeTab === 'coverage' && (
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  disabled={busyKey === 'close-campaign' || campaign?.statut !== 'OUVERTE'}
-                  onClick={() =>
-                    runAction('close-campaign', async () => {
-                      await apiRequest('/wishes/campaign/close', { method: 'POST', body: JSON.stringify({}) });
-                      return t.campaignClosedMsg;
-                    })
-                  }
-                  className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-[#DC220B] hover:bg-[#B91C08] text-white text-xs font-bold disabled:opacity-40 disabled:cursor-not-allowed transition active:scale-[0.98]"
-                >
-                  <SolidLockIcon className="w-3.5 h-3.5" />
-                  <span>{t.endCampaignBtn}</span>
-                </button>
-              </div>
-            )}
-
-            {isN1 && activeTab === 'needs' && (
-              <div className="flex flex-wrap items-center gap-2">
-                {stats && stats.pendingCount > 0 && (
-                  <button
-                    type="button"
-                    disabled={busyKey === 'remind'}
-                    onClick={() =>
-                      runAction('remind', async () => {
-                        const res = await apiRequest<{ remindedCount: number }>('/wishes/campaign/remind', {
-                          method: 'POST',
-                          body: JSON.stringify({}),
-                        });
-                        return `${t.remindedMsg} (${res.remindedCount})`;
-                      })
-                    }
-                    className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-bold transition active:scale-[0.98]"
-                  >
-                    <SolidBellIcon className="w-3.5 h-3.5" />
-                    <span>{t.remindBtn}</span>
-                    <span className="rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] tabular-nums">
-                      {stats.pendingCount}
-                    </span>
-                  </button>
-                )}
-                {campaign?.ouverte && (
-                  <button
-                    type="button"
-                    disabled={busyKey === 'close-campaign'}
-                    onClick={() =>
-                      runAction('close-campaign', async () => {
-                        await apiRequest('/wishes/campaign/close', { method: 'POST', body: JSON.stringify({}) });
-                        return t.campaignClosedMsg;
-                      })
-                    }
-                    className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-[#F5F5F7] hover:bg-[#EAEAEF] text-[#1D1D1F] text-xs font-bold transition active:scale-[0.98]"
-                  >
-                    <SolidLockIcon className="w-3.5 h-3.5" />
-                    <span>{t.closeCampaignBtn}</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  disabled={busyKey === 'save-needs'}
-                  onClick={() =>
-                    runAction('save-needs', async () => {
-                      const res = await apiRequest<{ notifiedCount: number }>('/wishes/campaign', {
-                        method: 'POST',
-                        body: JSON.stringify({ statut: 'OUVERTE', besoins: besoinsDraft }),
-                      });
-                      return `${t.needsSavedMsg} (${res.notifiedCount} ${t.notifiedUnit})`;
-                    })
-                  }
-                  className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-[#00752E] hover:bg-[#006125] text-white text-xs font-bold disabled:opacity-50 transition active:scale-[0.98]"
-                >
-                  <SolidCheckCircleIcon className="w-3.5 h-3.5" />
-                  <span>{t.saveNeedsBtn}</span>
-                </button>
-              </div>
+            {isN1 && (
+              <button
+                type="button"
+                disabled={busyKey === 'close-campaign' || campaign?.statut !== 'OUVERTE'}
+                onClick={() =>
+                  runAction('close-campaign', async () => {
+                    await apiRequest('/wishes/campaign/close', { method: 'POST', body: JSON.stringify({}) });
+                    return t.campaignClosedMsg;
+                  })
+                }
+                className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-[#DC220B] hover:bg-[#B91C08] text-white text-xs font-bold disabled:opacity-40 disabled:cursor-not-allowed transition active:scale-[0.98]"
+              >
+                <SolidLockIcon className="w-3.5 h-3.5" />
+                <span>{t.endCampaignBtn}</span>
+              </button>
             )}
           </div>
 
-          {/* ─── TAB 1: COVERAGE ─────────────────────────────────────────── */}
-          {activeTab === 'coverage' && (
-            <div className="space-y-3">
-              {/* Filter & Stat Chips */}
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCoverageFilter('all');
-                      setShowWishes(false);
-                    }}
-                    className={`h-8 px-3 rounded-full text-xs font-bold transition ${
-                      !showWishes && coverageFilter === 'all'
-                        ? 'bg-[#1D1D1F] text-white'
-                        : 'bg-white border border-black/[0.06] text-[#6E6E73] hover:text-[#1D1D1F]'
-                    }`}
-                  >
-                    {t.filterAll} · {stats ? `${stats.totalCovered}/${stats.totalNeeded}` : filteredCoverage.length}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCoverageFilter('missing');
-                      setShowWishes(false);
-                    }}
-                    className={`h-8 px-3 rounded-full text-xs font-bold transition tabular-nums ${
-                      !showWishes && coverageFilter === 'missing'
-                        ? 'bg-rose-600 text-white'
-                        : 'bg-white border border-black/[0.06] text-rose-700 hover:bg-rose-50'
-                    }`}
-                  >
-                    {t.filterMissing} · {stats?.uncoveredCount ?? 0}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCoverageFilter('excess');
-                      setShowWishes(false);
-                    }}
-                    className={`h-8 px-3 rounded-full text-xs font-bold transition tabular-nums ${
-                      !showWishes && coverageFilter === 'excess'
-                        ? 'bg-amber-600 text-white'
-                        : 'bg-white border border-black/[0.06] text-amber-800 hover:bg-amber-50'
-                    }`}
-                  >
-                    {t.filterExcess} · {stats?.overcoveredCount ?? 0}
-                  </button>
-                </div>
-
-                {/* Wishes Peek Toggle */}
-                <button
-                  type="button"
-                  onClick={() => setShowWishes((v) => !v)}
-                  className={`inline-flex items-center gap-1.5 h-8 px-3.5 rounded-full text-xs font-bold transition tabular-nums ${
-                    showWishes
-                      ? 'bg-[#00752E] text-white'
-                      : 'bg-white border border-black/[0.06] text-[#1D1D1F] hover:bg-[#F5F5F7]'
-                  }`}
-                >
-                  <SolidTeacherCapIcon className="w-3.5 h-3.5" />
-                  <span>{t.wishesToggle}</span>
-                  <span className="opacity-75">({data?.wishes.length ?? 0})</span>
-                </button>
+          {/* 1. Module Wish Counts (one card per module, no CM/TD/TP split) */}
+          <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+            {moduleWishSummary.length === 0 ? (
+              <div className="sm:col-span-2 lg:col-span-3 rounded-3xl bg-white border border-black/[0.06] p-8 text-center text-xs font-semibold text-[#86868B]">
+                {t.emptyList}
               </div>
+            ) : (
+              moduleWishSummary.map((mod) => (
+                <div
+                  key={mod.id}
+                  className="rounded-2xl bg-white border border-black/[0.06] px-3.5 py-3 shadow-[0_1px_4px_rgba(0,0,0,0.02)] flex items-center justify-between gap-2.5"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="rounded-lg bg-[#1D1D1F] text-white px-2 py-0.5 text-[11px] font-bold font-mono shrink-0">
+                      {mod.code}
+                    </span>
+                    <span className="text-xs font-bold text-[#1D1D1F] truncate">
+                      {mod.name}
+                    </span>
+                  </div>
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold tabular-nums shrink-0 ${
+                      mod.teacherCount > 0
+                        ? 'bg-emerald-50 text-[#00752E]'
+                        : 'bg-[#F5F5F7] text-[#6E6E73]'
+                    }`}
+                  >
+                    {mod.teacherCount} {t.teacherUnit}
+                  </span>
+                </div>
+              ))
+            )}
+          </div>
 
-              {/* Submitted Wishes List (when toggled) */}
-              {showWishes ? (
-                <div className="grid gap-2.5 sm:grid-cols-2">
-                  {(data?.wishes.length ?? 0) === 0 ? (
-                    <div className="sm:col-span-2 rounded-3xl bg-white border border-black/[0.06] p-8 text-center text-xs font-semibold text-[#86868B]">
-                      {t.emptyList}
-                    </div>
-                  ) : (
-                    data?.wishes.map((w) => (
-                      <div
-                        key={w.id}
-                        className="rounded-2xl bg-white border border-black/[0.06] p-3.5 shadow-[0_1px_4px_rgba(0,0,0,0.02)] space-y-2.5"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span className="w-7 h-7 rounded-full bg-[#00752E]/10 text-[#00752E] flex items-center justify-center shrink-0">
-                              <SolidTeacherCapIcon className="w-3.5 h-3.5" />
-                            </span>
-                            <span className="text-xs font-bold text-[#1D1D1F] truncate">
-                              {w.enseignant_nom}
-                            </span>
-                          </div>
-                          <span className="rounded-full bg-[#F5F5F7] px-2 py-0.5 text-[10px] font-bold text-[#6E6E73]">
-                            {w.enseignant_grade}
-                          </span>
-                        </div>
-                        <div className="flex flex-wrap gap-1.5">
-                          {w.choix.map((c) => (
-                            <span
-                              key={`${w.id}-${c.rang}-${c.module_code}`}
-                              className="inline-flex items-center gap-1 rounded-full bg-[#F5F5F7] px-2.5 py-1 text-[11px] font-semibold text-[#1D1D1F]"
-                            >
-                              <span className="font-extrabold text-[#00752E]">#{c.rang}</span>
-                              <span>{c.module_code}</span>
-                              <span className="text-[#86868B]">
-                                {(c.types && c.types.length > 0 ? c.types : [c.type]).join(' · ')}
-                              </span>
-                            </span>
-                          ))}
-                        </div>
-                        {w.remarque && (
-                          <p className="text-[11px] text-[#6E6E73] truncate">{w.remarque}</p>
-                        )}
-                      </div>
-                    ))
-                  )}
+          {/* 2. Teachers' Submitted Wishes */}
+          <div className="space-y-2.5 pt-1">
+            <div className="inline-flex items-center gap-2 rounded-full bg-white border border-black/[0.06] px-4 py-1.5 text-xs font-bold text-[#1D1D1F] shadow-[0_1px_4px_rgba(0,0,0,0.03)]">
+              <SolidTeacherCapIcon className="w-3.5 h-3.5 text-[#00752E]" />
+              <span>{t.wishesToggle}</span>
+              <span className="rounded-full bg-[#F5F5F7] px-2 py-0.5 text-[11px] font-mono text-[#6E6E73]">
+                {data?.wishes.length ?? 0}
+              </span>
+            </div>
+
+            <div className="grid gap-2.5 sm:grid-cols-2">
+              {(data?.wishes.length ?? 0) === 0 ? (
+                <div className="sm:col-span-2 rounded-3xl bg-white border border-black/[0.06] p-8 text-center text-xs font-semibold text-[#86868B]">
+                  {t.emptyList}
                 </div>
               ) : (
-                /* Module Coverage Cards */
-                <div className="space-y-2.5">
-                  {filteredCoverage.length === 0 ? (
-                    <div className="rounded-3xl bg-white border border-black/[0.06] p-8 text-center text-xs font-semibold text-[#86868B]">
-                      {t.emptyList}
-                    </div>
-                  ) : (
-                    filteredCoverage.map((row) => {
-                      const badgeTone =
-                        row.status === 'COUVERT'
-                          ? 'bg-emerald-50 text-[#00752E]'
-                          : row.status === 'NON_COUVERT'
-                            ? 'bg-rose-50 text-rose-700'
-                            : 'bg-amber-50 text-amber-800';
-                      const statusText =
-                        row.status === 'COUVERT'
-                          ? t.coveredLabel
-                          : row.status === 'NON_COUVERT'
-                            ? `${t.missingLabel} ${row.missing}`
-                            : `${t.excessLabel} +${row.excess}`;
-                      return (
-                        <div
-                          key={`${row.module_id}-${row.type}`}
-                          className="rounded-2xl bg-white border border-black/[0.06] p-3.5 shadow-[0_1px_4px_rgba(0,0,0,0.02)] space-y-2.5"
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex items-center gap-2 min-w-0">
-                              <span className="rounded-lg bg-[#1D1D1F] text-white px-2 py-0.5 text-[11px] font-bold font-mono">
-                                {row.module_code}
-                              </span>
-                              <span className="rounded-lg bg-[#F5F5F7] px-2 py-0.5 text-[11px] font-bold text-[#1D1D1F]">
-                                {row.type}
-                              </span>
-                              <span className="text-xs font-semibold text-[#6E6E73] truncate">
-                                {row.module_nom}
-                              </span>
-                            </div>
-
-                            <div className="flex items-center gap-2">
-                              <span className="text-xs font-extrabold tabular-nums text-[#1D1D1F] font-mono">
-                                {row.assigned}/{row.needed}
-                              </span>
-                              <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${badgeTone}`}>
-                                {statusText}
-                              </span>
-                              {isN1 && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setAssignModal({
-                                      module_id: row.module_id,
-                                      module_code: row.module_code,
-                                      type: row.type,
-                                      cible_label: `${row.type} G${row.assigned_targets.length + 1}`,
-                                      enseignant_id:
-                                        allPermanents[0]?.id ?? allVacataires[0]?.id ?? '',
-                                      motif: '',
-                                    })
-                                  }
-                                  className="w-7 h-7 rounded-full bg-[#00752E] hover:bg-[#006125] text-white flex items-center justify-center transition active:scale-95"
-                                >
-                                  <SolidPlusIcon className="w-3.5 h-3.5" />
-                                </button>
-                              )}
-                            </div>
-                          </div>
-
-                          {/* Assigned Teachers Chips */}
-                          {row.assigned_targets.length > 0 && (
-                            <div className="flex flex-wrap gap-1.5">
-                              {row.assigned_targets.map((tgt) => (
-                                <span
-                                  key={tgt.affectation_id}
-                                  className="inline-flex items-center gap-1.5 rounded-full bg-[#F5F5F7] ps-2.5 pe-2 py-1 text-[11px] font-semibold text-[#1D1D1F]"
-                                >
-                                  <SolidTeacherCapIcon
-                                    className={`w-3.5 h-3.5 ${
-                                      tgt.statut_enseignant === 'VACATAIRE'
-                                        ? 'text-amber-600'
-                                        : 'text-[#00752E]'
-                                    }`}
-                                  />
-                                  <span>{tgt.enseignant_nom}</span>
-                                  <span className="rounded-full bg-white px-1.5 py-0.5 text-[10px] font-bold text-[#6E6E73]">
-                                    {tgt.cible_label}
-                                  </span>
-                                  {tgt.rang_voeu && (
-                                    <span className="rounded-full bg-[#00752E]/10 text-[#00752E] px-1.5 py-0.5 text-[10px] font-extrabold">
-                                      #{tgt.rang_voeu}
-                                    </span>
-                                  )}
-                                  {tgt.statut_enseignant === 'VACATAIRE' && (
-                                    <span className="rounded-full bg-amber-500/15 text-amber-800 px-1.5 py-0.5 text-[10px] font-bold">
-                                      {t.vacataireTag}
-                                    </span>
-                                  )}
-                                  {isN1 && (
-                                    <button
-                                      type="button"
-                                      aria-label={t.removeTitle}
-                                      onClick={() => {
-                                        const motif =
-                                          campaign?.statut === 'VALIDEE'
-                                            ? window.prompt(t.reasonPrompt) ?? ''
-                                            : '';
-                                        runAction(`rm-${tgt.affectation_id}`, async () => {
-                                          await apiRequest(
-                                            `/wishes/allocations/${tgt.affectation_id}`,
-                                            { method: 'DELETE', body: JSON.stringify({ motif }) },
-                                          );
-                                          return t.removedMsg;
-                                        });
-                                      }}
-                                      className="text-[#86868B] hover:text-rose-600 transition"
-                                    >
-                                      <SolidXCircleIcon className="w-3.5 h-3.5" />
-                                    </button>
-                                  )}
-                                </span>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* ─── TAB 2: WORKLOADS ────────────────────────────────────────── */}
-          {activeTab === 'workloads' && (
-            <div className="space-y-3">
-              {/* Compact Counters */}
-              {stats && (
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="rounded-full bg-emerald-50 text-[#00752E] px-3 py-1 text-xs font-bold tabular-nums">
-                    {t.conformeLabel} · {Math.max(0, (data?.workloads.length ?? 0) - stats.sousChargeCount - stats.surchargeCount)}
-                  </span>
-                  <span className="rounded-full bg-amber-50 text-amber-800 px-3 py-1 text-xs font-bold tabular-nums">
-                    {t.sousChargeLabel} · {stats.sousChargeCount}
-                  </span>
-                  <span className="rounded-full bg-rose-50 text-rose-700 px-3 py-1 text-xs font-bold tabular-nums">
-                    {t.surchargeLabel} · {stats.surchargeCount}
-                  </span>
-                </div>
-              )}
-
-              <div className="grid gap-2.5 sm:grid-cols-2">
-                {(data?.workloads.length ?? 0) === 0 ? (
-                  <div className="sm:col-span-2 rounded-3xl bg-white border border-black/[0.06] p-8 text-center text-xs font-semibold text-[#86868B]">
-                    {t.emptyList}
-                  </div>
-                ) : (
-                  data?.workloads.map((w) => {
-                    const pct = Math.min(
-                      100,
-                      Math.round((w.volume_hebdo_h / Math.max(1, w.charge_reference_h)) * 100),
-                    );
-                    const barColor =
-                      w.statut_charge === 'CONFORME'
-                        ? 'bg-[#00752E]'
-                        : w.statut_charge === 'SOUS_CHARGE'
-                          ? 'bg-amber-500'
-                          : 'bg-rose-500';
-                    const isOpen = expandedTeacherId === w.enseignant_id;
-                    return (
-                      <div
-                        key={w.enseignant_id}
-                        onClick={() => setExpandedTeacherId(isOpen ? null : w.enseignant_id)}
-                        className="cursor-pointer rounded-2xl bg-white border border-black/[0.06] p-3.5 shadow-[0_1px_4px_rgba(0,0,0,0.02)] hover:border-black/[0.12] transition space-y-2.5"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span
-                              className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${
-                                w.statut_enseignant === 'VACATAIRE'
-                                  ? 'bg-amber-50 text-amber-700'
-                                  : 'bg-[#00752E]/10 text-[#00752E]'
-                              }`}
-                            >
-                              <SolidTeacherCapIcon className="w-4 h-4" />
-                            </span>
-                            <div className="min-w-0">
-                              <p className="text-xs font-bold text-[#1D1D1F] truncate">
-                                {w.enseignant_nom}
-                              </p>
-                              <p className="text-[10px] font-semibold text-[#86868B]">
-                                {w.statut_enseignant === 'VACATAIRE' ? t.vacataireTag : t.permanentTag} · {w.grade}
-                              </p>
-                            </div>
-                          </div>
-
-                          <span className="text-xs font-extrabold tabular-nums font-mono text-[#1D1D1F] shrink-0">
-                            {w.volume_hebdo_h}h / {w.charge_reference_h}h
-                          </span>
-                        </div>
-
-                        <div className="h-1.5 rounded-full bg-[#F5F5F7] overflow-hidden">
-                          <div className={`h-full rounded-full transition-all ${barColor}`} style={{ width: `${pct}%` }} />
-                        </div>
-
-                        <AnimatePresence initial={false}>
-                          {isOpen && (
-                            <motion.div
-                              initial={{ opacity: 0, height: 0 }}
-                              animate={{ opacity: 1, height: 'auto' }}
-                              exit={{ opacity: 0, height: 0 }}
-                              className="overflow-hidden pt-1 flex flex-wrap items-center gap-1.5"
-                            >
-                              <span className="rounded-full bg-[#F5F5F7] px-2.5 py-0.5 text-[10px] font-bold text-[#6E6E73]">
-                                CM {w.nb_cm}
-                              </span>
-                              <span className="rounded-full bg-[#F5F5F7] px-2.5 py-0.5 text-[10px] font-bold text-[#6E6E73]">
-                                TD {w.nb_td}
-                              </span>
-                              <span className="rounded-full bg-[#F5F5F7] px-2.5 py-0.5 text-[10px] font-bold text-[#6E6E73]">
-                                TP {w.nb_tp}
-                              </span>
-                              {w.modules_affectes.map((code) => (
-                                <span
-                                  key={`${w.enseignant_id}-${code}`}
-                                  className="rounded-full bg-[#00752E]/10 text-[#00752E] px-2 py-0.5 text-[10px] font-bold font-mono"
-                                >
-                                  {code}
-                                </span>
-                              ))}
-                            </motion.div>
-                          )}
-                        </AnimatePresence>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* ─── TAB 3: NEEDS STEPPERS (N1 ONLY) ─────────────────────────── */}
-          {isN1 && activeTab === 'needs' && (
-            <div className="space-y-3">
-              {/* Collapsible Pending Teachers Pill */}
-              {stats && stats.retardataires.length > 0 && (
-                <div className="rounded-2xl bg-amber-50/70 border border-amber-200/70 p-3 space-y-2">
-                  <button
-                    type="button"
-                    onClick={() => setShowPendingList((v) => !v)}
-                    className="w-full flex items-center justify-between text-xs font-bold text-amber-900"
+                data?.wishes.map((w) => (
+                  <div
+                    key={w.id}
+                    className="rounded-2xl bg-white border border-black/[0.06] p-3.5 shadow-[0_1px_4px_rgba(0,0,0,0.02)] space-y-2.5"
                   >
-                    <span className="inline-flex items-center gap-2">
-                      <SolidBellIcon className="w-4 h-4 text-amber-600" />
-                      <span>
-                        {t.pendingTeachers} ({stats.retardataires.length})
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="w-7 h-7 rounded-full bg-[#00752E]/10 text-[#00752E] flex items-center justify-center shrink-0">
+                          <SolidTeacherCapIcon className="w-3.5 h-3.5" />
+                        </span>
+                        <span className="text-xs font-bold text-[#1D1D1F] truncate">
+                          {w.enseignant_nom}
+                        </span>
+                      </div>
+                      <span className="rounded-full bg-[#F5F5F7] px-2 py-0.5 text-[10px] font-bold text-[#6E6E73]">
+                        {w.enseignant_grade}
                       </span>
-                    </span>
-                    <SolidChevronDownIcon
-                      className={`w-4 h-4 transition-transform ${showPendingList ? 'rotate-180' : ''}`}
-                    />
-                  </button>
-                  {showPendingList && (
-                    <div className="flex flex-wrap gap-1.5 pt-1">
-                      {stats.retardataires.map((r) => (
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {w.choix.map((c) => (
                         <span
-                          key={r.id}
-                          className="rounded-full bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-900 border border-amber-200/70"
+                          key={`${w.id}-${c.rang}-${c.module_code}`}
+                          className="inline-flex items-center gap-1 rounded-full bg-[#F5F5F7] px-2.5 py-1 text-[11px] font-semibold text-[#1D1D1F]"
                         >
-                          {r.nom_complet}
+                          <span className="font-extrabold text-[#00752E]">#{c.rang}</span>
+                          <span>{c.module_code}</span>
+                          <span className="text-[#86868B]">
+                            {(c.types && c.types.length > 0 ? c.types : [c.type]).join(' · ')}
+                          </span>
                         </span>
                       ))}
                     </div>
-                  )}
-                </div>
+                    {w.remarque && (
+                      <p className="text-[11px] text-[#6E6E73] truncate">{w.remarque}</p>
+                    )}
+                  </div>
+                ))
               )}
-
-              {/* Module Stepper Cards */}
-              <div className="space-y-2">
-                {modules.map((mod) => {
-                  const row = besoinsDraft.find((b) => b.module_id === mod.id) ?? {
-                    module_id: mod.id,
-                    cm_sections: 1,
-                    td_groupes: 2,
-                    tp_groupes: 2,
-                  };
-                  const steppers: Array<{
-                    label: string;
-                    field: 'cm_sections' | 'td_groupes' | 'tp_groupes';
-                    val: number;
-                  }> = [
-                    { label: 'CM', field: 'cm_sections', val: row.cm_sections },
-                    { label: 'TD', field: 'td_groupes', val: row.td_groupes },
-                    { label: 'TP', field: 'tp_groupes', val: row.tp_groupes },
-                  ];
-                  return (
-                    <div
-                      key={mod.id}
-                      className="rounded-2xl bg-white border border-black/[0.06] p-3.5 shadow-[0_1px_4px_rgba(0,0,0,0.02)] flex flex-wrap items-center justify-between gap-3"
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="rounded-lg bg-[#1D1D1F] text-white px-2 py-0.5 text-[11px] font-bold font-mono shrink-0">
-                          {mod.code}
-                        </span>
-                        <span className="text-xs font-bold text-[#1D1D1F] truncate">
-                          {mod.intitule ?? mod.nom}
-                        </span>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2">
-                        {steppers.map((sp) => (
-                          <div
-                            key={sp.field}
-                            className="inline-flex items-center gap-1 rounded-full bg-[#F5F5F7] p-1"
-                          >
-                            <span className="px-2 text-[10px] font-extrabold text-[#6E6E73]">
-                              {sp.label}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => stepNeed(mod.id, sp.field, -1)}
-                              className="w-6 h-6 rounded-full bg-white text-[#1D1D1F] shadow-xs flex items-center justify-center hover:bg-[#EAEAEF] active:scale-90 transition"
-                            >
-                              <SolidMinusIcon className="w-3 h-3" />
-                            </button>
-                            <span className="w-6 text-center text-xs font-extrabold tabular-nums text-[#1D1D1F]">
-                              {sp.val}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => stepNeed(mod.id, sp.field, 1)}
-                              className="w-6 h-6 rounded-full bg-white text-[#1D1D1F] shadow-xs flex items-center justify-center hover:bg-[#EAEAEF] active:scale-90 transition"
-                            >
-                              <SolidPlusIcon className="w-3 h-3" />
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
             </div>
-          )}
+          </div>
         </div>
       )}
 
