@@ -260,7 +260,7 @@ interface SummaryResponse {
 type RoleKind = 'TEACHER' | 'STUDENT' | 'CHEF' | 'GOVERNANCE';
 type JustifFilter = 'ALL' | 'EN_ATTENTE' | 'ACCEPTE' | 'REFUSE';
 type StudentTab = 'scan' | 'stats' | 'justifs';
-type ChefTab = 'justifs' | 'thresholds' | 'roster';
+type ChefTab = 'justifs' | 'thresholds';
 type RosterFilter = 'ALL' | 'PENDING' | 'PRESENT' | 'ABSENT';
 
 interface LocalizedCopy {
@@ -349,7 +349,6 @@ interface LocalizedCopy {
   // Chef & Governance
   chefTabJustifs: string;
   chefTabThresholds: string;
-  chefTabRoster: string;
   chefQueueTitle: string;
   chefQueueDesc: string;
   filterPending: string;
@@ -484,7 +483,6 @@ const COPY: Record<Lang, LocalizedCopy> = {
     timelineTitle: 'مسار معالجة المبرر',
     chefTabJustifs: 'طابور المبررات',
     chefTabThresholds: 'الإحالات والتقارير',
-    chefTabRoster: 'نداء الفوج',
     chefQueueTitle: 'مراجعة مبررات الغياب',
     chefQueueDesc: 'تنزيل الوثائق عبر روابط موقّعة (60 ثانية) واتخاذ قرار القبول أو الرفض.',
     filterPending: 'قيد المراجعة',
@@ -617,7 +615,6 @@ const COPY: Record<Lang, LocalizedCopy> = {
     timelineTitle: 'Chronologie de validation',
     chefTabJustifs: 'Justificatifs',
     chefTabThresholds: 'Signalements & Rapports',
-    chefTabRoster: 'Feuille d’appel',
     chefQueueTitle: 'Validation des justificatifs',
     chefQueueDesc: 'Téléchargement sécurisé (60s) et décision motivée.',
     filterPending: 'En attente',
@@ -750,7 +747,6 @@ const COPY: Record<Lang, LocalizedCopy> = {
     timelineTitle: 'Review Timeline',
     chefTabJustifs: 'Justifications',
     chefTabThresholds: 'Referrals & Reports',
-    chefTabRoster: 'Group Roll Call',
     chefQueueTitle: 'Justification Review Queue',
     chefQueueDesc: 'Secure 60s download and reasoned approval/rejection.',
     filterPending: 'Pending',
@@ -1191,7 +1187,7 @@ export function M2AttendancePanel({
     };
   }, [loadAllData, userId, userRole]);
 
-  // Published seances available for Teacher or Chef roll call
+  // Published seances available for Teacher roll call
   const teacherSeances = useMemo(() => {
     const published = seances.filter(
       (s) => s.statut === 'PUBLIEE' || s.statut === 'RATTRAPAGE'
@@ -1232,7 +1228,7 @@ export function M2AttendancePanel({
 
   const loadRoster = useCallback(
     async (seanceId: string, occId?: string, showSpinner = true) => {
-      if (!seanceId || (roleKind !== 'TEACHER' && roleKind !== 'CHEF')) return;
+      if (!seanceId || roleKind !== 'TEACHER') return;
       if (showSpinner) {
         setRosterLoading(true);
       }
@@ -1252,7 +1248,7 @@ export function M2AttendancePanel({
   );
 
   useEffect(() => {
-    if ((roleKind !== 'TEACHER' && roleKind !== 'CHEF') || !activeSeanceId) return;
+    if (roleKind !== 'TEACHER' || !activeSeanceId) return;
     let cancelled = false;
     async function fetchRoster() {
       try {
@@ -3015,7 +3011,6 @@ export function M2AttendancePanel({
                 [
                   { id: 'justifs', label: copy.chefTabJustifs },
                   { id: 'thresholds', label: copy.chefTabThresholds },
-                  { id: 'roster', label: copy.chefTabRoster },
                 ] as const
               ).map((tab) => (
                 <button
@@ -3282,42 +3277,6 @@ export function M2AttendancePanel({
 
               {/* Flagged Students Exceeding Threshold */}
               <FlaggedStudentsCard studentStats={summaryData.studentStats} copy={copy} />
-            </div>
-          )}
-
-          {chefTab === 'roster' && (
-            <div className="space-y-4">
-              <div className="rounded-3xl border border-[#E5E5EA] bg-[#FFFFFF] p-4">
-                <label className="mb-1 block text-[11px] font-semibold text-[#6E6E73]">
-                  {copy.selectSeanceLabel}
-                </label>
-                <select
-                  value={activeSeanceId}
-                  onChange={(e) => {
-                    setSelectedSeanceId(e.target.value);
-                    setSelectedOccId('');
-                  }}
-                  className="w-full rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7] px-3.5 py-2.5 text-xs font-medium text-[#1D1D1F]"
-                >
-                  {teacherSeances.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {formatSeanceLabel(s, copy)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <RosterSection
-                roster={roster}
-                rosterLoading={rosterLoading}
-                filteredStudents={filteredRosterStudents}
-                rosterSearch={rosterSearch}
-                onSearchChange={setRosterSearch}
-                rosterFilter={rosterFilter}
-                onFilterChange={setRosterFilter}
-                rowBusyId={rowBusyId}
-                onStatusChange={handleRowStatusChange}
-                copy={copy}
-              />
             </div>
           )}
         </div>
