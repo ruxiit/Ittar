@@ -43,7 +43,7 @@ export function Hero() {
     <MotionConfig reducedMotion="user">
       <section
         id="hero"
-        className="relative flex min-h-[540px] items-end overflow-hidden border-b border-[#E5E5EA]/70 bg-[#0B1912] pt-44 pb-16 sm:min-h-[620px] sm:pt-56 sm:pb-20 lg:min-h-[680px] lg:pt-64 lg:pb-24"
+        className="relative flex items-start overflow-hidden border-b border-[#E5E5EA]/70 bg-[#0B1912] pt-24 pb-14 sm:pt-28 sm:pb-16 lg:pt-28 lg:pb-20"
       >
         {/* University Campus Entrance Background Image (UBMA Annaba) */}
         <div
@@ -56,11 +56,10 @@ export function Hero() {
             fill
             priority
             sizes="100vw"
-            className="object-cover object-[center_24%]"
+            className="object-cover object-[center_26%]"
           />
-          {/* Leave upper arch sign crisp and readable; smooth contrast scrim below for headline & CTAs */}
-          <div className="absolute inset-0 bg-gradient-to-t from-[#09140E]/92 via-[#09140E]/58 via-45% to-[#09140E]/15" />
-          <div className="absolute inset-0 bg-gradient-to-b from-black/15 via-transparent to-transparent" />
+          {/* Balanced scrim so headline right below navbar and CTAs remain crisp */}
+          <div className="absolute inset-0 bg-gradient-to-b from-[#09140E]/55 via-[#09140E]/45 to-[#09140E]/85" />
         </div>
 
         <div className="relative z-10 mx-auto w-full max-w-5xl px-4 text-center sm:px-6">
