@@ -29,6 +29,8 @@ if (process.env.ITTAR_TEST_MODE !== '1') {
  * Docker image and docker-compose mapping keep working as before.
  */
 const port = Number(process.env.PORT ?? 5000);
+const resendApiKey =
+  process.env.RESEND_API_KEY ?? 're_2ajqeRSK_4dJqaRnFtVGQD2dfqeTd7VD5';
 
 const config: AppConfig = {
   app: {
@@ -72,12 +74,13 @@ const config: AppConfig = {
     enabled: process.env.EMAIL_NOTIFICATIONS_ENABLED !== 'false',
     from:
       process.env.EMAIL_FROM ??
-      (process.env.RESEND_API_KEY
+      (resendApiKey
         ? 'Ittar UBMA <onboarding@resend.dev>'
         : 'Ittar · UBMA <no-reply@ittar.ubma.dz>'),
-    overrideTo: process.env.EMAIL_OVERRIDE_TO ?? '',
+    overrideTo:
+      process.env.EMAIL_OVERRIDE_TO ?? 'sidahmedlokmanguelati@gmail.com',
     appUrl: process.env.FRONTEND_URL ?? 'https://ittar-phi.vercel.app',
-    resendApiKey: process.env.RESEND_API_KEY ?? '',
+    resendApiKey,
     webhookUrl: process.env.EMAIL_WEBHOOK_URL ?? '',
     webhookSecret: process.env.EMAIL_WEBHOOK_SECRET ?? '',
     smtp: {
