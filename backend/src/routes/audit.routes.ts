@@ -253,9 +253,11 @@ notificationsRouter.get(
     if (!userId) {
       return res.status(401).json({ error: 'Authentification requise' });
     }
+    const effectiveEmail = config.email.overrideTo.trim() || req.user?.email || null;
     return res.json({
       preference: getUserEmailPreference(userId),
       email: req.user?.email ?? null,
+      effectiveEmail,
       provider: getActiveEmailProviderName(),
       emailNotificationsEnabled: config.email.enabled,
     });
@@ -352,14 +354,15 @@ notificationsRouter.post(
     if (!userId) {
       return res.status(401).json({ error: 'Authentification requise' });
     }
-    const recipientEmail = req.user?.email?.trim();
+    const body = (req.body ?? {}) as { to?: unknown; titre?: unknown; message?: unknown };
+    const customTo = typeof body.to === 'string' && body.to.includes('@') ? body.to.trim() : '';
+    const recipientEmail = customTo || req.user?.email?.trim() || '';
     if (!recipientEmail || !recipientEmail.includes('@')) {
       return res.status(400).json({
         error: "Aucune adresse e-mail valide n'est associée à votre compte",
       });
     }
 
-    const body = (req.body ?? {}) as { titre?: unknown; message?: unknown };
     const titre =
       typeof body.titre === 'string' && body.titre.trim()
         ? body.titre.trim()

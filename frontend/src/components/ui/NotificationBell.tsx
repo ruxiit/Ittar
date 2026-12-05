@@ -172,7 +172,9 @@ export function NotificationBell({
   const [sendingId, setSendingId] = useState<string | null>(null);
   const [sentNotifIds, setSentNotifIds] = useState<Record<string, boolean>>({});
   const [testBusy, setTestBusy] = useState(false);
-  const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
+  const [feedbackMsg, setFeedbackMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(
+    null
+  );
   const containerRef = useRef<HTMLDivElement>(null);
 
   const loadEmailPreferencesAndLogs = useCallback(async () => {
@@ -181,6 +183,7 @@ export function NotificationBell({
         apiRequest<{
           preference: EmailPreferenceState;
           email?: string | null;
+          effectiveEmail?: string | null;
         }>('/notifications/preferences', { skipCache: true }),
         apiRequest<{ emails: SentEmailItem[] }>('/notifications/emails?limit=20', {
           skipCache: true,
@@ -189,7 +192,7 @@ export function NotificationBell({
       if (prefRes?.preference) {
         setEmailPref(prefRes.preference);
       }
-      setUserEmail(prefRes?.email ?? null);
+      setUserEmail(prefRes?.effectiveEmail ?? prefRes?.email ?? null);
       setSentEmails(Array.isArray(emailsRes?.emails) ? emailsRes.emails : []);
     } catch {
       // keep silent if offline
@@ -307,10 +310,19 @@ export function NotificationBell({
         `/notifications/${encodeURIComponent(notifId)}/send-email`,
         { method: 'POST' }
       );
-      if (res?.sent) {
-        setSentNotifIds((prev) => ({ ...prev, [notifId]: true }));
-        if (res.emailLog) {
-          setSentEmails((prev) => [res.emailLog!, ...prev].slice(0, 20));
+      if (res?.emailLog) {
+        setSentEmails((prev) => [res.emailLog!, ...prev].slice(0, 20));
+        if (res.emailLog.status === 'FAILED') {
+          setFeedbackMsg({
+            type: 'error',
+            text: res.emailLog.error || t.statusFailed,
+          });
+        } else {
+          setSentNotifIds((prev) => ({ ...prev, [notifId]: true }));
+          setFeedbackMsg({
+            type: 'success',
+            text: `${t.emailSent} → ${res.emailLog.recipient_email}`,
+          });
         }
       }
     } catch {
@@ -330,7 +342,17 @@ export function NotificationBell({
       );
       if (res?.emailLog) {
         setSentEmails((prev) => [res.emailLog!, ...prev].slice(0, 20));
-        setFeedbackMsg(`${t.emailSent} → ${res.emailLog.recipient_email}`);
+        if (res.emailLog.status === 'FAILED') {
+          setFeedbackMsg({
+            type: 'error',
+            text: res.emailLog.error || t.statusFailed,
+          });
+        } else {
+          setFeedbackMsg({
+            type: 'success',
+            text: `${t.emailSent} → ${res.emailLog.recipient_email}`,
+          });
+        }
       }
     } catch {
       // ignore
@@ -454,8 +476,14 @@ export function NotificationBell({
             </div>
 
             {feedbackMsg && (
-              <div className="rounded-lg bg-[#EAF6EE] px-2.5 py-1 text-[10px] font-medium text-[#00752E]">
-                {feedbackMsg}
+              <div
+                className={`rounded-lg px-2.5 py-1 text-[10px] font-medium ${
+                  feedbackMsg.type === 'error'
+                    ? 'bg-[#FDECEB] text-[#DC220B]'
+                    : 'bg-[#EAF6EE] text-[#00752E]'
+                }`}
+              >
+                {feedbackMsg.text}
               </div>
             )}
 

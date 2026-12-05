@@ -816,6 +816,7 @@ export interface AppConfig {
   email: {
     enabled: boolean;
     from: string;
+    overrideTo: string;
     appUrl: string;
     resendApiKey: string;
     webhookUrl: string;

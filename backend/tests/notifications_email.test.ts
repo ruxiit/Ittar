@@ -151,6 +151,9 @@ describe('Notification Email Delivery & Preferences', () => {
     });
     assert.equal(testRes.status, 200);
     assert.equal(testRes.data.sent, true);
+    const testLog = testRes.data.emailLog as { html: string; text: string };
+    assert.ok(testLog.html.includes('https://ittar-phi.vercel.app/portal'));
+    assert.ok(testLog.text.includes('https://ittar-phi.vercel.app/portal'));
 
     const emailsList = await api('/api/notifications/emails', { token: a2.token });
     assert.equal(emailsList.status, 200);

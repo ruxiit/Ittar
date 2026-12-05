@@ -243,7 +243,8 @@ export async function getTeacherAbsencesFast(
  */
 export async function detectTeacherAbsences(
   referenceNow: Date = new Date(Date.now() + store.demoClockOffsetMs),
-  preloadedCtx?: FullTimetableContext
+  preloadedCtx?: FullTimetableContext,
+  options: { sendEmail?: boolean } = {}
 ): Promise<{
   scannedCount: number;
   newlyDetectedCount: number;
@@ -253,7 +254,7 @@ export async function detectTeacherAbsences(
     return sweepInFlight;
   }
 
-  const run = runDetectSweep(referenceNow, preloadedCtx).finally(() => {
+  const run = runDetectSweep(referenceNow, preloadedCtx, options).finally(() => {
     if (sweepInFlight === run) {
       sweepInFlight = null;
     }
@@ -267,7 +268,8 @@ export async function detectTeacherAbsences(
 
 async function runDetectSweep(
   referenceNow: Date,
-  preloadedCtx?: FullTimetableContext
+  preloadedCtx?: FullTimetableContext,
+  options: { sendEmail?: boolean } = {}
 ): Promise<{
   scannedCount: number;
   newlyDetectedCount: number;
@@ -516,7 +518,8 @@ async function runDetectSweep(
           lien_action: entry.lien_action,
           metadata: entry.metadata,
           created_at: entry.created_at,
-        }))
+        })),
+        { sendEmail: options.sendEmail }
       );
     }
   }
@@ -542,7 +545,7 @@ export function startTeacherAbsenceScheduler(): void {
   schedulerStarted = true;
 
   const initialTimer = setTimeout(() => {
-    void detectTeacherAbsences().catch((err) => {
+    void detectTeacherAbsences(undefined, undefined, { sendEmail: false }).catch((err) => {
       console.warn('[TeacherAbsence] Initial sweep error:', err);
     });
   }, 4000);

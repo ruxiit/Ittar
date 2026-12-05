@@ -207,6 +207,32 @@ function recordSentEmail(entry: SentEmailLog): void {
 
 let cachedSmtpTransporter: Transporter | null = null;
 let cachedSmtpKey = '';
+let externalSendQueue: Promise<unknown> = Promise.resolve();
+let lastExternalSendAtMs = 0;
+const EXTERNAL_SEND_MIN_INTERVAL_MS = 200;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function enqueueExternalSend<T>(task: () => Promise<T>): Promise<T> {
+  const next = externalSendQueue.then(async () => {
+    const elapsed = Date.now() - lastExternalSendAtMs;
+    if (elapsed < EXTERNAL_SEND_MIN_INTERVAL_MS) {
+      await sleep(EXTERNAL_SEND_MIN_INTERVAL_MS - elapsed);
+    }
+    try {
+      return await task();
+    } finally {
+      lastExternalSendAtMs = Date.now();
+    }
+  });
+  externalSendQueue = next.then(
+    () => undefined,
+    () => undefined
+  );
+  return next;
+}
 
 function getSmtpTransporter(): Transporter {
   const { host, port, secure, user, pass } = config.email.smtp;
@@ -237,11 +263,15 @@ export async function sendEmailMessage(params: {
 }): Promise<SentEmailLog> {
   const provider = getActiveEmailProviderName();
   const severite = normalizeSeverity(params.severite);
+  const targetEmail =
+    provider !== 'outbox' && config.email.overrideTo.trim()
+      ? config.email.overrideTo.trim()
+      : params.recipientEmail;
   const logEntry: SentEmailLog = {
     id: crypto.randomUUID(),
     notification_id: params.notificationId ?? null,
     recipient_id: params.recipientId,
-    recipient_email: params.recipientEmail,
+    recipient_email: targetEmail,
     recipient_name: params.recipientName ?? null,
     subject: params.subject,
     text: params.text,
@@ -255,62 +285,78 @@ export async function sendEmailMessage(params: {
   };
 
   try {
-    if (provider === 'smtp') {
-      const transporter = getSmtpTransporter();
-      await transporter.sendMail({
-        from: config.email.from,
-        to: params.recipientEmail,
-        subject: params.subject,
-        text: params.text,
-        html: params.html,
+    if (provider !== 'outbox') {
+      await enqueueExternalSend(async () => {
+        if (provider === 'smtp') {
+          const transporter = getSmtpTransporter();
+          await transporter.sendMail({
+            from: config.email.from,
+            to: targetEmail,
+            subject: params.subject,
+            text: params.text,
+            html: params.html,
+          });
+        } else if (provider === 'resend') {
+          const payload = JSON.stringify({
+            from: config.email.from,
+            to: [targetEmail],
+            subject: params.subject,
+            text: params.text,
+            html: params.html,
+          });
+          let response = await fetch('https://api.resend.com/emails', {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${config.email.resendApiKey}`,
+              'Content-Type': 'application/json',
+            },
+            body: payload,
+          });
+          if (response.status === 429) {
+            await sleep(1100);
+            response = await fetch('https://api.resend.com/emails', {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${config.email.resendApiKey}`,
+                'Content-Type': 'application/json',
+              },
+              body: payload,
+            });
+          }
+          if (!response.ok) {
+            const bodyText = await response.text().catch(() => '');
+            throw new Error(`Resend HTTP ${response.status}: ${bodyText.slice(0, 200)}`);
+          }
+        } else if (provider === 'webhook') {
+          const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+          if (config.email.webhookSecret) {
+            headers['x-webhook-secret'] = config.email.webhookSecret;
+          }
+          const response = await fetch(config.email.webhookUrl, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+              from: config.email.from,
+              to: targetEmail,
+              recipientName: params.recipientName ?? null,
+              subject: params.subject,
+              text: params.text,
+              html: params.html,
+              severite,
+              type: params.type ?? 'SYSTEME',
+              notificationId: params.notificationId ?? null,
+            }),
+          });
+          if (!response.ok) {
+            throw new Error(`Email webhook HTTP ${response.status}`);
+          }
+        }
       });
-    } else if (provider === 'resend') {
-      const response = await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${config.email.resendApiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          from: config.email.from,
-          to: [params.recipientEmail],
-          subject: params.subject,
-          text: params.text,
-          html: params.html,
-        }),
-      });
-      if (!response.ok) {
-        const bodyText = await response.text().catch(() => '');
-        throw new Error(`Resend HTTP ${response.status}: ${bodyText.slice(0, 200)}`);
-      }
-    } else if (provider === 'webhook') {
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (config.email.webhookSecret) {
-        headers['x-webhook-secret'] = config.email.webhookSecret;
-      }
-      const response = await fetch(config.email.webhookUrl, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          from: config.email.from,
-          to: params.recipientEmail,
-          recipientName: params.recipientName ?? null,
-          subject: params.subject,
-          text: params.text,
-          html: params.html,
-          severite,
-          type: params.type ?? 'SYSTEME',
-          notificationId: params.notificationId ?? null,
-        }),
-      });
-      if (!response.ok) {
-        throw new Error(`Email webhook HTTP ${response.status}`);
-      }
     }
   } catch (err) {
     logEntry.status = 'FAILED';
     logEntry.error = err instanceof Error ? err.message : String(err);
-    console.warn(`[Email] Failed to send email to ${params.recipientEmail}:`, logEntry.error);
+    console.warn(`[Email] Failed to send email to ${targetEmail}:`, logEntry.error);
   }
 
   recordSentEmail(logEntry);
