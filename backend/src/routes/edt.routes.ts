@@ -683,6 +683,160 @@ router.get(
 );
 
 /**
+ * POST /api/edt/demo-conflicts-draft
+ * Creates (or resets) a starter BROUILLON EDT for the Chef's department containing 5 distinct
+ * scheduling conflicts (E-04 / E-05 demo scenario Step 4) with ready system resolutions.
+ */
+router.post(
+  '/demo-conflicts-draft',
+  authenticateJWT,
+  requireRole(ROLES.N1_CHEF_DEPT),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const ctx = await loadTimetableContext();
+      const deptId = req.user!.departement_id ?? ctx.departements[0]?.id ?? '';
+      const deptSections = ctx.sections.filter((s) => s.departement_id === deptId);
+      const freeSection = deptSections.find(
+        (sec) =>
+          !ctx.edts.some((e) => e.section_id === sec.id && e.statut !== 'ARCHIVE') &&
+          ctx.groupes.some((g) => g.section_id === sec.id)
+      );
+      const targetSection =
+        freeSection ??
+        deptSections.find(
+          (sec) =>
+            !ctx.edts.some((e) => e.section_id === sec.id && e.statut === 'PUBLIE') &&
+            ctx.groupes.some((g) => g.section_id === sec.id)
+        ) ??
+        deptSections.find((sec) => ctx.groupes.some((g) => g.section_id === sec.id)) ??
+        deptSections[0];
+
+      if (!targetSection) {
+        return res.status(404).json({ error: 'Aucune section disponible dans ce département' });
+      }
+
+      const demoSemestre = freeSection
+        ? targetSection.niveau === 'L1'
+          ? 'S1'
+          : 'S5'
+        : 'S6';
+      const demoCode = `EDT-${targetSection.code}-${demoSemestre}-CONFLITS-DEMO`;
+      const existingDemo = store.emplois_du_temps.find(
+        (e) => e.code === demoCode && e.statut === 'BROUILLON'
+      );
+      if (existingDemo) {
+        store.seances = store.seances.filter(
+          (s) => (s.emploi_du_temps_id ?? s.emploi_id) !== existingDemo.id
+        );
+        store.emplois_du_temps = store.emplois_du_temps.filter((e) => e.id !== existingDemo.id);
+      }
+
+      const now = new Date().toISOString();
+      const edtId = crypto.randomUUID();
+      const newEdt: EmploiDuTemps = {
+        id: edtId,
+        code: demoCode,
+        semestre_id: null,
+        semestre: demoSemestre,
+        periode: 'AUTOMNE',
+        annee_universitaire: ANNEE_UNIVERSITAIRE,
+        departement_id: deptId,
+        section_id: targetSection.id,
+        cree_par: req.user!.id,
+        publie_par: null,
+        statut: 'BROUILLON',
+        est_verrouille: false,
+        date_debut: SEMESTER_START_DATE,
+        date_fin: SEMESTER_END_DATE,
+        date_publication: null,
+        created_at: now,
+        updated_at: now,
+      };
+      store.emplois_du_temps.push(newEdt);
+
+      const secGroups = ctx.groupes.filter((g) => g.section_id === targetSection.id);
+      const grp1 = secGroups[0] ?? null;
+      const grp2 = secGroups[1] ?? grp1;
+      const deptMods = ctx.modules.filter((m) => m.departement_id === deptId);
+      const publishedInDept = ctx.seances.filter((s) => {
+        const edt = ctx.maps.edts.get(getSeanceEdtId(s) ?? '');
+        return edt?.departement_id === deptId && s.statut === 'PUBLIEE' && !s.archivee;
+      });
+      const samplePub: Seance[] = [];
+      const seenSlots = new Set<string>();
+      for (const s of publishedInDept) {
+        const key = `${normalizeDay(s.jour_semaine ?? '')}|${normalizeSlotString(s.creneau_horaire ?? '')}`;
+        if (seenSlots.has(key)) continue;
+        seenSlots.add(key);
+        samplePub.push(s);
+        if (samplePub.length >= 5) break;
+      }
+      const deptTeachers = ctx.utilisateurs.filter(
+        (u) => u.role === ROLES.A2_ENSEIGNANT && u.departement_id === deptId
+      );
+
+      const demoSeances: Seance[] = [];
+      for (let i = 0; i < 5; i += 1) {
+        const ref = samplePub[i];
+        const mod =
+          (ref ? ctx.maps.modules.get(ref.module_id) : undefined) ??
+          deptMods[i % Math.max(1, deptMods.length)] ??
+          ctx.modules[0];
+        const qualifiedLink = ctx.moduleEnseignants.find((me) => me.module_id === mod.id);
+        const fallbackTeacher =
+          (ref ? ctx.maps.utilisateurs.get(ref.enseignant_id) : undefined) ??
+          (qualifiedLink ? ctx.maps.utilisateurs.get(qualifiedLink.enseignant_id) : undefined) ??
+          deptTeachers[i % Math.max(1, deptTeachers.length)] ??
+          deptTeachers[0];
+        const type: 'CM' | 'TD' | 'TP' =
+          ref?.type === 'CM' || ref?.type === 'TD' || ref?.type === 'TP'
+            ? ref.type
+            : 'TD';
+        const creneau = ref?.creneau_horaire ?? '08:00-09:30';
+        const parsed = parseSlotToMinutes(creneau);
+        demoSeances.push({
+          id: crypto.randomUUID(),
+          emploi_id: edtId,
+          emploi_du_temps_id: edtId,
+          section_id: targetSection.id,
+          module_id: mod.id,
+          groupe_id: type === 'CM' ? null : i % 2 === 1 ? grp1?.id ?? null : grp2?.id ?? null,
+          enseignant_id: fallbackTeacher.id,
+          salle_code: ref?.salle_code ?? 'AMPHI-A',
+          type,
+          jour_semaine: ref?.jour_semaine ?? 'DIMANCHE',
+          creneau_horaire: creneau,
+          heure_debut: parsed?.startStr ?? '08:00',
+          heure_fin: parsed?.endStr ?? '09:30',
+          date_seance: ref?.date_seance ?? '2026-11-29',
+          statut: 'BROUILLON',
+          r13_verifie: true,
+          qr_actif: false,
+          created_at: now,
+          updated_at: now,
+        });
+      }
+      store.seances.push(...demoSeances);
+
+      await logAudit({
+        entiteType: 'EMPLOI_DU_TEMPS',
+        entiteId: edtId,
+        action: 'CREATE_DEMO_CONFLICTS_EDT',
+        acteurId: req.user!.id,
+        details: { code: demoCode, conflictsTarget: 5, section_id: targetSection.id },
+      });
+
+      return res.status(201).json({
+        edt: { ...newEdt, est_verrouille: false, seances_count: demoSeances.length },
+        conflictsCreated: demoSeances.length,
+      });
+    } catch (err) {
+      return next(err);
+    }
+  }
+);
+
+/**
  * POST /api/edt
  * Creates a new Section EmploiDuTemps in BROUILLON state (N1_CHEF_DEPT of that department only).
  */
@@ -1666,12 +1820,15 @@ router.patch(
       const isDateInRamadan = (d: string) =>
         Boolean(cal.ramadan_debut && cal.ramadan_fin && d >= cal.ramadan_debut.slice(0, 10) && d <= cal.ramadan_fin.slice(0, 10));
 
-      const normalGrid = store.grilles_horaires.find(
-        (g) => g.departement_id === edt.departement_id && g.type === 'NORMALE'
-      );
-      const ramadanGrid = store.grilles_horaires.find(
-        (g) => g.departement_id === edt.departement_id && g.type === 'RAMADAN'
-      );
+      const resolveGridsForDept = (deptId?: string | null) => ({
+        normalGrid: store.grilles_horaires.find(
+          (g) => (!deptId || g.departement_id === deptId) && g.type === 'NORMALE'
+        ),
+        ramadanGrid: store.grilles_horaires.find(
+          (g) => (!deptId || g.departement_id === deptId) && g.type === 'RAMADAN'
+        ),
+      });
+      const { normalGrid, ramadanGrid } = resolveGridsForDept(edt.departement_id);
       const occurrencesToInsert: SeanceOccurrence[] = [];
 
       for (const seance of activeSeances) {
@@ -2175,6 +2332,20 @@ router.get(
       const holidayDates = new Set(
         (store.calendrier_universitaire?.jours_feries ?? []).map((h) => h.date.slice(0, 10))
       );
+      const vacancesList = store.calendrier_universitaire?.vacances ?? [];
+      const isDateInVacation = (d: string) =>
+        vacancesList.some((v) => d >= v.debut.slice(0, 10) && d <= v.fin.slice(0, 10));
+      const ramadanDeb = store.calendrier_universitaire?.ramadan_debut?.slice(0, 10) ?? null;
+      const ramadanFin = store.calendrier_universitaire?.ramadan_fin?.slice(0, 10) ?? null;
+      const isDateInRamadan = (d: string) => Boolean(ramadanDeb && ramadanFin && d >= ramadanDeb && d <= ramadanFin);
+      const resolveGridsForDept = (deptId?: string | null) => ({
+        normalGrid: store.grilles_horaires.find(
+          (g) => (!deptId || g.departement_id === deptId) && g.type === 'NORMALE'
+        ),
+        ramadanGrid: store.grilles_horaires.find(
+          (g) => (!deptId || g.departement_id === deptId) && g.type === 'RAMADAN'
+        ),
+      });
 
       const resolvedSeances: Array<Record<string, unknown>> = [];
       const cancelledOccurrences: Array<Record<string, unknown>> = [];
@@ -2186,6 +2357,7 @@ router.get(
         if (s.est_ponctuelle || s.statut === 'RATTRAPAGE') {
           const targetDate = occ?.date_seance?.slice(0, 10) ?? s.date_seance?.slice(0, 10) ?? '';
           if (!targetDate || targetDate < weekStart || targetDate > weekEnd) continue;
+          if (holidayDates.has(targetDate) || isDateInVacation(targetDate)) continue;
           if (occ?.statut === 'ANNULEE') {
             cancelledOccurrences.push({
               ...enrichSeanceRecord(s, ctx.maps),
@@ -2257,12 +2429,32 @@ router.get(
             motif_modification: occ.motif_modification ?? null,
           });
         } else if (fallbackDate) {
-          if (holidayDates.has(fallbackDate)) continue;
+          if (holidayDates.has(fallbackDate) || isDateInVacation(fallbackDate)) continue;
+          const inRamadan = isDateInRamadan(fallbackDate);
+          const seanceDeptId =
+            singleEdt?.departement_id ??
+            ctx.maps.edts.get(getSeanceEdtId(s) ?? '')?.departement_id ??
+            ctx.maps.modules.get(s.module_id)?.departement_id ??
+            null;
+          const { normalGrid, ramadanGrid } = resolveGridsForDept(seanceDeptId);
+          const slotIdx = normalGrid?.creneaux.findIndex((c) => c.label === s.creneau_horaire) ?? -1;
+          const ramadanSlot =
+            inRamadan && ramadanGrid && slotIdx >= 0 ? ramadanGrid.creneaux[slotIdx] : undefined;
+          const mappedSeance: Seance = ramadanSlot
+            ? {
+                ...s,
+                date_seance: fallbackDate,
+                creneau_horaire: ramadanSlot.label,
+                heure_debut: ramadanSlot.debut,
+                heure_fin: ramadanSlot.fin,
+              }
+            : { ...s, date_seance: fallbackDate };
           resolvedSeances.push({
-            ...enrichSeanceRecord({ ...s, date_seance: fallbackDate }, ctx.maps),
+            ...enrichSeanceRecord(mappedSeance, ctx.maps),
             occurrence_id: null,
             date_seance: fallbackDate,
             occurrence_statut: 'PLANIFIEE',
+            type_grille: inRamadan ? 'RAMADAN' : 'NORMALE',
             est_modifiee: false,
             est_ajout_ponctuel: false,
             motif_modification: null,

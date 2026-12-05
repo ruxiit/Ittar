@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import { AlertTriangle, CalendarPlus, CheckCircle2, Radar, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, CalendarPlus, CheckCircle2, Radar, ShieldCheck, UserCheck } from 'lucide-react';
 import { apiRequest } from '@/lib/api';
 import { useLanguage } from '@/i18n/LanguageProvider';
 import type { Lang } from '@/i18n/dictionaries';
@@ -28,8 +28,12 @@ const COPY: Record<
     emptyState: string;
     statusSignale: string;
     statusRattrapage: string;
+    statusConfirmee: string;
     statusJustifie: string;
     statusCloture: string;
+    confirmBtn: string;
+    replacementLabel: string;
+    noReplacementOption: string;
     justifyBtn: string;
     closeBtn: string;
     requestMakeupBtn: string;
@@ -38,44 +42,56 @@ const COPY: Record<
   ar: {
     title: 'الكشف التلقائي لغيابات الأساتذة',
     subtitle:
-      'يرصد النظام تلقائياً أي حصة منشورة انتهى توقيتها دون بدء QR أو تسجيل حضور أو طلب استدراك.',
+      'يرصد النظام تلقائياً أي حصة منشورة انتهى توقيتها (+15 دقيقة) دون بدء QR أو تسجيل حضور أو طلب استدراك.',
     scanBtn: 'فحص الحصص الآن',
     scanningBtn: 'جاري الفحص...',
     emptyState: 'المراقبة التلقائية نشطة — لا توجد حصص فائتة غير مبررة حالياً.',
-    statusSignale: 'غياب مرصود تلقائياً',
+    statusSignale: 'أستاذ غائب مفترض (+15د)',
     statusRattrapage: 'تم طلب استدراك',
+    statusConfirmee: 'غياب مؤكد',
     statusJustifie: 'غياب مبرّر',
     statusCloture: 'مُغلق',
+    confirmBtn: 'تأكيد الغياب',
+    replacementLabel: 'أستاذ بديل (اختياري)',
+    noReplacementOption: 'بدون بديل',
     justifyBtn: 'تبرير',
     closeBtn: 'إغلاق',
     requestMakeupBtn: 'طلب استدراك / تعويض',
   },
   fr: {
-    title: 'Détection automatique des absences enseignants',
+    title: 'Détection automatique des absences enseignants (+15 min)',
     subtitle:
-      'Détecte automatiquement les séances terminées sans session QR, sans présence ni demande de rattrapage.',
+      'Détecte automatiquement les séances sans appel QR ni présence après +15 min et alerte le Chef de Département.',
     scanBtn: 'Analyser maintenant',
     scanningBtn: 'Analyse...',
     emptyState: 'Surveillance automatique active — aucune séance manquée non justifiée.',
-    statusSignale: 'Absence détectée',
+    statusSignale: 'Enseignant absent présumé',
     statusRattrapage: 'Rattrapage demandé',
+    statusConfirmee: 'Absence confirmée',
     statusJustifie: 'Justifiée',
     statusCloture: 'Clôturée',
+    confirmBtn: "Confirmer l'absence",
+    replacementLabel: 'Remplaçant (bonus)',
+    noReplacementOption: 'Aucun remplaçant',
     justifyBtn: 'Justifier',
     closeBtn: 'Clôturer',
     requestMakeupBtn: 'Demander rattrapage',
   },
   en: {
-    title: 'Automatic Teacher Absence Detection',
+    title: 'Automatic Teacher Absence Detection (+15 min)',
     subtitle:
-      'Automatically flags elapsed sessions with no QR session, no attendance call, and no makeup request.',
+      'Automatically flags sessions with no QR call or attendance after +15 min and alerts the Department Head.',
     scanBtn: 'Scan Now',
     scanningBtn: 'Scanning...',
     emptyState: 'Auto-monitoring active — no unaddressed missed sessions detected.',
-    statusSignale: 'Auto-Detected',
+    statusSignale: 'Presumed Teacher Absence',
     statusRattrapage: 'Makeup Requested',
+    statusConfirmee: 'Absence Confirmed',
     statusJustifie: 'Justified',
     statusCloture: 'Closed',
+    confirmBtn: 'Confirm Absence',
+    replacementLabel: 'Replacement (Bonus)',
+    noReplacementOption: 'No replacement',
     justifyBtn: 'Justify',
     closeBtn: 'Close',
     requestMakeupBtn: 'Request Makeup',
@@ -96,6 +112,10 @@ export function TeacherAbsenceAlertsCard({
   const [scanning, setScanning] = useState(false);
   const [busyOccId, setBusyOccId] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
+  const [candidatesBySeance, setCandidatesBySeance] = useState<
+    Record<string, Array<{ id: string; nom_complet: string; specialite: string }>>
+  >({});
+  const [selectedReplacement, setSelectedReplacement] = useState<Record<string, string>>({});
 
   const seancesById = useMemo(() => new Map(seances.map((s) => [s.id, s])), [seances]);
   const INITIAL_VISIBLE_COUNT = 10;
@@ -120,14 +140,33 @@ export function TeacherAbsenceAlertsCard({
     }
   };
 
-  const handleResolve = async (occurrenceId: string, statut: 'JUSTIFIE' | 'CLOTURE') => {
+  const loadReplacementCandidates = async (seanceId: string) => {
+    if (candidatesBySeance[seanceId]) return;
+    try {
+      const res = await apiRequest<{
+        candidates: Array<{ id: string; nom_complet: string; specialite: string }>;
+      }>(`/rattrapages/teacher-absences/${encodeURIComponent(seanceId)}/replacement-candidates`);
+      setCandidatesBySeance((prev) => ({ ...prev, [seanceId]: res.candidates ?? [] }));
+    } catch {
+      setCandidatesBySeance((prev) => ({ ...prev, [seanceId]: [] }));
+    }
+  };
+
+  const handleResolve = async (
+    occurrenceId: string,
+    statut: 'CONFIRMEE' | 'JUSTIFIE' | 'CLOTURE',
+    remplacantId?: string
+  ) => {
     setBusyOccId(occurrenceId);
     try {
       await apiRequest(
         `/rattrapages/teacher-absences/${encodeURIComponent(occurrenceId)}/resolve`,
         {
           method: 'PATCH',
-          body: JSON.stringify({ statut }),
+          body: JSON.stringify({
+            statut,
+            ...(remplacantId ? { remplacant_id: remplacantId } : {}),
+          }),
         }
       );
       onUpdated();
@@ -139,6 +178,7 @@ export function TeacherAbsenceAlertsCard({
   };
 
   const statusBadge = (statut: string) => {
+    if (statut === 'CONFIRMEE') return { variant: 'red' as const, label: c.statusConfirmee };
     if (statut === 'JUSTIFIE') return { variant: 'green' as const, label: c.statusJustifie };
     if (statut === 'CLOTURE') return { variant: 'green' as const, label: c.statusCloture };
     if (statut === 'RATTRAPAGE_DEMANDE') {
@@ -227,6 +267,41 @@ export function TeacherAbsenceAlertsCard({
 
                   {isN1 && isOpen && (
                     <>
+                      <select
+                        value={selectedReplacement[ab.occurrence_id] ?? ''}
+                        onFocus={() => void loadReplacementCandidates(ab.seance_id)}
+                        onMouseEnter={() => void loadReplacementCandidates(ab.seance_id)}
+                        onChange={(e) =>
+                          setSelectedReplacement((prev) => ({
+                            ...prev,
+                            [ab.occurrence_id]: e.target.value,
+                          }))
+                        }
+                        aria-label={c.replacementLabel}
+                        className="rounded-full border border-[#E5E5EA] bg-[#F5F5F7] px-2.5 py-1 text-[11px] font-medium text-[#1D1D1F]"
+                      >
+                        <option value="">{c.noReplacementOption}</option>
+                        {(candidatesBySeance[ab.seance_id] ?? []).map((cand) => (
+                          <option key={cand.id} value={cand.id}>
+                            {cand.nom_complet}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() =>
+                          void handleResolve(
+                            ab.occurrence_id,
+                            'CONFIRMEE',
+                            selectedReplacement[ab.occurrence_id] || undefined
+                          )
+                        }
+                        className="inline-flex items-center gap-1 rounded-full border border-[#DC220B]/30 bg-[#FDECEB] px-3 py-1.5 text-[11px] font-semibold text-[#AC1300] hover:bg-[#DC220B] hover:text-white disabled:opacity-50 cursor-pointer"
+                      >
+                        <UserCheck className="h-3.5 w-3.5" />
+                        <span>{c.confirmBtn}</span>
+                      </button>
                       <button
                         type="button"
                         disabled={isBusy}

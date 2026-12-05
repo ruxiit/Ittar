@@ -9,7 +9,7 @@
     "build": "tsc",
     "start": "node dist/src/server.js",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test tests/timetable.test.ts tests/attendance.test.ts tests/cdc2_m0_m6.test.ts tests/lmd_progression.test.ts tests/exam_scheduler.test.ts tests/delegation.test.ts",
+    "test": "tsx --test tests/timetable.test.ts tests/attendance.test.ts tests/cdc2_m0_m6.test.ts tests/lmd_progression.test.ts tests/exam_scheduler.test.ts tests/delegation.test.ts tests/scenario_11_steps.test.ts",
     "seed": "tsx scripts/seed.ts"
   },
   "keywords": [],

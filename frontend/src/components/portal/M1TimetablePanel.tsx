@@ -34,9 +34,12 @@ import {
 } from './m1/labels';
 import type {
   DemandeRattrapageItem,
+  EdtConflictsReportResponse,
   EdtItem,
   EdtMetaResponse,
   EdtStatsResponse,
+  GovernanceCalendarSummary,
+  GovernanceDebtSummaryItem,
   SeanceItem,
   TeacherAbsenceAlertItem,
 } from './m1/types';
@@ -171,6 +174,13 @@ export function M1TimetablePanel({
   const [deleteDraftOpen, setDeleteDraftOpen] = useState(false);
   const [roomsModalOpen, setRoomsModalOpen] = useState(false);
   const [generateModalOpen, setGenerateModalOpen] = useState(false);
+  const [conflictsEntry, setConflictsEntry] = useState<{
+    key: string;
+    report: EdtConflictsReportResponse;
+  } | null>(null);
+  const [resolvingConflictId, setResolvingConflictId] = useState<string | null>(null);
+  const [debtWarnings, setDebtWarnings] = useState<GovernanceDebtSummaryItem[]>([]);
+  const [calendarSummary, setCalendarSummary] = useState<GovernanceCalendarSummary | null>(null);
 
   const triggerRefresh = useCallback(() => {
     clearApiCache();
@@ -197,7 +207,7 @@ export function M1TimetablePanel({
     let active = true;
     async function loadBase() {
       try {
-        const [edtRes, metaRes, seancesRes, ratRes, teacherAbsRes, statsRes] = await Promise.all([
+        const [edtRes, metaRes, seancesRes, ratRes, teacherAbsRes, statsRes, debtsRes, calRes] = await Promise.all([
           apiRequest<{ emplois_du_temps: EdtItem[] }>('/edt'),
           apiRequest<EdtMetaResponse>('/edt/meta'),
           apiRequest<{ seances: SeanceItem[] }>('/seances'),
@@ -216,6 +226,12 @@ export function M1TimetablePanel({
           hasTimetableGovStats
             ? apiRequest<EdtStatsResponse>('/edt/stats').catch(() => null)
             : Promise.resolve(null),
+          isN1
+            ? apiRequest<{ debts: GovernanceDebtSummaryItem[] }>('/governance/debts').catch(() => ({
+                debts: [],
+              }))
+            : Promise.resolve({ debts: [] }),
+          apiRequest<{ calendar: GovernanceCalendarSummary }>('/governance/calendar').catch(() => null),
         ]);
         if (!active) return;
         const list = (Array.isArray(edtRes.emplois_du_temps) ? edtRes.emplois_du_temps : []).filter(
@@ -231,6 +247,8 @@ export function M1TimetablePanel({
         setDemandes(ratRes.demandes ?? []);
         setTeacherAbsences(teacherAbsRes.absences ?? []);
         setStats(statsRes);
+        setDebtWarnings(debtsRes.debts ?? []);
+        setCalendarSummary(calRes?.calendar ?? null);
         setSelectedEdtId((prev) => {
           if ((isTeacher || isStudent) && prev === 'ALL' && list.length > 0) return 'ALL';
           if (prev && list.some((e) => e.id === prev)) return prev;
@@ -267,6 +285,49 @@ export function M1TimetablePanel({
     selectedEdt && (selectedEdt.est_verrouille || selectedEdt.statut !== 'BROUILLON')
   );
   const studioEditable = isN1 && !isLocked && Boolean(selectedEdt);
+
+  const conflictsKey =
+    isN1 && selectedEdt && selectedEdt.statut === 'BROUILLON'
+      ? `${selectedEdt.id}|${refreshTick}`
+      : '';
+
+  // Load E-05 / E-04 Conflict Report whenever N1 views a BROUILLON EDT
+  useEffect(() => {
+    if (!conflictsKey || !selectedEdt) return;
+    let active = true;
+    apiRequest<EdtConflictsReportResponse>(
+      `/edt/${encodeURIComponent(selectedEdt.id)}/conflicts`,
+      { skipCache: true }
+    )
+      .then((res) => {
+        if (active) setConflictsEntry({ key: conflictsKey, report: res });
+      })
+      .catch(() => {
+        if (active) {
+          setConflictsEntry({
+            key: conflictsKey,
+            report: {
+              edt_id: selectedEdt.id,
+              blockingConflictsCount: 0,
+              canPublish: true,
+              conflicts: [],
+              warnings: [],
+            },
+          });
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [conflictsKey, selectedEdt]);
+
+  const conflictsReport =
+    conflictsEntry && conflictsEntry.key === conflictsKey ? conflictsEntry.report : null;
+
+  const activeDebtOverlaps = useMemo(
+    () => debtWarnings.filter((d) => !d.seance_choisie_id && Array.isArray(d.overlaps) && d.overlaps.length > 0),
+    [debtWarnings]
+  );
 
   const existingRevisionDraft = useMemo(() => {
     if (!selectedEdt || selectedEdt.statut !== 'PUBLIE') return null;
@@ -424,6 +485,23 @@ export function M1TimetablePanel({
   );
 
   const gridSlots = useMemo(() => {
+    const isWeekInRamadan =
+      viewMode === 'semester' &&
+      Boolean(
+        activeSemesterWeek &&
+          calendarSummary?.ramadan_debut &&
+          calendarSummary?.ramadan_fin &&
+          activeSemesterWeek.end >= calendarSummary.ramadan_debut.slice(0, 10) &&
+          activeSemesterWeek.start <= calendarSummary.ramadan_fin.slice(0, 10)
+      );
+    const weekSlots = visibleWeekSeances
+      .map((s) => (s.creneau_horaire ?? '').replace(/\s+/g, ''))
+      .filter(Boolean);
+    if (isWeekInRamadan && weekSlots.length > 0) {
+      const ramadanSet = Array.from(new Set(weekSlots));
+      ramadanSet.sort((a, b) => slotSortMinutes(a) - slotSortMinutes(b) || a.localeCompare(b));
+      return ramadanSet;
+    }
     const base: string[] =
       showEvening || hasEveningSessions ? [...ALL_TIME_SLOTS] : [...DAY_SLOTS];
     const known = new Set(base.map((s) => s.replace(/\s+/g, '')));
@@ -449,7 +527,16 @@ export function M1TimetablePanel({
       base.sort((a, b) => slotSortMinutes(a) - slotSortMinutes(b) || a.localeCompare(b));
     }
     return base;
-  }, [hasEveningSessions, selectedEdtPendingRattrapages, showEvening, visibleSeances, visibleWeekSeances]);
+  }, [
+    activeSemesterWeek,
+    calendarSummary,
+    hasEveningSessions,
+    selectedEdtPendingRattrapages,
+    showEvening,
+    viewMode,
+    visibleSeances,
+    visibleWeekSeances,
+  ]);
 
   const pickDefaultWizardSlot = useCallback((): { day: string; slot: string } => {
     for (const d of WORKING_DAYS) {
@@ -636,7 +723,8 @@ export function M1TimetablePanel({
   };
 
   const handleMoveSeance = async (seanceId: string, day: string, slot: string) => {
-    if (!studioEditable) return;
+    if (!isN1 || !selectedEdt) return;
+    if (isLocked && selectedEdt.statut !== 'PUBLIE') return;
     setMutatingId(seanceId);
     setBanner(null);
     try {
@@ -644,7 +732,16 @@ export function M1TimetablePanel({
         `/seances/${encodeURIComponent(seanceId)}`,
         {
           method: 'PATCH',
-          body: JSON.stringify({ jour_semaine: day, creneau_horaire: slot }),
+          body: JSON.stringify({
+            jour_semaine: day,
+            creneau_horaire: slot,
+            ...(isLocked
+              ? {
+                  allowPublishedEdit: true,
+                  motif: 'Déplacement séance publiée (E-08)',
+                }
+              : {}),
+          }),
         }
       );
       if (res.warning) {
@@ -658,6 +755,57 @@ export function M1TimetablePanel({
       showError(err);
     } finally {
       setMutatingId(null);
+    }
+  };
+
+  const handleApplyResolution = async (
+    seanceId: string,
+    prop: {
+      jour_semaine: string;
+      creneau_horaire: string;
+      salle_code: string;
+      enseignant_id: string;
+    }
+  ) => {
+    setResolvingConflictId(seanceId);
+    setBanner(null);
+    try {
+      await apiRequest(`/seances/${encodeURIComponent(seanceId)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          jour_semaine: prop.jour_semaine,
+          creneau_horaire: prop.creneau_horaire,
+          salle_code: prop.salle_code,
+          enseignant_id: prop.enseignant_id,
+        }),
+      });
+      setBanner({ variant: 'success', message: labels.movedSuccess });
+      triggerRefresh();
+      onDataChanged?.();
+    } catch (err) {
+      showError(err);
+    } finally {
+      setResolvingConflictId(null);
+    }
+  };
+
+  const handleCreateDemoConflictsDraft = async () => {
+    setBanner(null);
+    try {
+      const res = await apiRequest<{ edt: EdtItem; conflictsCreated: number }>(
+        '/edt/demo-conflicts-draft',
+        { method: 'POST' }
+      );
+      setSelectedEdtId(res.edt.id);
+      setViewMode('week');
+      setBanner({
+        variant: 'warning',
+        message: `EDT de départ chargé avec ${res.conflictsCreated} conflits (E-05 / E-04).`,
+      });
+      triggerRefresh();
+      onDataChanged?.();
+    } catch (err) {
+      showError(err);
     }
   };
 
@@ -859,14 +1007,24 @@ export function M1TimetablePanel({
             )}
 
             {isN1 && (
-              <button
-                type="button"
-                onClick={() => setNewEdtOpen(true)}
-                className="inline-flex items-center gap-1 rounded-full bg-[#F5F5F7] px-3 py-1.5 text-xs font-semibold text-[#1D1D1F] hover:bg-[#EAEAEF]"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                <span>{labels.createEdt}</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => setNewEdtOpen(true)}
+                  className="inline-flex items-center gap-1 rounded-full bg-[#F5F5F7] px-3 py-1.5 text-xs font-semibold text-[#1D1D1F] hover:bg-[#EAEAEF]"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>{labels.createEdt}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleCreateDemoConflictsDraft()}
+                  className="inline-flex items-center gap-1 rounded-full border border-[#D97706]/35 bg-[#FFFBEB] px-3 py-1.5 text-xs font-semibold text-[#92400E] hover:bg-[#FEF3C7] cursor-pointer"
+                >
+                  <ShieldAlert className="h-3.5 w-3.5" />
+                  <span>EDT démo (5 conflits)</span>
+                </button>
+              </>
             )}
 
             {studioEditable && (
@@ -1138,6 +1296,66 @@ export function M1TimetablePanel({
         </div>
       )}
 
+      {/* E-05 / E-04: Pre-Publish Conflict Report & System Resolutions */}
+      {isN1 && conflictsReport && conflictsReport.blockingConflictsCount > 0 && (
+        <section className="space-y-3 rounded-3xl border border-[#DC220B]/30 bg-[#FDECEB]/65 p-4 print:hidden">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <ShieldAlert className="h-4 w-4 text-[#DC220B]" />
+              <h3 className="text-xs font-bold text-[#991B1B]">
+                Rapport de conflits (E-05 / E-04) — {conflictsReport.blockingConflictsCount} conflit(s) bloquant(s)
+              </h3>
+            </div>
+            <StatusBadge variant="red" mono>
+              {conflictsReport.blockingConflictsCount} bloquant(s)
+            </StatusBadge>
+          </div>
+          <div className="space-y-2.5">
+            {conflictsReport.conflicts.map((item) => (
+              <div
+                key={item.seance_id}
+                className="rounded-2xl border border-[#DC220B]/20 bg-white p-3 space-y-2"
+              >
+                <div className="text-xs font-bold text-[#1D1D1F]">{item.seance_label}</div>
+                <div className="space-y-0.5 text-[11px] text-[#991B1B]">
+                  {item.conflicts.map((c, idx) => (
+                    <div key={`${item.seance_id}-${idx}`}>
+                      · [{c.rule}] {c.message}
+                    </div>
+                  ))}
+                </div>
+                {item.resolutions.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {item.resolutions.map((prop) => (
+                      <button
+                        key={prop.id}
+                        type="button"
+                        disabled={resolvingConflictId === item.seance_id}
+                        onClick={() => void handleApplyResolution(item.seance_id, prop)}
+                        className="rounded-full border border-[#00752E]/30 bg-[#EAF6EE] px-2.5 py-1 text-[11px] font-semibold text-[#00752E] hover:bg-[#00752E] hover:text-white disabled:opacity-50 cursor-pointer"
+                      >
+                        Résoudre : {prop.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* E-10 / RG-21: Indebted Student Non-Blocking Warning Banner */}
+      {isN1 && activeDebtOverlaps.length > 0 && viewMode !== 'exams' && (
+        <div className="rounded-2xl border border-[#D97706]/30 bg-[#FFFBEB] px-4 py-2.5 text-xs text-[#92400E] print:hidden">
+          <span className="font-bold">Avertissement étudiant endetté (E-10 / RG-21) : </span>
+          {activeDebtOverlaps.map((d) => {
+            const ov = d.overlaps[0];
+            return `${d.etudiant_nom} (${d.module_code} · ${d.groupe_dette_code} chevauche ${ov.module_code} le ${ov.jour_semaine} ${ov.creneau_horaire})`;
+          }).join(' | ')}
+        </div>
+      )}
+
       {/* Active View: Week Grid or Semestrial Program */}
       <div className="w-full print:my-auto print:pt-2">
         {(() => {
@@ -1245,6 +1463,7 @@ export function M1TimetablePanel({
                   seances={visibleSeances}
                   modules={meta?.modules ?? []}
                   labels={labels}
+                  calendar={calendarSummary}
                   onWeekChange={setActiveSemesterWeek}
                   renderWeeklyProgram={(week) => {
                     const weekPending = week

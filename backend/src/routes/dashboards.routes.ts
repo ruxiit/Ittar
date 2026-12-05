@@ -52,7 +52,7 @@ function computeDepartmentDashboard(departementId: string) {
   const modMap = new Map(deptModules.map((m) => [m.id, m]));
 
   const studentsOverThreshold = Array.from(studentAbsenceCounts.values())
-    .filter((x) => x.unjustified_counted > params.seuil_absences)
+    .filter((x) => x.unjustified_counted >= params.seuil_absences)
     .map((x) => ({
       etudiant_id: x.etudiant_id,
       etudiant_nom: userMap.get(x.etudiant_id)?.nom_complet ?? 'Étudiant',
@@ -71,7 +71,7 @@ function computeDepartmentDashboard(departementId: string) {
       module_nom: m.nom ?? m.intitule ?? m.code,
       absences_comptees: m.absences_comptees !== false,
       total_absences: totalAbs,
-      students_over_threshold: rows.filter((r) => r.unjustified_counted > params.seuil_absences).length,
+      students_over_threshold: rows.filter((r) => r.unjustified_counted >= params.seuil_absences).length,
     };
   });
 

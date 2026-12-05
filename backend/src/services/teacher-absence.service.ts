@@ -424,8 +424,8 @@ async function runDetectSweep(
           occurrence_id: occ.id,
           entry: buildNotificationEntry({
             destinataire_id: chef.id,
-            titre: `Absence enseignant détectée — ${teacherName} (${moduleCode})`,
-            message: `Aucune session QR ni prise de présence enregistrée pour ${teacherName} en ${moduleCode} le ${dateStr} (${occ.creneau_horaire}, ${occ.salle_code}).`,
+            titre: `Enseignant absent présumé — ${teacherName} (${moduleCode})`,
+            message: `Aucune session QR ni prise de présence enregistrée (+15 min) pour ${teacherName} en ${moduleCode} le ${dateStr} (${occ.creneau_horaire}, ${occ.salle_code}).`,
             severite: 'WARNING',
             type: 'TEACHER_ABSENCE',
             lien_action: '/portal?tab=timetable',

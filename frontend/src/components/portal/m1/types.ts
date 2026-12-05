@@ -281,6 +281,53 @@ export interface TimelineStep {
   actor: string | null;
 }
 
+export interface EdtConflictReportItem {
+  seance_id: string;
+  seance_label: string;
+  conflicts: Array<{ rule: string; resource: string; message: string }>;
+  resolutions: Array<{
+    id: string;
+    jour_semaine: string;
+    creneau_horaire: string;
+    salle_code: string;
+    enseignant_id: string;
+    enseignant_nom?: string;
+    label: string;
+  }>;
+}
+
+export interface EdtConflictsReportResponse {
+  edt_id: string;
+  blockingConflictsCount: number;
+  canPublish: boolean;
+  conflicts: EdtConflictReportItem[];
+  warnings: Array<{ seance_id: string; warnings: Array<{ code: string; message: string }> }>;
+}
+
+export interface GovernanceCalendarSummary {
+  jours_feries: Array<{ date: string; label: string }>;
+  vacances: Array<{ debut: string; fin: string; label: string }>;
+  ramadan_debut: string | null;
+  ramadan_fin: string | null;
+}
+
+export interface GovernanceDebtSummaryItem {
+  id: string;
+  etudiant_id: string;
+  etudiant_nom: string;
+  module_id: string;
+  module_code: string;
+  groupe_dette_code: string;
+  seance_choisie_id: string | null;
+  overlaps: Array<{
+    module_code: string;
+    jour_semaine: string;
+    creneau_horaire: string;
+    debt_seance_id: string;
+    own_seance_id: string;
+  }>;
+}
+
 export interface EdtStatsResponse {
   totalEdts: number;
   publishedEdts: number;
@@ -334,7 +381,9 @@ export interface TeacherAbsenceAlertItem {
   jour_semaine: string;
   creneau_horaire: string;
   salle_code: string;
-  statut: 'SIGNALE' | 'RATTRAPAGE_DEMANDE' | 'JUSTIFIE' | 'CLOTURE' | string;
+  statut: 'SIGNALE' | 'RATTRAPAGE_DEMANDE' | 'CONFIRMEE' | 'JUSTIFIE' | 'CLOTURE' | string;
+  remplacant_id?: string | null;
+  remplacant_nom?: string | null;
   motif_resolution?: string | null;
   detected_at: string;
   resolved_at?: string | null;

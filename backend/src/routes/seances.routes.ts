@@ -1037,7 +1037,7 @@ router.patch(
 
       const nextSectionId = existing.section_id || edt?.section_id || '';
       let nextGroupeId: string | null = existing.groupe_id;
-      if (nextType === 'CM') {
+      if (nextType === 'CM' || nextType === 'EMD') {
         nextGroupeId = null;
       } else if (body.groupe_id !== undefined) {
         nextGroupeId =
@@ -1046,7 +1046,7 @@ router.patch(
             : null;
       }
 
-      if (nextType !== 'CM') {
+      if (nextType !== 'CM' && nextType !== 'EMD') {
         if (!nextGroupeId) {
           return res.status(400).json({
             error: `Un groupe cible est obligatoire pour une séance ${nextType}`,
@@ -1239,6 +1239,20 @@ router.patch(
         memSeance.r13_verifie = nextR13Verifie;
         memSeance.updated_at = now;
         updatedSeance = memSeance;
+
+        if (edt && isEdtLocked(edt) && allowPublishedEdit) {
+          for (const occ of store.seance_occurrences) {
+            if (occ.seance_id === id && occ.statut === 'PLANIFIEE' && !occ.est_modifiee) {
+              occ.salle_code = nextSalleCode;
+              occ.enseignant_id = nextEnseignantId;
+              if (occ.type_grille !== 'RAMADAN') {
+                occ.creneau_horaire = nextCreneau;
+                occ.heure_debut = parsedSlot.startStr;
+                occ.heure_fin = parsedSlot.endStr;
+              }
+            }
+          }
+        }
       }
 
       await logAudit({
