@@ -1240,8 +1240,7 @@ export function M2AttendancePanel({
     if (initialSeanceId && teacherSeances.some((s) => s.id === initialSeanceId)) {
       return initialSeanceId;
     }
-    const alreadyActive = teacherSeances.find((s) => s.qr_actif);
-    return alreadyActive?.id ?? teacherSeances[0]?.id ?? '';
+    return teacherSeances[0]?.id ?? '';
   }, [initialSeanceId, selectedSeanceId, teacherSeances]);
 
   const activeSeanceObj = useMemo(
@@ -1318,40 +1317,7 @@ export function M2AttendancePanel({
     };
   }, [activeSeanceId, roleKind, selectedOccId]);
 
-  // Sync active QR state if selected seance already has qr_actif === true
-  useEffect(() => {
-    if (roleKind !== 'TEACHER' || !activeSeanceId) return;
-    const selected = teacherSeances.find((s) => s.id === activeSeanceId);
-    if (!selected?.qr_actif) return;
-
-    let cancelled = false;
-    async function fetchCurrentQr() {
-      try {
-        const res = await apiRequest<QrSessionResponse>(
-          `/seances/${activeSeanceId}/qr/current`
-        );
-        if (cancelled) return;
-        setQrData(res.qr);
-        if (res.occurrence_id) {
-          setSelectedOccId(res.occurrence_id);
-        }
-        setLiveCheckedIn(res.checkedInStudents ?? []);
-        setLiveTotalEnrolled(res.totalEnrolled ?? 0);
-        lastLiveCountRef.current = (res.checkedInStudents ?? []).length;
-        setQrFetchedAtMs(Date.now());
-        setNowMs(Date.now());
-        setQrActive(true);
-        setSessionStarted(true);
-        setQrError(null);
-      } catch {
-        // Session may have expired
-      }
-    }
-    void fetchCurrentQr();
-    return () => {
-      cancelled = true;
-    };
-  }, [activeSeanceId, copy.sectionWideLabel, roleKind, teacherSeances]);
+  // Session only starts when the teacher explicitly clicks "Start Session"
 
   // Poll /qr/current every 2s while QR is active to update live log & capture instant post-scan rotations
   useEffect(() => {
@@ -2067,7 +2033,11 @@ export function M2AttendancePanel({
                       disabled={qrBusy || finalizeBusy}
                       className="inline-flex items-center gap-1.5 rounded-full bg-[#00752E] px-4 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#005C24] disabled:opacity-60 cursor-pointer"
                     >
-                      <Play className="h-3.5 w-3.5" />
+                      {qrBusy ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Play className="h-3.5 w-3.5" />
+                      )}
                       <span>{copy.startSessionBtn}</span>
                     </button>
                   ) : (

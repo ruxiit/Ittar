@@ -1342,7 +1342,7 @@ export function createDemoDataset(passwordRounds = 8, includeDefaultWishes = fal
   const seances: Seance[] = [
     // Section A (PUBLIE) — Core 4 seances (IDs 1..4)
     buildSeance(1, EDT_SEC_A_ID, SEC_INFO_A_ID, modules[0].id, null, teacherIds[0], 'AMPHI-A', 'CM', 'DIMANCHE', '08:00-09:30', '2026-11-29', 'PUBLIEE', false),
-    buildSeance(2, EDT_SEC_A_ID, SEC_INFO_A_ID, modules[0].id, GRP_INFO_G1_ID, teacherIds[0], 'SALLE-I01', 'TD', 'LUNDI', '08:00-09:30', '2026-11-30', 'PUBLIEE', true),
+    buildSeance(2, EDT_SEC_A_ID, SEC_INFO_A_ID, modules[0].id, GRP_INFO_G1_ID, teacherIds[0], 'SALLE-I01', 'TD', 'LUNDI', '08:00-09:30', '2026-11-30', 'PUBLIEE', false),
     buildSeance(3, EDT_SEC_A_ID, SEC_INFO_A_ID, modules[1].id, GRP_INFO_G2_ID, teacherIds[1], 'SALLE-TP1', 'TP', 'LUNDI', '08:00-09:30', '2026-11-30', 'PUBLIEE', false),
     buildSeance(4, EDT_SEC_A_ID, SEC_INFO_A_ID, modules[2].id, null, teacherIds[2], 'AMPHI-B', 'CM', 'MARDI', '09:30-11:00', '2026-12-01', 'PUBLIEE', false),
     // Section B (BROUILLON, IDs 5..8) — independent CM times & ready for N1 demo
@@ -1463,19 +1463,8 @@ export function createDemoDataset(passwordRounds = 8, includeDefaultWishes = fal
     }
   }
 
-  // 10b. Active QR Session on seance 2 (ALGO3 TD G1)
-  const sessions_qr: SessionQR[] = [
-    {
-      id: deterministicUuid(18, 1),
-      seance_id: seances[1].id,
-      enseignant_id: teacherIds[0],
-      nonce_secret: 'ittar-seed-qr-nonce-seance-2',
-      active: true,
-      demarre_a: new Date().toISOString(),
-      expire_a: new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString(),
-      cloture_a: null,
-    },
-  ];
+  // 10b. No pre-started QR sessions: teachers explicitly start each session
+  const sessions_qr: SessionQR[] = [];
 
   // 11. Sample Presences (linked to published seances 1 & 2)
   const g1Student1Id = deterministicUuid(4, 1);
