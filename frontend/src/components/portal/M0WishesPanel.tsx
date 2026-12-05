@@ -2146,25 +2146,34 @@ export function M0WishesPanel({
                     {t.quickDurationLabel}
                   </span>
                   <div className="flex flex-wrap gap-1.5">
-                    {[2, 5, 7, 14, 30].map((days) => (
-                      <button
-                        key={days}
-                        type="button"
-                        onClick={() => {
-                          const base = campaignModal.start_date
-                            ? new Date(`${campaignModal.start_date}T08:00:00.000Z`)
-                            : new Date();
-                          const nextEnd = new Date(base.getTime() + days * 24 * 60 * 60 * 1000);
-                          setCampaignModal({
-                            ...campaignModal,
-                            end_date: nextEnd.toISOString().slice(0, 10),
-                          });
-                        }}
-                        className="rounded-full bg-[#F5F5F7] hover:bg-[#EAEAEF] px-3 py-1 text-[11px] font-bold text-[#1D1D1F] transition"
-                      >
-                        {days} {t.daysUnit}
-                      </button>
-                    ))}
+                    {[2, 5, 7, 14, 30].map((days) => {
+                      const base = campaignModal.start_date
+                        ? new Date(`${campaignModal.start_date}T08:00:00.000Z`)
+                        : new Date();
+                      const expectedEnd = new Date(base.getTime() + days * 24 * 60 * 60 * 1000)
+                        .toISOString()
+                        .slice(0, 10);
+                      const isSelected = campaignModal.end_date === expectedEnd;
+                      return (
+                        <button
+                          key={days}
+                          type="button"
+                          onClick={() => {
+                            setCampaignModal({
+                              ...campaignModal,
+                              end_date: expectedEnd,
+                            });
+                          }}
+                          className={`rounded-full px-3 py-1 text-[11px] font-bold transition ${
+                            isSelected
+                              ? 'bg-[#00752E] text-white shadow-[0_2px_6px_rgba(0,117,46,0.22)]'
+                              : 'bg-[#F5F5F7] hover:bg-[#EAEAEF] text-[#1D1D1F]'
+                          }`}
+                        >
+                          {days} {t.daysUnit}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               </div>
