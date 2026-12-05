@@ -159,6 +159,8 @@ const M0_LABELS: Record<
     loadError: string;
     opError: string;
     wishSavedMsg: string;
+    wishSubmittedBtn: string;
+    wishSubmittedLockedMsg: string;
     minChoicesErr: string;
     statusOpen: string;
     statusClosed: string;
@@ -232,6 +234,8 @@ const M0_LABELS: Record<
     loadError: 'تعذر التحميل',
     opError: 'تعذر التنفيذ',
     wishSavedMsg: 'تم إرسال الرغبات',
+    wishSubmittedBtn: 'تم إرسال الرغبات',
+    wishSubmittedLockedMsg: 'تم حفظ وإرسال رغباتك بنجاح — لا يمكن التعديل أو الإرسال مرة أخرى.',
     minChoicesErr: 'اختر 3 رغبات على الأقل',
     statusOpen: 'مفتوحة',
     statusClosed: 'مغلقة',
@@ -304,6 +308,8 @@ const M0_LABELS: Record<
     loadError: 'Erreur de chargement',
     opError: 'Opération échouée',
     wishSavedMsg: 'Vœux envoyés',
+    wishSubmittedBtn: 'Vœux envoyés',
+    wishSubmittedLockedMsg: 'Vos vœux ont été enregistrés et envoyés — modification et nouvel envoi verrouillés.',
     minChoicesErr: 'Au moins 3 vœux requis',
     statusOpen: 'Ouverte',
     statusClosed: 'Clôturée',
@@ -376,6 +382,8 @@ const M0_LABELS: Record<
     loadError: 'Load failed',
     opError: 'Action failed',
     wishSavedMsg: 'Wishes submitted',
+    wishSubmittedBtn: 'Wishes submitted',
+    wishSubmittedLockedMsg: 'Your wishes have been saved and submitted — editing and resubmission are locked.',
     minChoicesErr: 'Select at least 3 choices',
     statusOpen: 'Open',
     statusClosed: 'Closed',
@@ -932,6 +940,7 @@ export function M0WishesPanel({
   };
 
   const handleSubmitWishes = async () => {
+    if (hasSubmitted) return;
     if (choices.length < 3 || choices.length > 4) {
       setBanner({ kind: 'err', text: t.minChoicesErr });
       return;
@@ -1032,6 +1041,9 @@ export function M0WishesPanel({
     [campaign, lang]
   );
 
+  const hasSubmitted = Boolean(isTeacher && data?.wishes && data.wishes.length > 0);
+  const isTeacherLocked = !campaign?.ouverte || hasSubmitted;
+
   const filteredCoverage = useMemo(() => {
     const rows = data?.coverage ?? [];
     if (coverageFilter === 'missing') return rows.filter((r) => r.missing > 0);
@@ -1115,7 +1127,7 @@ export function M0WishesPanel({
               {stats.submittedCount}/{stats.totalTeachers}
             </span>
           )}
-          {isGovernance && (
+          {isGovernance && campaign && (
             <button
               type="button"
               onClick={() => apiDownloadBlob('/wishes/pdf', `charges-${campaign?.semestre ?? 'S5'}.pdf`)}
@@ -1182,10 +1194,19 @@ export function M0WishesPanel({
             </div>
           ) : (
             <div className="space-y-3">
+              {hasSubmitted && (
+                <div className="flex items-center gap-2.5 rounded-2xl border border-[#00752E]/20 bg-[#EAF6EE] px-4 py-2.5 text-xs font-semibold text-[#005C24]">
+                  <SolidLockIcon className="w-4 h-4 shrink-0" />
+                  <span>{t.wishSubmittedLockedMsg}</span>
+                </div>
+              )}
+
               <Reorder.Group
                 axis="y"
                 values={choices}
-                onReorder={handleReorderChoices}
+                onReorder={(next) => {
+                  if (!isTeacherLocked) handleReorderChoices(next);
+                }}
                 className="space-y-2.5"
               >
                 {choices.map((choice, idx) => (
@@ -1195,7 +1216,7 @@ export function M0WishesPanel({
                     index={idx}
                     total={choices.length}
                     modules={modules}
-                    disabled={!campaign?.ouverte}
+                    disabled={isTeacherLocked}
                     onMove={moveChoice}
                     onUpdate={updateChoice}
                     onRemove={removeChoice}
@@ -1205,10 +1226,10 @@ export function M0WishesPanel({
 
               {/* Bottom Pill Dock */}
               <div className="flex flex-wrap items-center gap-2.5 rounded-3xl bg-white border border-black/[0.06] p-3 shadow-[0_1px_4px_rgba(0,0,0,0.03)]">
-                {choices.length < 4 && (
+                {choices.length < 4 && !hasSubmitted && (
                   <button
                     type="button"
-                    disabled={!campaign?.ouverte}
+                    disabled={isTeacherLocked}
                     onClick={addChoice}
                     className="inline-flex items-center gap-1.5 h-10 px-4 rounded-full bg-[#F5F5F7] hover:bg-[#EAEAEF] text-xs font-bold text-[#1D1D1F] disabled:opacity-40 transition active:scale-[0.98]"
                   >
@@ -1219,7 +1240,7 @@ export function M0WishesPanel({
 
                 <input
                   type="text"
-                  disabled={!campaign?.ouverte}
+                  disabled={isTeacherLocked}
                   value={remarque}
                   onChange={(e) => setRemarque(e.target.value)}
                   placeholder={t.remarksPlaceholder}
@@ -1228,12 +1249,16 @@ export function M0WishesPanel({
 
                 <button
                   type="button"
-                  disabled={!campaign?.ouverte || busyKey === 'submit-wishes'}
+                  disabled={isTeacherLocked || busyKey === 'submit-wishes'}
                   onClick={handleSubmitWishes}
-                  className="inline-flex items-center gap-2 h-10 px-5 rounded-full bg-[#00752E] hover:bg-[#006125] text-white text-xs font-bold shadow-[0_2px_8px_rgba(0,117,46,0.22)] disabled:opacity-50 transition active:scale-[0.98]"
+                  className="inline-flex items-center gap-2 h-10 px-5 rounded-full bg-[#00752E] hover:bg-[#006125] text-white text-xs font-bold shadow-[0_2px_8px_rgba(0,117,46,0.22)] disabled:opacity-50 disabled:cursor-not-allowed transition active:scale-[0.98]"
                 >
-                  <SolidSendIcon className="w-3.5 h-3.5 rtl:rotate-180" />
-                  <span>{t.submitChoicesBtn}</span>
+                  {hasSubmitted ? (
+                    <SolidLockIcon className="w-3.5 h-3.5" />
+                  ) : (
+                    <SolidSendIcon className="w-3.5 h-3.5 rtl:rotate-180" />
+                  )}
+                  <span>{hasSubmitted ? t.wishSubmittedBtn : t.submitChoicesBtn}</span>
                   <span className="rounded-full bg-white/20 px-2 py-0.5 text-[11px] tabular-nums">
                     {choices.length}
                   </span>
@@ -1291,7 +1316,26 @@ export function M0WishesPanel({
       )}
 
       {/* ─── GOVERNANCE VIEW (N1, N2, N3) ────────────────────────────────── */}
-      {isGovernance && (
+      {isGovernance && !campaign && (
+        <div className="rounded-3xl bg-white border border-black/[0.06] p-8 shadow-[0_1px_4px_rgba(0,0,0,0.03)] flex flex-col items-center text-center gap-3">
+          <div className="w-12 h-12 rounded-2xl bg-[#F5F5F7] text-[#6E6E73] flex items-center justify-center">
+            <SolidClipboardIcon className="w-6 h-6" />
+          </div>
+          <h3 className="text-sm font-bold text-[#1D1D1F]">{t.noCampaign}</h3>
+          {isN1 && (
+            <button
+              type="button"
+              onClick={() => openCampaignModal(true)}
+              className="inline-flex items-center gap-1.5 h-10 px-5 rounded-full bg-[#00752E] hover:bg-[#006125] text-white text-xs font-bold shadow-[0_2px_8px_rgba(0,117,46,0.22)] transition active:scale-[0.98]"
+            >
+              <SolidPlusIcon className="w-3.5 h-3.5" />
+              <span>{t.createCampaignBtn}</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {isGovernance && campaign && (
         <div
           onPointerDown={handleSwipeStart}
           onPointerUp={handleSwipeEnd}

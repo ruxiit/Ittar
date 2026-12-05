@@ -101,7 +101,7 @@ export interface DemoDataset {
   delegations: DelegationRecord[];
 }
 
-export function createDemoDataset(passwordRounds = 8): DemoDataset {
+export function createDemoDataset(passwordRounds = 8, includeDefaultWishes = false): DemoDataset {
   const passwordHash = bcrypt.hashSync(DEMO_PASSWORD, passwordRounds);
 
   // 1. Faculties (8 faculties per CDC v2 referentiel)
@@ -2314,8 +2314,8 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
     grilles_horaires,
     parametres_departement,
     inscriptions_dettes,
-    campagnes_voeux,
-    voeux,
+    campagnes_voeux: includeDefaultWishes ? campagnes_voeux : ([] as CampagneVoeux[]),
+    voeux: includeDefaultWishes ? voeux : ([] as VoeuEnseignant[]),
     affectations,
     absences_enseignants,
     delegations,

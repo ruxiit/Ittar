@@ -6,7 +6,7 @@ import type { Server } from 'node:http';
 import PDFDocument from 'pdfkit';
 import config from '../config/index.js';
 import app from '../src/app.js';
-import { deterministicUuid } from '../src/data/demo-dataset.js';
+import { createDemoDataset, deterministicUuid } from '../src/data/demo-dataset.js';
 import store, { resetStore } from '../src/data/store.js';
 import { detectConflicts, resolveTeacherRank } from '../src/services/conflict-engine.service.js';
 
@@ -2002,6 +2002,10 @@ describe('Batch 1 Academic Structuring, Teacher Ranks, Week Edits & Rattrapage R
       rM05.statut = 'MAINTENANCE';
       rM05.statut_r13 = 'MAINTENANCE';
     }
+
+    const seededWishes = createDemoDataset(8, true);
+    store.campagnes_voeux.splice(0, store.campagnes_voeux.length, ...seededWishes.campagnes_voeux);
+    store.voeux.splice(0, store.voeux.length, ...seededWishes.voeux);
 
     // Check pre-generation wishes & scarcity preview
     const previewRes = await api(`/api/edt/generator-preview?semestre_id=${SEM_IA_S1_ID}`, {

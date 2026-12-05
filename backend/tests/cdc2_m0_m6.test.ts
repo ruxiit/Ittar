@@ -4,7 +4,7 @@ import { after, before, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Server } from 'node:http';
 import app from '../src/app.js';
-import { deterministicUuid } from '../src/data/demo-dataset.js';
+import { createDemoDataset, deterministicUuid } from '../src/data/demo-dataset.js';
 import store, { resetStore } from '../src/data/store.js';
 import config from '../config/index.js';
 
@@ -60,6 +60,9 @@ after(async () => {
 
 beforeEach(() => {
   resetStore();
+  const seeded = createDemoDataset(8, true);
+  store.campagnes_voeux.splice(0, store.campagnes_voeux.length, ...seeded.campagnes_voeux);
+  store.voeux.splice(0, store.voeux.length, ...seeded.voeux);
 });
 
 describe('CDC Ver 2.0 — M0, M1..M6 & RG Rules Verification', () => {

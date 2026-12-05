@@ -39,7 +39,6 @@ import type {
   EdtMetaResponse,
   EdtStatsResponse,
   GovernanceCalendarSummary,
-  GovernanceDebtSummaryItem,
   SeanceItem,
   TeacherAbsenceAlertItem,
 } from './m1/types';
@@ -185,7 +184,6 @@ export function M1TimetablePanel({
     report: EdtConflictsReportResponse;
   } | null>(null);
   const [resolvingConflictId, setResolvingConflictId] = useState<string | null>(null);
-  const [debtWarnings, setDebtWarnings] = useState<GovernanceDebtSummaryItem[]>([]);
   const [calendarSummary, setCalendarSummary] = useState<GovernanceCalendarSummary | null>(null);
 
   const triggerRefresh = useCallback(() => {
@@ -213,7 +211,7 @@ export function M1TimetablePanel({
     let active = true;
     async function loadBase() {
       try {
-        const [edtRes, metaRes, seancesRes, ratRes, teacherAbsRes, statsRes, debtsRes, calRes] = await Promise.all([
+        const [edtRes, metaRes, seancesRes, ratRes, teacherAbsRes, statsRes, calRes] = await Promise.all([
           apiRequest<{ emplois_du_temps: EdtItem[] }>('/edt'),
           apiRequest<EdtMetaResponse>('/edt/meta'),
           apiRequest<{ seances: SeanceItem[] }>('/seances'),
@@ -232,11 +230,6 @@ export function M1TimetablePanel({
           hasTimetableGovStats
             ? apiRequest<EdtStatsResponse>('/edt/stats').catch(() => null)
             : Promise.resolve(null),
-          isN1
-            ? apiRequest<{ debts: GovernanceDebtSummaryItem[] }>('/governance/debts').catch(() => ({
-                debts: [],
-              }))
-            : Promise.resolve({ debts: [] }),
           apiRequest<{ calendar: GovernanceCalendarSummary }>('/governance/calendar').catch(() => null),
         ]);
         if (!active) return;
@@ -253,7 +246,6 @@ export function M1TimetablePanel({
         setDemandes(ratRes.demandes ?? []);
         setTeacherAbsences(teacherAbsRes.absences ?? []);
         setStats(statsRes);
-        setDebtWarnings(debtsRes.debts ?? []);
         setCalendarSummary(calRes?.calendar ?? null);
         setSelectedEdtId((prev) => {
           if ((isTeacher || isStudent) && prev === 'ALL' && list.length > 0) return 'ALL';
@@ -329,11 +321,6 @@ export function M1TimetablePanel({
 
   const conflictsReport =
     conflictsEntry && conflictsEntry.key === conflictsKey ? conflictsEntry.report : null;
-
-  const activeDebtOverlaps = useMemo(
-    () => debtWarnings.filter((d) => !d.seance_choisie_id && Array.isArray(d.overlaps) && d.overlaps.length > 0),
-    [debtWarnings]
-  );
 
   const existingRevisionDraft = useMemo(() => {
     if (!selectedEdt || selectedEdt.statut !== 'PUBLIE') return null;
@@ -795,26 +782,6 @@ export function M1TimetablePanel({
     }
   };
 
-  const handleCreateDemoConflictsDraft = async () => {
-    setBanner(null);
-    try {
-      const res = await apiRequest<{ edt: EdtItem; conflictsCreated: number }>(
-        '/edt/demo-conflicts-draft',
-        { method: 'POST' }
-      );
-      setSelectedEdtId(res.edt.id);
-      setViewMode('week');
-      setBanner({
-        variant: 'warning',
-        message: `EDT de départ chargé avec ${res.conflictsCreated} conflits (E-05 / E-04).`,
-      });
-      triggerRefresh();
-      onDataChanged?.();
-    } catch (err) {
-      showError(err);
-    }
-  };
-
   const handleSwapSeances = async (sourceId: string, targetId: string) => {
     if (!studioEditable) return;
     setMutatingId(sourceId);
@@ -1019,24 +986,14 @@ export function M1TimetablePanel({
             )}
 
             {isN1 && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setNewEdtOpen(true)}
-                  className="inline-flex items-center gap-1 rounded-full bg-[#F5F5F7] px-3 py-1.5 text-xs font-semibold text-[#1D1D1F] hover:bg-[#EAEAEF]"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  <span>{labels.createEdt}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleCreateDemoConflictsDraft()}
-                  className="inline-flex items-center gap-1 rounded-full border border-[#D97706]/35 bg-[#FFFBEB] px-3 py-1.5 text-xs font-semibold text-[#92400E] hover:bg-[#FEF3C7] cursor-pointer"
-                >
-                  <ShieldAlert className="h-3.5 w-3.5" />
-                  <span>{labels.demoConflictsBtn}</span>
-                </button>
-              </>
+              <button
+                type="button"
+                onClick={() => setNewEdtOpen(true)}
+                className="inline-flex items-center gap-1 rounded-full bg-[#F5F5F7] px-3 py-1.5 text-xs font-semibold text-[#1D1D1F] hover:bg-[#EAEAEF]"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>{labels.createEdt}</span>
+              </button>
             )}
 
             {studioEditable && (
@@ -1342,19 +1299,6 @@ export function M1TimetablePanel({
             ))}
           </div>
         </section>
-      )}
-
-      {/* E-10 / RG-21: Indebted Student Non-Blocking Warning Banner */}
-      {isN1 && activeDebtOverlaps.length > 0 && viewMode !== 'exams' && (
-        <div className="rounded-2xl border border-[#D97706]/30 bg-[#FFFBEB] px-4 py-2.5 text-xs text-[#92400E] print:hidden">
-          <span className="font-bold">{labels.debtWarningTitle}</span>
-          {activeDebtOverlaps.map((d) => {
-            const ov = d.overlaps[0];
-            const ownTarget = ov.own_label ?? ov.module_code ?? '';
-            const dayLabel = labels.days[ov.jour_semaine] ?? ov.jour_semaine;
-            return `${d.etudiant_nom} (${d.module_code} · ${d.groupe_dette_code} ${labels.debtOverlapWith} ${ownTarget} ${labels.debtOverlapOnDay} ${dayLabel} ${ov.creneau_horaire})`;
-          }).join(' | ')}
-        </div>
       )}
 
       {/* Active View: Week Grid or Semestrial Program */}

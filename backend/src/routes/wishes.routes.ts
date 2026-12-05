@@ -157,22 +157,42 @@ router.get(
         ? req.query.departement_id.trim()
         : undefined;
 
+    const { permanents, vacataires } = getDepartmentTeachers(
+      requestedDeptId ?? user.departement_id ?? store.departements[0]?.id ?? ''
+    );
+    const currentTeacher =
+      user.role === ROLES.A2_ENSEIGNANT
+        ? store.utilisateurs.find((u) => u.id === user.id)
+        : undefined;
+    const deptForMods = requestedDeptId ?? user.departement_id ?? store.departements[0]?.id ?? '';
+    const deptModules = store.modules.filter((m) => m.departement_id === deptForMods);
+
     const campaign = resolveCampaignForUser(user, requestedDeptId);
     if (!campaign) {
       return res.json({
         campaign: null,
+        currentTeacherStatut: currentTeacher?.statut_enseignant ?? 'PERMANENT',
+        modules: deptModules,
         stats: null,
         wishes: [],
         allocations: [],
         coverage: [],
         workloads: [],
-        vacataires: [],
-        permanents: [],
+        vacataires: vacataires.map((t) => ({
+          id: t.id,
+          nom_complet: t.nom_complet,
+          grade: t.grade ?? 'VACATAIRE',
+          specialite: t.specialite ?? '',
+        })),
+        permanents: permanents.map((t) => ({
+          id: t.id,
+          nom_complet: t.nom_complet,
+          grade: t.grade ?? 'MCB',
+          specialite: t.specialite ?? '',
+        })),
         timeline: [],
       });
     }
-
-    const { permanents, vacataires } = getDepartmentTeachers(campaign.departement_id);
     const campWishes = store.voeux.filter((v) => v.campagne_id === campaign.id);
     const submittedIds = new Set(campWishes.map((v) => v.enseignant_id));
     const retardataires = permanents
@@ -230,12 +250,10 @@ router.get(
 
     const { coverage, workloads, summary } = computeCampaignCoverageAndWorkloads(campaign);
     const params = getDeptParams(campaign.departement_id);
-    const deptModules = store.modules.filter((m) => m.departement_id === campaign.departement_id);
     const closeMs = Date.parse(campaign.date_cloture);
     const msUntilClose = Number.isFinite(closeMs) ? closeMs - Date.now() : 0;
     const isJ2Window = msUntilClose > 0 && msUntilClose <= 2 * 24 * 60 * 60 * 1000 + 3_600_000;
 
-    const currentTeacher = user.role === ROLES.A2_ENSEIGNANT ? userMap.get(user.id) : null;
     const hasAllocations = campAllocations.length > 0;
     const isValidated = campaign.statut === 'VALIDEE';
 
@@ -384,6 +402,22 @@ router.post(
             tp_groupes: Math.max(0, Math.floor(Number(b.tp_groupes ?? 0))),
           }))
           .filter((b) => b.module_id.length > 0);
+      }
+
+      if (nextBesoins.length === 0) {
+        const targetSem =
+          typeof body.semestre === 'string' && body.semestre.trim()
+            ? body.semestre.trim().toUpperCase()
+            : existing?.semestre?.toUpperCase() ?? 'S5';
+        const deptMods = store.modules.filter((m) => m.departement_id === deptId);
+        const semMods = deptMods.filter((m) => m.semestre?.toUpperCase() === targetSem);
+        const sourceMods = semMods.length > 0 ? semMods : deptMods;
+        nextBesoins = sourceMods.map((m) => ({
+          module_id: m.id,
+          cm_sections: m.has_cm === false ? 0 : (m.nb_sections_cm ?? 1),
+          td_groupes: m.has_td === false ? 0 : (m.nb_groupes_td ?? 2),
+          tp_groupes: m.has_tp === false ? 0 : (m.nb_groupes_tp ?? 2),
+        }));
       }
 
       const nowIso = new Date().toISOString();
@@ -646,8 +680,14 @@ router.post(
         (v) => v.campagne_id === campaign.id && v.enseignant_id === user.id
       );
 
+      if (existingIdx >= 0) {
+        return res.status(409).json({
+          error: 'Vous avez déjà soumis votre fiche de vœux pour cette campagne.',
+        });
+      }
+
       const entry: VoeuEnseignant = {
-        id: existingIdx >= 0 ? store.voeux[existingIdx].id : crypto.randomUUID(),
+        id: crypto.randomUUID(),
         campagne_id: campaign.id,
         enseignant_id: user.id,
         choix: parsedChoix,
