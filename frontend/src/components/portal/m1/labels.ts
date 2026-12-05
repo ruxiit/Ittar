@@ -135,6 +135,7 @@ export interface M1Labels {
   printUniName: string;
   printFacultyPrefix: string;
   printDocTitle: string;
+  printExamDocTitle: string;
   printSectionLabel: string;
   printSemesterLabel: string;
   printYearLabel: string;
@@ -388,6 +389,7 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
     printUniName: 'جامعة باجي مختار – عنابة · Université Badji Mokhtar – Annaba',
     printFacultyPrefix: 'كلية التكنولوجيا',
     printDocTitle: 'جدول التوقيت الأسبوعي الرسمي',
+    printExamDocTitle: 'جدول الامتحانات الزمني الرسمي',
     printSectionLabel: 'الشعبة',
     printSemesterLabel: 'السداسي',
     printYearLabel: 'السنة الجامعية',
@@ -687,6 +689,7 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
     printUniName: 'Université Badji Mokhtar – Annaba · جامعة باجي مختار – عنابة',
     printFacultyPrefix: 'Faculté de Technologie',
     printDocTitle: 'Emploi du temps officiel',
+    printExamDocTitle: 'Calendrier officiel des examens',
     printSectionLabel: 'Section',
     printSemesterLabel: 'Semestre',
     printYearLabel: 'Année',
@@ -986,6 +989,7 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
     printUniName: 'Université Badji Mokhtar – Annaba · جامعة باجي مختار – عنابة',
     printFacultyPrefix: 'Faculty of Technology',
     printDocTitle: 'Official Weekly Timetable',
+    printExamDocTitle: 'Official Exam Timetable',
     printSectionLabel: 'Section',
     printSemesterLabel: 'Semester',
     printYearLabel: 'Academic Year',

@@ -968,15 +968,13 @@ export function ExamScheduleGeneratorPanel({
   const timelineDays = useMemo(() => {
     const entries = filteredEntries;
     if (entries.length === 0) return [];
-    const sortedDates = Array.from(new Set(entries.map((e) => e.date))).sort();
-    const minDate = sortedDates[0];
-    const maxDate = sortedDates[sortedDates.length - 1];
-    const fridays = getFridaysBetween(minDate, maxDate);
-    const allDates = Array.from(new Set([...sortedDates, ...fridays])).sort();
+    const sortedDates = Array.from(
+      new Set(entries.map((e) => e.date).filter((date) => !isFridayIso(date)))
+    ).sort();
 
-    return allDates.map((date) => ({
+    return sortedDates.map((date) => ({
       date,
-      isFriday: isFridayIso(date),
+      isFriday: false,
       items: entries.filter((e) => e.date === date),
     }));
   }, [filteredEntries]);
@@ -990,7 +988,7 @@ export function ExamScheduleGeneratorPanel({
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 print:space-y-0">
       {/* Apple Toast */}
       <AnimatePresence>
         {banner && (
@@ -998,7 +996,7 @@ export function ExamScheduleGeneratorPanel({
             initial={{ opacity: 0, y: -10, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -10, scale: 0.96 }}
-            className={`sticky top-3 z-40 flex items-center justify-between gap-2 rounded-2xl border px-4 py-2.5 text-xs font-semibold shadow-sm backdrop-blur-md ${
+            className={`sticky top-3 z-40 flex items-center justify-between gap-2 rounded-2xl border px-4 py-2.5 text-xs font-semibold shadow-sm backdrop-blur-md print:hidden ${
               banner.variant === 'error'
                 ? 'border-[#DC220B]/25 bg-[#FDECEB]/95 text-[#AC1300]'
                 : 'border-[#00752E]/20 bg-[#EAF6EE]/95 text-[#005C24]'
@@ -1020,7 +1018,7 @@ export function ExamScheduleGeneratorPanel({
       </AnimatePresence>
 
       {/* Top Apple Control Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-3xl border border-[#E5E5EA] bg-white p-3 sm:px-4">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-3xl border border-[#E5E5EA] bg-white p-3 sm:px-4 print:hidden">
         {readOnly ? (
           <div className="flex items-center gap-2">
             <Calendar className="h-4 w-4 text-[#00752E]" />
@@ -1195,7 +1193,7 @@ export function ExamScheduleGeneratorPanel({
             initial={{ opacity: 0, height: 0 }}
             animate={{ opacity: 1, height: 'auto' }}
             exit={{ opacity: 0, height: 0 }}
-            className="overflow-hidden"
+            className="overflow-hidden print:hidden"
           >
             <div className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-[#E5E5EA] bg-white p-3">
               {savedSchedules.map((sch) => (
@@ -1227,7 +1225,7 @@ export function ExamScheduleGeneratorPanel({
 
       {/* Diagnostics */}
       {diagnostics.length > 0 && (
-        <div className="space-y-1.5 rounded-3xl border border-[#DC220B]/25 bg-[#FDECEB] p-4">
+        <div className="space-y-1.5 rounded-3xl border border-[#DC220B]/25 bg-[#FDECEB] p-4 print:hidden">
           <div className="flex items-center gap-1.5 text-xs font-bold text-[#AC1300]">
             <AlertTriangle className="h-4 w-4" />
             <span>{c.diagnosticsTitle}</span>
@@ -1256,9 +1254,9 @@ export function ExamScheduleGeneratorPanel({
 
       {/* Main Timetable Workspace */}
       {preview?.ok && (
-        <section className="space-y-3 rounded-3xl border border-[#E5E5EA] bg-white p-4">
+        <section className="space-y-3 rounded-3xl border border-[#E5E5EA] bg-white p-4 print:space-y-0 print:rounded-none print:border-none print:p-0">
           {/* Minimal Status + Filters Strip */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 print:hidden">
             <div className="flex items-center gap-1.5">
               <span className="inline-flex items-center gap-1 rounded-full bg-[#EAF6EE] px-2.5 py-1 font-mono text-[11px] font-bold text-[#00752E]">
                 <ShieldCheck className="h-3.5 w-3.5" />
@@ -1340,208 +1338,8 @@ export function ExamScheduleGeneratorPanel({
               }
             }}
           >
-            {displayMode === 'grid' ? (
-              <div className="overflow-x-auto rounded-2xl border border-[#E5E5EA]">
-                <table className="w-full min-w-[720px] border-collapse text-xs">
-                  <thead>
-                    <tr className="border-b border-[#E5E5EA] bg-[#F5F5F7]">
-                      <th className="sticky start-0 z-10 w-24 border-e border-[#E5E5EA] bg-[#F5F5F7] px-3 py-2.5 text-start font-mono text-[11px] font-bold text-[#6E6E73]">
-                        <Clock className="h-3.5 w-3.5" />
-                      </th>
-                      {timelineDays.map((day) => (
-                        <th
-                          key={day.date}
-                          className={`min-w-[155px] border-e border-[#E5E5EA] px-3 py-2 text-start last:border-e-0 ${
-                            day.isFriday ? 'bg-[#FDECEB]/60 text-[#AC1300]' : 'text-[#1D1D1F]'
-                          }`}
-                        >
-                          <div className="font-mono text-[11px] font-bold">{day.date.slice(5)}</div>
-                          <div className="text-[10px] font-medium opacity-75">
-                            {day.isFriday
-                              ? c.fridayClosed
-                              : localizeDayName(day.items[0]?.jourSemaine, lang)}
-                          </div>
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#F0F0F5]">
-                    {gridTimeSlots.map((slot) => (
-                      <tr key={slot}>
-                        <td className="sticky start-0 z-10 border-e border-[#E5E5EA] bg-[#FBFBFD] px-3 py-3 align-top font-mono text-[11px] font-bold text-[#1D1D1F]">
-                          {slot}
-                        </td>
-                        {timelineDays.map((day) => {
-                          const cellKey = `${day.date}|${slot}`;
-                          const cellItems = day.isFriday
-                            ? []
-                            : day.items.filter((e) => e.timeSlot === slot);
-                          const isCellDropTarget = !day.isFriday && dropCellKey === cellKey;
-
-                          if (day.isFriday) {
-                            return (
-                              <td
-                                key={cellKey}
-                                onDragOver={(e) => {
-                                  if (!readOnly && draggingId) e.preventDefault();
-                                }}
-                                onDrop={(e) => {
-                                  if (!readOnly) {
-                                    e.preventDefault();
-                                    setDraggingId(null);
-                                    setDropCellKey(null);
-                                    setDropCardId(null);
-                                    setBanner({
-                                      variant: 'error',
-                                      message: `${day.date} — ${c.fridayClosed}`,
-                                    });
-                                  }
-                                }}
-                                className="border-e border-[#E5E5EA] bg-[#FDECEB]/25 px-2 py-3 text-center align-middle last:border-e-0"
-                              >
-                                <span className="inline-flex items-center gap-1 font-mono text-[10px] font-semibold text-[#AC1300]">
-                                  <Lock className="h-3 w-3" />
-                                  <span>{c.fridayShort}</span>
-                                </span>
-                              </td>
-                            );
-                          }
-
-                          return (
-                            <td
-                              key={cellKey}
-                              onDragOver={(e) => {
-                                if (readOnly || !draggingId) return;
-                                e.preventDefault();
-                                e.dataTransfer.dropEffect = 'move';
-                                if (dropCellKey !== cellKey) setDropCellKey(cellKey);
-                                if (dropCardId !== null) setDropCardId(null);
-                              }}
-                              onDragLeave={(e) => {
-                                if (
-                                  !e.currentTarget.contains(e.relatedTarget as Node | null) &&
-                                  dropCellKey === cellKey
-                                ) {
-                                  setDropCellKey(null);
-                                }
-                              }}
-                              onDrop={(e) => {
-                                if (readOnly) return;
-                                e.preventDefault();
-                                const sourceId = draggingId || e.dataTransfer.getData('text/plain');
-                                setDraggingId(null);
-                                setDropCellKey(null);
-                                setDropCardId(null);
-                                if (sourceId) {
-                                  void handleDragMoveExam(sourceId, day.date, slot);
-                                }
-                              }}
-                              className={`border-e border-[#E5E5EA] p-2 align-top last:border-e-0 transition-colors ${
-                                isCellDropTarget ? 'bg-[#EAF6EE] ring-2 ring-inset ring-[#00752E]/50' : ''
-                              }`}
-                            >
-                              <div className="min-h-[54px] space-y-1.5">
-                                {cellItems.map((item) => {
-                                  const isDragging = draggingId === item.id;
-                                  const isSwapTarget =
-                                    Boolean(draggingId) &&
-                                    draggingId !== item.id &&
-                                    dropCardId === item.id;
-                                  return (
-                                    <div
-                                      key={item.id}
-                                      draggable={!readOnly}
-                                      onDragStart={(e) => {
-                                        if (readOnly) return;
-                                        setDraggingId(item.id);
-                                        e.dataTransfer.effectAllowed = 'move';
-                                        e.dataTransfer.setData('text/plain', item.id);
-                                      }}
-                                      onDragEnd={() => {
-                                        setDraggingId(null);
-                                        setDropCellKey(null);
-                                        setDropCardId(null);
-                                      }}
-                                      onDragOver={(e) => {
-                                        if (readOnly || !draggingId || draggingId === item.id) return;
-                                        e.preventDefault();
-                                        e.stopPropagation();
-                                        e.dataTransfer.dropEffect = 'move';
-                                        if (dropCardId !== item.id) setDropCardId(item.id);
-                                        if (dropCellKey !== null) setDropCellKey(null);
-                                      }}
-                                      onDragLeave={(e) => {
-                                        if (
-                                          !e.currentTarget.contains(e.relatedTarget as Node | null) &&
-                                          dropCardId === item.id
-                                        ) {
-                                          setDropCardId(null);
-                                        }
-                                      }}
-                                      onDrop={(e) => {
-                                        if (readOnly) return;
-                                        e.preventDefault();
-                                        e.stopPropagation();
-                                        const sourceId =
-                                          draggingId || e.dataTransfer.getData('text/plain');
-                                        setDraggingId(null);
-                                        setDropCellKey(null);
-                                        setDropCardId(null);
-                                        if (sourceId && sourceId !== item.id) {
-                                          void handleDragSwapExams(sourceId, item.id);
-                                        }
-                                      }}
-                                      onClick={() => {
-                                        if (readOnly) return;
-                                        setEditingEntry(item);
-                                        setEditDate(item.date);
-                                        setEditSlot(item.timeSlot);
-                                        setEditAmphiId(item.amphiId);
-                                      }}
-                                      className={`rounded-2xl border p-2 transition-all ${
-                                        readOnly
-                                          ? 'border-[#E5E5EA] bg-[#FBFBFD]'
-                                          : 'cursor-grab border-[#E5E5EA] bg-[#FBFBFD] hover:border-[#00752E]/40 hover:bg-[#EAF6EE]/50 active:cursor-grabbing'
-                                      } ${
-                                        isDragging
-                                          ? 'scale-[0.97] opacity-40'
-                                          : isSwapTarget
-                                            ? 'border-[#0284C7] bg-[#EFF6FF] ring-2 ring-[#0284C7]/50'
-                                            : ''
-                                      }`}
-                                    >
-                                      <div className="flex items-center justify-between gap-1">
-                                        <span className="inline-flex items-center gap-1 font-mono text-[10px] font-bold text-[#00752E]">
-                                          {!readOnly && (
-                                            <GripVertical className="h-3 w-3 shrink-0 opacity-40" />
-                                          )}
-                                          <span>{item.moduleCode}</span>
-                                        </span>
-                                        <span className="rounded-full bg-white px-1.5 py-0.2 font-mono text-[9px] font-bold text-[#0284C7]">
-                                          {item.amphiId}
-                                        </span>
-                                      </div>
-                                      <div className="mt-0.5 truncate text-[11px] font-bold text-[#1D1D1F]">
-                                        {item.moduleName}
-                                      </div>
-                                      <div className="mt-0.5 flex items-center justify-between gap-1 text-[10px] text-[#6E6E73]">
-                                        <span className="truncate">{item.className}</span>
-                                        <span className="truncate">{item.professorName}</span>
-                                      </div>
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            </td>
-                          );
-                        })}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              <div className="space-y-2.5">
+            {displayMode === 'cards' && (
+              <div className="space-y-2.5 print:hidden">
                 {timelineDays.map((day) =>
                   day.isFriday ? (
                     <div
@@ -1618,10 +1416,10 @@ export function ExamScheduleGeneratorPanel({
                                 </span>
                               </div>
                               <div className="truncate font-bold text-[#1D1D1F]">
-                                {item.moduleCode} · {item.moduleName}
+                                {item.moduleName}
                               </div>
                               <div className="truncate text-[11px] text-[#6E6E73]">
-                                {item.className} · {item.professorName}
+                                {item.className}
                               </div>
                             </div>
                             {!readOnly && (
@@ -1635,6 +1433,226 @@ export function ExamScheduleGeneratorPanel({
                 )}
               </div>
             )}
+
+            <div
+              className={`${
+                displayMode === 'grid' ? 'block' : 'hidden print:block'
+              } overflow-x-auto rounded-2xl border border-[#E5E5EA] print:overflow-visible print:rounded-lg print:border-[#D1D5DB]`}
+            >
+              <table className="w-full min-w-[720px] border-collapse text-xs print:min-w-0 print:table-auto print:text-[9px]">
+                <thead>
+                  <tr className="border-b border-[#E5E5EA] bg-[#F5F5F7] print:border-[#D1D5DB]">
+                    <th className="sticky start-0 z-10 w-24 border-e border-[#E5E5EA] bg-[#F5F5F7] px-3 py-2.5 text-start font-mono text-[11px] font-bold text-[#6E6E73] print:static print:w-auto print:whitespace-nowrap print:border-[#D1D5DB] print:px-1.5 print:py-1 print:text-[9px]">
+                      <Clock className="h-3.5 w-3.5 print:h-3 print:w-3" />
+                    </th>
+                    {timelineDays.map((day) => (
+                      <th
+                        key={day.date}
+                        className={`min-w-[155px] border-e border-[#E5E5EA] px-3 py-2 text-start last:border-e-0 print:min-w-0 print:border-[#D1D5DB] print:px-1 print:py-1 print:text-center ${
+                          day.isFriday ? 'bg-[#FDECEB]/60 text-[#AC1300]' : 'text-[#1D1D1F]'
+                        }`}
+                      >
+                        <div className="font-mono text-[11px] font-bold print:text-[8.5px]">
+                          {day.date.slice(5)}
+                        </div>
+                        <div className="text-[10px] font-medium opacity-75 print:text-[7.5px]">
+                          {day.isFriday
+                            ? c.fridayClosed
+                            : localizeDayName(day.items[0]?.jourSemaine, lang)}
+                        </div>
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#F0F0F5] print:divide-[#D1D5DB]">
+                  {gridTimeSlots.map((slot) => (
+                    <tr key={slot} className="align-top print:break-inside-avoid">
+                      <td className="sticky start-0 z-10 border-e border-[#E5E5EA] bg-[#FBFBFD] px-3 py-3 align-top font-mono text-[11px] font-bold text-[#1D1D1F] print:static print:whitespace-nowrap print:border-[#D1D5DB] print:px-1.5 print:py-1 print:text-[9px]">
+                        {slot}
+                      </td>
+                      {timelineDays.map((day) => {
+                        const cellKey = `${day.date}|${slot}`;
+                        const cellItems = day.isFriday
+                          ? []
+                          : day.items.filter((e) => e.timeSlot === slot);
+                        const isCellDropTarget = !day.isFriday && dropCellKey === cellKey;
+
+                        if (day.isFriday) {
+                          return (
+                            <td
+                              key={cellKey}
+                              onDragOver={(e) => {
+                                if (!readOnly && draggingId) e.preventDefault();
+                              }}
+                              onDrop={(e) => {
+                                if (!readOnly) {
+                                  e.preventDefault();
+                                  setDraggingId(null);
+                                  setDropCellKey(null);
+                                  setDropCardId(null);
+                                  setBanner({
+                                    variant: 'error',
+                                    message: `${day.date} — ${c.fridayClosed}`,
+                                  });
+                                }
+                              }}
+                              className="border-e border-[#E5E5EA] bg-[#FDECEB]/25 px-2 py-3 text-center align-middle last:border-e-0 print:border-[#D1D5DB] print:px-1 print:py-1"
+                            >
+                              <span className="inline-flex items-center gap-1 font-mono text-[10px] font-semibold text-[#AC1300] print:text-[7.5px]">
+                                <Lock className="h-3 w-3 print:h-2.5 print:w-2.5" />
+                                <span>{c.fridayShort}</span>
+                              </span>
+                            </td>
+                          );
+                        }
+
+                        return (
+                          <td
+                            key={cellKey}
+                            onDragOver={(e) => {
+                              if (readOnly || !draggingId) return;
+                              e.preventDefault();
+                              e.dataTransfer.dropEffect = 'move';
+                              if (dropCellKey !== cellKey) setDropCellKey(cellKey);
+                              if (dropCardId !== null) setDropCardId(null);
+                            }}
+                            onDragLeave={(e) => {
+                              if (
+                                !e.currentTarget.contains(e.relatedTarget as Node | null) &&
+                                dropCellKey === cellKey
+                              ) {
+                                setDropCellKey(null);
+                              }
+                            }}
+                            onDrop={(e) => {
+                              if (readOnly) return;
+                              e.preventDefault();
+                              const sourceId = draggingId || e.dataTransfer.getData('text/plain');
+                              setDraggingId(null);
+                              setDropCellKey(null);
+                              setDropCardId(null);
+                              if (sourceId) {
+                                void handleDragMoveExam(sourceId, day.date, slot);
+                              }
+                            }}
+                            className={`border-e border-[#E5E5EA] p-2 align-top last:border-e-0 transition-colors print:border-[#D1D5DB] print:p-0.5 ${
+                              isCellDropTarget ? 'bg-[#EAF6EE] ring-2 ring-inset ring-[#00752E]/50' : ''
+                            }`}
+                          >
+                            <div className="min-h-[54px] space-y-1.5 print:min-h-[38px] print:space-y-0.5">
+                              {cellItems.map((item) => {
+                                const isDragging = draggingId === item.id;
+                                const isSwapTarget =
+                                  Boolean(draggingId) &&
+                                  draggingId !== item.id &&
+                                  dropCardId === item.id;
+                                return (
+                                  <div
+                                    key={item.id}
+                                    draggable={!readOnly}
+                                    onDragStart={(e) => {
+                                      if (readOnly) return;
+                                      setDraggingId(item.id);
+                                      e.dataTransfer.effectAllowed = 'move';
+                                      e.dataTransfer.setData('text/plain', item.id);
+                                    }}
+                                    onDragEnd={() => {
+                                      setDraggingId(null);
+                                      setDropCellKey(null);
+                                      setDropCardId(null);
+                                    }}
+                                    onDragOver={(e) => {
+                                      if (readOnly || !draggingId || draggingId === item.id) return;
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      e.dataTransfer.dropEffect = 'move';
+                                      if (dropCardId !== item.id) setDropCardId(item.id);
+                                      if (dropCellKey !== null) setDropCellKey(null);
+                                    }}
+                                    onDragLeave={(e) => {
+                                      if (
+                                        !e.currentTarget.contains(e.relatedTarget as Node | null) &&
+                                        dropCardId === item.id
+                                      ) {
+                                        setDropCardId(null);
+                                      }
+                                    }}
+                                    onDrop={(e) => {
+                                      if (readOnly) return;
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      const sourceId =
+                                        draggingId || e.dataTransfer.getData('text/plain');
+                                      setDraggingId(null);
+                                      setDropCellKey(null);
+                                      setDropCardId(null);
+                                      if (sourceId && sourceId !== item.id) {
+                                        void handleDragSwapExams(sourceId, item.id);
+                                      }
+                                    }}
+                                    onClick={() => {
+                                      if (readOnly) return;
+                                      setEditingEntry(item);
+                                      setEditDate(item.date);
+                                      setEditSlot(item.timeSlot);
+                                      setEditAmphiId(item.amphiId);
+                                    }}
+                                    className={`rounded-2xl border p-2 transition-all print:overflow-hidden print:rounded-md print:border-[#D1D5DB] print:bg-[#FBFBFD] print:px-1.5 print:py-[3px] print:shadow-none ${
+                                      readOnly
+                                        ? 'border-[#E5E5EA] bg-[#FBFBFD]'
+                                        : 'cursor-grab border-[#E5E5EA] bg-[#FBFBFD] hover:border-[#00752E]/40 hover:bg-[#EAF6EE]/50 active:cursor-grabbing'
+                                    } ${
+                                      isDragging
+                                        ? 'scale-[0.97] opacity-40'
+                                        : isSwapTarget
+                                          ? 'border-[#0284C7] bg-[#EFF6FF] ring-2 ring-[#0284C7]/50'
+                                          : ''
+                                    }`}
+                                  >
+                                    <div className="print:hidden">
+                                      <div className="flex items-center justify-between gap-1">
+                                        {!readOnly ? (
+                                          <GripVertical className="h-3 w-3 shrink-0 text-[#6E6E73] opacity-40" />
+                                        ) : (
+                                          <span />
+                                        )}
+                                        <span className="rounded-full bg-white px-1.5 py-0.2 font-mono text-[9px] font-bold text-[#0284C7]">
+                                          {item.amphiId}
+                                        </span>
+                                      </div>
+                                      <div className="mt-0.5 truncate text-[11px] font-bold text-[#1D1D1F]">
+                                        {item.moduleName}
+                                      </div>
+                                      <div className="mt-0.5 flex items-center justify-between gap-1 text-[10px] text-[#6E6E73]">
+                                        <span className="truncate">{item.className}</span>
+                                      </div>
+                                    </div>
+
+                                    <div className="hidden min-w-0 flex-col gap-[1px] text-[7.5px] leading-[1.2] print:flex">
+                                      <div className="flex items-center justify-end gap-1">
+                                        <span className="shrink-0 font-mono text-[7px] font-bold text-[#0284C7]">
+                                          {item.amphiId}
+                                        </span>
+                                      </div>
+                                      <div className="whitespace-normal break-words font-bold text-[#1D1D1F]">
+                                        {item.moduleName}
+                                      </div>
+                                      <div className="whitespace-normal break-words text-[7px] text-[#52525B]">
+                                        {item.className}
+                                      </div>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </motion.div>
         </section>
       )}
@@ -1646,7 +1664,7 @@ export function ExamScheduleGeneratorPanel({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex items-end justify-center bg-black/25 p-3 backdrop-blur-xs sm:items-center"
+            className="fixed inset-0 z-50 flex items-end justify-center bg-black/25 p-3 backdrop-blur-xs sm:items-center print:hidden"
             onClick={() => setSettingsOpen(false)}
           >
             <motion.div
@@ -2098,7 +2116,7 @@ export function ExamScheduleGeneratorPanel({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex items-end justify-center bg-black/25 p-3 backdrop-blur-xs sm:items-center"
+            className="fixed inset-0 z-50 flex items-end justify-center bg-black/25 p-3 backdrop-blur-xs sm:items-center print:hidden"
             onClick={() => setEditingEntry(null)}
           >
             <motion.div

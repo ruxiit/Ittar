@@ -919,12 +919,18 @@ export function M1TimetablePanel({
               printEdt?.departement_code
             )}
           </div>
-          <h1 className="mt-0.5 text-sm font-extrabold leading-tight text-[#1D1D1F]">{labels.printDocTitle}</h1>
+          <h1 className="mt-0.5 text-sm font-extrabold leading-tight text-[#1D1D1F]">
+            {viewMode === 'exams' ? labels.printExamDocTitle : labels.printDocTitle}
+          </h1>
           <div className="mt-1 inline-flex flex-wrap items-center justify-center gap-2 rounded-full border border-[#D1D5DB] px-3 py-0.5 text-[10px] font-semibold">
-            <span>
-              {labels.printSectionLabel}: <strong>{printEdt?.section_nom ?? printEdt?.section_code ?? '—'}</strong>
-            </span>
-            <span>|</span>
+            {viewMode !== 'exams' && (
+              <>
+                <span>
+                  {labels.printSectionLabel}: <strong>{printEdt?.section_nom ?? printEdt?.section_code ?? '—'}</strong>
+                </span>
+                <span>|</span>
+              </>
+            )}
             <span>
               {labels.printSemesterLabel}: <strong className="font-mono text-[#00752E]">{printEdt?.semestre ?? 'S5'}</strong>
             </span>
