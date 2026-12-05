@@ -49,6 +49,21 @@ const config: AppConfig = {
     r13BaseUrl: `http://localhost:${port}/api/mocks/r13`,
     progresBaseUrl: `http://localhost:${port}/api/mocks/progres`,
   },
+  email: {
+    enabled: process.env.EMAIL_NOTIFICATIONS_ENABLED !== 'false',
+    from: process.env.EMAIL_FROM ?? 'Ittar · UBMA <no-reply@ittar.ubma.dz>',
+    appUrl: process.env.FRONTEND_URL ?? 'http://localhost:3000',
+    resendApiKey: process.env.RESEND_API_KEY ?? '',
+    webhookUrl: process.env.EMAIL_WEBHOOK_URL ?? '',
+    webhookSecret: process.env.EMAIL_WEBHOOK_SECRET ?? '',
+    smtp: {
+      host: process.env.SMTP_HOST ?? '',
+      port: Number(process.env.SMTP_PORT ?? 587),
+      secure: process.env.SMTP_SECURE === 'true',
+      user: process.env.SMTP_USER ?? '',
+      pass: process.env.SMTP_PASS ?? '',
+    },
+  },
 };
 
 export default config;

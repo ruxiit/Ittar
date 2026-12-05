@@ -32,6 +32,7 @@ import {
   linkRattrapageToTeacherAbsence,
 } from '../services/teacher-absence.service.js';
 import { CACHE_TTL, cachedQuery, invalidateCache } from '../services/data-cache.service.js';
+import { dispatchNotifications } from '../services/email.service.js';
 import { loadCachedOccurrences, loadTimetableContext } from '../services/timetable-data.service.js';
 import {
   getSeanceEdtId,
@@ -74,40 +75,14 @@ async function createNotif(params: {
   type: string;
   severite: 'INFO' | 'WARNING' | 'URGENT';
   metadata?: Record<string, unknown>;
+  sendEmail?: boolean;
 }): Promise<void> {
-  const now = new Date().toISOString();
-  const entry: Notification = {
-    id: crypto.randomUUID(),
-    destinataire_id: params.destinataire_id,
-    titre: params.titre,
-    message: params.message,
-    type: params.type,
-    severite: params.severite,
-    lu: false,
-    lue: false,
-    lien_action: '/portal?tab=timetable',
-    metadata: params.metadata ?? {},
-    lue_a: null,
-    created_at: now,
-  };
-
-  if (isSupabaseActive() && supabaseAdmin) {
-    await supabaseAdmin.from('notifications').insert({
-      id: entry.id,
-      destinataire_id: entry.destinataire_id,
-      titre: entry.titre,
-      message: entry.message,
-      type: entry.type,
-      severite: entry.severite,
-      lue: false,
-      lien_action: entry.lien_action,
-      metadata: entry.metadata,
-      created_at: now,
-    });
-    invalidateCache('table:notifications');
-  } else {
-    store.notifications.push(entry);
-  }
+  await dispatchNotifications([
+    {
+      ...params,
+      lien_action: '/portal?tab=timetable',
+    },
+  ]);
 }
 
 /**
@@ -1047,39 +1022,18 @@ router.patch(
         const students = await getSeanceRecipientStudentIds(orig, ctx.groupes);
         if (students.length > 0) {
           const notifMeta = { demande_id: id, seance_id: createdSeance?.id ?? orig.id };
-          if (isSupabaseActive() && supabaseAdmin) {
-            const rows = students.map((sid) => ({
-              id: crypto.randomUUID(),
+          await dispatchNotifications(
+            students.map((sid) => ({
               destinataire_id: sid,
               titre: studentNotifTitle,
               message: studentNotifMessage,
               type: 'RATTRAPAGE',
               severite: 'INFO' as const,
-              lue: false,
               lien_action: '/portal?tab=timetable',
               metadata: notifMeta,
               created_at: now,
-            }));
-            await supabaseAdmin.from('notifications').insert(rows);
-            invalidateCache('table:notifications');
-          } else {
-            for (const sid of students) {
-              store.notifications.push({
-                id: crypto.randomUUID(),
-                destinataire_id: sid,
-                titre: studentNotifTitle,
-                message: studentNotifMessage,
-                type: 'RATTRAPAGE',
-                severite: 'INFO',
-                lu: false,
-                lue: false,
-                lien_action: '/portal?tab=timetable',
-                metadata: notifMeta,
-                lue_a: null,
-                created_at: now,
-              });
-            }
-          }
+            }))
+          );
         }
       }
 

@@ -9,6 +9,7 @@ import type {
   Role,
 } from '../types/domain.js';
 import { logAudit } from './audit.service.js';
+import { dispatchNotifications } from './email.service.js';
 
 export interface DelegationCatalogItem {
   key: DelegatablePermission;
@@ -473,23 +474,22 @@ export async function updateR2Delegation(params: {
     },
   });
 
-  store.notifications.push({
-    id: crypto.randomUUID(),
-    destinataire_id: targetUser.id,
-    titre:
-      validated.length > 0
-        ? `Délégation N2 mise à jour (${validated.length} droit(s))`
-        : 'Délégation N2 révoquée (0 droit actif)',
-    message:
-      validated.length > 0
-        ? `${delegator.nom_complet} vous a délégué : ${validated.join(', ')}.`
-        : `${delegator.nom_complet} a révoqué vos droits délégués.`,
-    type: 'DELEGATION',
-    severite: validated.length > 0 ? 'INFO' : 'WARNING',
-    lue: false,
-    lu: false,
-    created_at: nowIso,
-  });
+  await dispatchNotifications([
+    {
+      destinataire_id: targetUser.id,
+      titre:
+        validated.length > 0
+          ? `Délégation N2 mise à jour (${validated.length} droit(s))`
+          : 'Délégation N2 révoquée (0 droit actif)',
+      message:
+        validated.length > 0
+          ? `${delegator.nom_complet} vous a délégué : ${validated.join(', ')}.`
+          : `${delegator.nom_complet} a révoqué vos droits délégués.`,
+      type: 'DELEGATION',
+      severite: validated.length > 0 ? 'INFO' : 'WARNING',
+      created_at: nowIso,
+    },
+  ]);
 
   return { ok: true, record: saved, permissions: validated };
 }

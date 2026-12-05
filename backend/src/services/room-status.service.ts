@@ -4,6 +4,7 @@ import store, { findRoomByCode, isSupabaseActive } from '../data/store.js';
 import type { Notification, Salle, SalleStatut } from '../types/domain.js';
 import { logAudit } from './audit.service.js';
 import { invalidateCache } from './data-cache.service.js';
+import { dispatchNotifications } from './email.service.js';
 import { loadTimetableContext } from './timetable-data.service.js';
 import { getSeanceRecipientStudentIds } from './timetable-scope.service.js';
 
@@ -198,25 +199,18 @@ export async function updateRoomStatusAndHandleMaintenance(params: {
       }
 
       if (notifRows.length > 0) {
-        if (isSupabaseActive() && supabaseAdmin) {
-          await supabaseAdmin.from('notifications').insert(
-            notifRows.map((n) => ({
-              id: n.id,
-              destinataire_id: n.destinataire_id,
-              titre: n.titre,
-              message: n.message,
-              type: n.type,
-              severite: n.severite,
-              lue: false,
-              lien_action: n.lien_action,
-              metadata: n.metadata,
-              created_at: n.created_at,
-            }))
-          );
-          invalidateCache('table:notifications');
-        } else {
-          store.notifications.push(...notifRows);
-        }
+        await dispatchNotifications(
+          notifRows.map((n) => ({
+            destinataire_id: n.destinataire_id,
+            titre: n.titre,
+            message: n.message,
+            type: n.type,
+            severite: n.severite,
+            lien_action: n.lien_action,
+            metadata: n.metadata,
+            created_at: n.created_at,
+          }))
+        );
       }
     }
   }

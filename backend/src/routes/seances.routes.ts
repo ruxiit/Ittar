@@ -12,6 +12,7 @@ import store, { ROLES, isSupabaseActive } from '../data/store.js';
 import { authenticateJWT, requireRole } from '../middleware/auth.middleware.js';
 import { logAudit } from '../services/audit.service.js';
 import { invalidateCache } from '../services/data-cache.service.js';
+import { dispatchNotifications } from '../services/email.service.js';
 import {
   buildEffectiveSeancesForDate,
   canTeacherTeachSeanceType,
@@ -1301,21 +1302,18 @@ router.patch(
       if (edt && isEdtLocked(edt) && allowPublishedEdit) {
         const affectedStudents = await getSeanceRecipientStudentIds(updatedSeance, ctx.groupes);
         const recipients = new Set<string>([updatedSeance.enseignant_id, ...affectedStudents]);
-        const notifList: Notification[] = Array.from(recipients).map((destId) => ({
-          id: crypto.randomUUID(),
-          destinataire_id: destId,
-          titre: `Séance déplacée — ${mod.code}`,
-          message: `La séance ${mod.code} (${nextType}) a été déplacée vers ${nextJourSemaine} ${nextCreneau} en ${nextSalleCode}. Motif : ${editMotif}`,
-          type: 'SEANCE_MODIFIEE',
-          severite: 'WARNING',
-          lu: false,
-          lue: false,
-          lien_action: '/portal?tab=timetable',
-          metadata: { seance_id: id, edt_id: edtId },
-          lue_a: null,
-          created_at: now,
-        }));
-        store.notifications.push(...notifList);
+        await dispatchNotifications(
+          Array.from(recipients).map((destId) => ({
+            destinataire_id: destId,
+            titre: `Séance déplacée — ${mod.code}`,
+            message: `La séance ${mod.code} (${nextType}) a été déplacée vers ${nextJourSemaine} ${nextCreneau} en ${nextSalleCode}. Motif : ${editMotif}`,
+            type: 'SEANCE_MODIFIEE',
+            severite: 'WARNING' as const,
+            lien_action: '/portal?tab=timetable',
+            metadata: { seance_id: id, edt_id: edtId },
+            created_at: now,
+          }))
+        );
       }
 
       return res.json({

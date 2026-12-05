@@ -12,6 +12,7 @@ import type {
 } from '../types/domain.js';
 import { logAudit } from './audit.service.js';
 import { CACHE_TTL, cachedQuery, invalidateCache } from './data-cache.service.js';
+import { dispatchNotifications } from './email.service.js';
 import {
   loadCachedOccurrences,
   loadTimetableContext,
@@ -505,27 +506,18 @@ async function runDetectSweep(
     }
 
     if (toInsert.length > 0) {
-      store.notifications.push(...toInsert);
-      if (isSupabaseActive() && supabaseAdmin) {
-        try {
-          const rows = toInsert.slice(0, 100).map((entry) => ({
-            id: entry.id,
-            destinataire_id: entry.destinataire_id,
-            titre: entry.titre,
-            message: entry.message,
-            type: entry.type,
-            severite: entry.severite,
-            lue: false,
-            lien_action: entry.lien_action,
-            metadata: entry.metadata,
-            created_at: entry.created_at,
-          }));
-          await supabaseAdmin.from('notifications').insert(rows);
-          invalidateCache('table:notifications');
-        } catch (err) {
-          console.warn('[TeacherAbsence] Batch notification insert fallback:', err);
-        }
-      }
+      await dispatchNotifications(
+        toInsert.slice(0, 100).map((entry) => ({
+          destinataire_id: entry.destinataire_id,
+          titre: entry.titre,
+          message: entry.message,
+          type: entry.type,
+          severite: entry.severite,
+          lien_action: entry.lien_action,
+          metadata: entry.metadata,
+          created_at: entry.created_at,
+        }))
+      );
     }
   }
 
