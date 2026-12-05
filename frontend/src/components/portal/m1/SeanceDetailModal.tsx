@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Check, ChevronRight, Loader2, Pencil, QrCode, Trash2, Wrench, X } from 'lucide-react';
+import { Check, ChevronRight, ClipboardList, Loader2, Pencil, QrCode, Trash2, Users, UserX, Wrench, X } from 'lucide-react';
 import { apiRequest } from '@/lib/api';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { useLanguage } from '@/i18n/LanguageProvider';
@@ -16,6 +16,48 @@ import type {
 } from './types';
 
 type EditableField = 'slot' | 'target' | 'room' | 'teacher' | 'module' | null;
+type AbsenceFilter = 'ABSENT' | 'JUSTIFIE' | 'PRESENT' | 'ALL';
+
+interface OccurrenceOption {
+  id: string;
+  seance_id: string;
+  date_seance: string;
+  creneau_horaire: string;
+  statut: string;
+  est_rattrapage?: boolean;
+}
+
+interface RosterStudent {
+  etudiant_id: string;
+  nom_complet: string;
+  matricule: string | null;
+  groupe_code: string | null;
+  statut: 'PRESENT' | 'ABSENT' | 'JUSTIFIE' | 'PENDING';
+  mode: string | null;
+  mode_saisie: string | null;
+  horodatage: string | null;
+  moduleStats?: {
+    totalAbsencesCount: number;
+    maxTotalAbsences: number;
+    preavisReached?: boolean;
+    thresholdExceeded?: boolean;
+  };
+}
+
+interface SeanceRosterResponse {
+  seance_id: string;
+  occurrence_id: string | null;
+  occurrences: OccurrenceOption[];
+  qr_actif: boolean;
+  students: RosterStudent[];
+  summary: {
+    total: number;
+    present: number;
+    absent: number;
+    justified: number;
+    pending: number;
+  };
+}
 
 interface SeanceDetailModalProps {
   seance: SeanceItem;
@@ -26,6 +68,8 @@ interface SeanceDetailModalProps {
   isPublishedEdit?: boolean;
   weekContext?: { index: number; start: string; end: string } | null;
   canCancel?: boolean;
+  isDepartmentHead?: boolean;
+  canViewAbsences?: boolean;
   isTeacher: boolean;
   mutating: boolean;
   onClose: () => void;
@@ -67,6 +111,8 @@ export function SeanceDetailModal({
   isPublishedEdit = false,
   weekContext = null,
   canCancel = editable,
+  isDepartmentHead = false,
+  canViewAbsences = false,
   isTeacher,
   mutating,
   onClose,
@@ -91,6 +137,19 @@ export function SeanceDetailModal({
   const [saving, setSaving] = useState<boolean>(false);
   const [inlineError, setInlineError] = useState<string | null>(null);
 
+  const isPublishedOrRattrapage =
+    draft.statut.toUpperCase() === 'PUBLIEE' || draft.statut.toUpperCase() === 'RATTRAPAGE';
+  const canShowAbsences = Boolean(canViewAbsences && isPublishedOrRattrapage);
+
+  const [showAbsenceLog, setShowAbsenceLog] = useState<boolean>(
+    Boolean(isDepartmentHead && canViewAbsences && isPublishedOrRattrapage)
+  );
+  const [selectedOccId, setSelectedOccId] = useState<string>(draft.occurrence_id ?? '');
+  const [roster, setRoster] = useState<SeanceRosterResponse | null>(null);
+  const [rosterLoading, setRosterLoading] = useState<boolean>(false);
+  const [rosterError, setRosterError] = useState<string | null>(null);
+  const [absenceFilter, setAbsenceFilter] = useState<AbsenceFilter>('ABSENT');
+
   const isCm = (draft.type ?? '').toUpperCase() === 'CM' || !draft.groupe_id;
   const isMaintenanceDisabled = Boolean(draft.room_maintenance_disabled);
   const edtId = edt?.id || draft.emploi_du_temps_id;
@@ -101,6 +160,48 @@ export function SeanceDetailModal({
   }, [draft.date_seance, draft.jour_semaine, weekContext]);
   const availKey = `${edtId}|${draft.jour_semaine}|${draft.creneau_horaire}|${draft.module_id}|${draft.type}|${draft.groupe_id ?? ''}|${draft.id}|${weekDate ?? ''}`;
   const loadingAvail = Boolean(editable && activeField && loadedKey !== availKey);
+
+  useEffect(() => {
+    if (!canShowAbsences || !showAbsenceLog) return;
+    let active = true;
+    setRosterLoading(true);
+    setRosterError(null);
+
+    const qs = selectedOccId ? `?occurrence_id=${encodeURIComponent(selectedOccId)}` : '';
+    apiRequest<SeanceRosterResponse>(`/presences/seances/${encodeURIComponent(draft.id)}/roster${qs}`)
+      .then((res) => {
+        if (!active) return;
+        if (!selectedOccId && weekDate && res.occurrences.length > 0) {
+          const weekMatch = res.occurrences.find((occ) => occ.date_seance === weekDate);
+          if (weekMatch && weekMatch.id !== res.occurrence_id) {
+            setSelectedOccId(weekMatch.id);
+            return;
+          }
+        }
+        setRoster(res);
+        if (!selectedOccId && res.occurrence_id) {
+          setSelectedOccId(res.occurrence_id);
+        }
+      })
+      .catch((err) => {
+        if (!active) return;
+        setRoster(null);
+        setRosterError(formatTimetableError(err, lang));
+      })
+      .finally(() => {
+        if (active) setRosterLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [canShowAbsences, showAbsenceLog, draft.id, selectedOccId, weekDate, lang]);
+
+  const filteredRosterStudents = useMemo(() => {
+    const list = roster?.students ?? [];
+    if (absenceFilter === 'ALL') return list;
+    return list.filter((s) => s.statut === absenceFilter);
+  }, [roster, absenceFilter]);
 
   useEffect(() => {
     if (!editable || !activeField || !edtId) return;
@@ -320,7 +421,7 @@ export function SeanceDetailModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[90vh] w-full max-w-3xl flex-col items-stretch justify-center gap-3 sm:flex-row"
+        className="flex max-h-[90vh] w-full max-w-4xl flex-col items-stretch justify-center gap-3 sm:flex-row"
       >
         {/* Main Expanded Seance Card */}
         <motion.div
@@ -578,6 +679,7 @@ export function SeanceDetailModal({
 
           {(canCancel ||
             (Boolean(weekContext) && editable) ||
+            canShowAbsences ||
             (isTeacher &&
               !isMaintenanceDisabled &&
               (draft.statut === 'PUBLIEE' || draft.statut === 'RATTRAPAGE') &&
@@ -626,6 +728,29 @@ export function SeanceDetailModal({
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                   <span>{labels.cancel}</span>
+                </button>
+              )}
+              {canShowAbsences && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveField(null);
+                    setShowAbsenceLog((prev) => !prev);
+                  }}
+                  className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                    showAbsenceLog && !activeField
+                      ? 'bg-[#1D1D1F] text-white'
+                      : 'bg-[#F5F5F7] text-[#1D1D1F] hover:bg-[#E5E5EA]'
+                  }`}
+                >
+                  <ClipboardList className="h-3.5 w-3.5" />
+                  <span>
+                    {lang === 'ar'
+                      ? 'سجل الغيابات'
+                      : lang === 'fr'
+                        ? 'Registre absences'
+                        : 'Absence Log'}
+                  </span>
                 </button>
               )}
               {isTeacher &&
@@ -878,6 +1003,241 @@ export function SeanceDetailModal({
                     {saving ? labels.saving : labels.save}
                   </button>
                 </div>
+              )}
+            </div>
+          </motion.aside>
+        )}
+
+        {/* Absence Log Sidebar Beside the Card */}
+        {!(editable && activeField) && canShowAbsences && showAbsenceLog && (
+          <motion.aside
+            initial={{ opacity: 0, x: 16, scale: 0.97 }}
+            animate={{ opacity: 1, x: 0, scale: 1 }}
+            exit={{ opacity: 0, x: 12, scale: 0.97 }}
+            transition={{ type: 'spring', stiffness: 360, damping: 30 }}
+            className="flex w-full flex-col overflow-hidden rounded-3xl border border-[#E5E5EA] bg-white p-4 shadow-2xl sm:w-[370px]"
+          >
+            <div className="flex items-center justify-between border-b border-[#F0F0F5] pb-2.5">
+              <div className="flex items-center gap-2">
+                <UserX className="h-4 w-4 text-[#DC220B]" />
+                <span className="text-xs font-bold text-[#1D1D1F]">
+                  {lang === 'ar'
+                    ? 'سجل الغيابات'
+                    : lang === 'fr'
+                      ? 'Registre des absences'
+                      : 'Absence Log'}
+                </span>
+                {rosterLoading && (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[#00752E]" />
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAbsenceLog(false)}
+                aria-label={labels.close}
+                className="flex h-6 w-6 items-center justify-center rounded-full bg-[#F5F5F7] text-[#6E6E73] hover:text-[#1D1D1F]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            {/* Session Date Selector */}
+            <div className="mt-3">
+              <label className="mb-1 block text-[11px] font-semibold text-[#6E6E73]">
+                {lang === 'ar'
+                  ? 'تاريخ الحصة'
+                  : lang === 'fr'
+                    ? 'Date de la séance'
+                    : 'Session Date'}
+              </label>
+              {roster && roster.occurrences.length > 0 ? (
+                <select
+                  value={selectedOccId || roster.occurrence_id || ''}
+                  onChange={(e) => setSelectedOccId(e.target.value)}
+                  className="w-full rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-2 font-mono text-xs text-[#1D1D1F] outline-none focus:border-[#00752E] focus:bg-white"
+                >
+                  {roster.occurrences.map((occ) => (
+                    <option key={occ.id} value={occ.id}>
+                      {occ.date_seance} ({occ.creneau_horaire})
+                      {occ.statut === 'EFFECTUEE' ? ' ✓' : ''}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <div className="rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-2 text-[11px] text-[#6E6E73]">
+                  {rosterLoading
+                    ? lang === 'ar'
+                      ? 'جاري التحميل...'
+                      : lang === 'fr'
+                        ? 'Chargement...'
+                        : 'Loading...'
+                    : lang === 'ar'
+                      ? 'لا توجد تواريخ مجدولة لهذه الحصة'
+                      : lang === 'fr'
+                        ? 'Aucune date planifiée pour cette séance'
+                        : 'No scheduled dates for this session'}
+                </div>
+              )}
+            </div>
+
+            {/* Filter Pills */}
+            {roster && (
+              <div className="mt-2.5 flex flex-wrap gap-1.5">
+                {(
+                  [
+                    {
+                      id: 'ABSENT' as const,
+                      label: lang === 'ar' ? 'الغائبون' : lang === 'fr' ? 'Absents' : 'Absent',
+                      count: roster.summary.absent,
+                      activeClass: 'bg-[#DC220B] text-white',
+                    },
+                    {
+                      id: 'JUSTIFIE' as const,
+                      label: lang === 'ar' ? 'مبرر' : lang === 'fr' ? 'Justifiés' : 'Justified',
+                      count: roster.summary.justified,
+                      activeClass: 'bg-[#0284C7] text-white',
+                    },
+                    {
+                      id: 'PRESENT' as const,
+                      label: lang === 'ar' ? 'الحاضرون' : lang === 'fr' ? 'Présents' : 'Present',
+                      count: roster.summary.present,
+                      activeClass: 'bg-[#00752E] text-white',
+                    },
+                    {
+                      id: 'ALL' as const,
+                      label: lang === 'ar' ? 'الكل' : lang === 'fr' ? 'Tous' : 'All',
+                      count: roster.summary.total,
+                      activeClass: 'bg-[#1D1D1F] text-white',
+                    },
+                  ]
+                ).map((pill) => (
+                  <button
+                    key={pill.id}
+                    type="button"
+                    onClick={() => setAbsenceFilter(pill.id)}
+                    className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                      absenceFilter === pill.id
+                        ? pill.activeClass
+                        : 'bg-[#F5F5F7] text-[#6E6E73] hover:text-[#1D1D1F]'
+                    }`}
+                  >
+                    {pill.label} ({pill.count})
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* Roster / Absence List */}
+            <div className="mt-3 max-h-[48vh] flex-1 space-y-1.5 overflow-y-auto pr-0.5">
+              {rosterError ? (
+                <div className="rounded-2xl bg-[#FDECEB] px-3 py-2.5 text-[11px] font-medium text-[#991B1B]">
+                  {rosterError}
+                </div>
+              ) : rosterLoading && !roster ? (
+                <div className="flex items-center justify-center py-8 text-xs text-[#6E6E73]">
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin text-[#00752E]" />
+                  <span>
+                    {lang === 'ar'
+                      ? 'جاري تحميل قائمة الغيابات...'
+                      : lang === 'fr'
+                        ? 'Chargement des absences...'
+                        : 'Loading absences...'}
+                  </span>
+                </div>
+              ) : roster && filteredRosterStudents.length === 0 ? (
+                <div className="rounded-2xl border border-[#E5E5EA] bg-[#FBFBFD] px-3 py-6 text-center text-xs text-[#6E6E73]">
+                  <Users className="mx-auto mb-1.5 h-5 w-5 text-[#8E8E93]" />
+                  {absenceFilter === 'ABSENT' && roster.summary.pending > 0
+                    ? lang === 'ar'
+                      ? 'لم تُنهَ الحصة بعد أو لم يُسجَّل غياب لهذا التاريخ.'
+                      : lang === 'fr'
+                        ? 'Séance non clôturée ou aucune absence enregistrée pour cette date.'
+                        : 'Session not finalized yet or no absences recorded for this date.'
+                    : lang === 'ar'
+                      ? 'لا توجد غيابات مسجلة في هذه الحصة.'
+                      : lang === 'fr'
+                        ? 'Aucun étudiant dans cette catégorie.'
+                        : 'No students in this category.'}
+                </div>
+              ) : (
+                filteredRosterStudents.map((st) => {
+                  const badgeStyle =
+                    st.statut === 'ABSENT'
+                      ? 'bg-[#FDECEB] text-[#DC220B]'
+                      : st.statut === 'JUSTIFIE'
+                        ? 'bg-[#E0F2FE] text-[#0369A1]'
+                        : st.statut === 'PRESENT'
+                          ? 'bg-[#EAF6EE] text-[#00752E]'
+                          : 'bg-[#F5F5F7] text-[#6E6E73]';
+                  const badgeLabel =
+                    st.statut === 'ABSENT'
+                      ? lang === 'ar'
+                        ? 'غائب'
+                        : lang === 'fr'
+                          ? 'Absent'
+                          : 'Absent'
+                      : st.statut === 'JUSTIFIE'
+                        ? lang === 'ar'
+                          ? 'مبرر'
+                          : lang === 'fr'
+                            ? 'Justifié'
+                            : 'Justified'
+                        : st.statut === 'PRESENT'
+                          ? lang === 'ar'
+                            ? 'حاضر'
+                            : lang === 'fr'
+                              ? 'Présent'
+                              : 'Present'
+                          : lang === 'ar'
+                            ? 'قيد الانتظار'
+                            : lang === 'fr'
+                              ? 'En attente'
+                              : 'Pending';
+
+                  return (
+                    <div
+                      key={st.etudiant_id}
+                      className="flex items-center justify-between gap-2 rounded-2xl border border-[#E5E5EA] bg-[#FBFBFD] px-3 py-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate text-xs font-semibold text-[#1D1D1F]">
+                          {st.nom_complet}
+                        </div>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-[#6E6E73]">
+                          {st.matricule && <span className="font-mono">{st.matricule}</span>}
+                          {st.groupe_code && (
+                            <span className="rounded bg-[#F0F0F5] px-1.5 py-0.5 font-mono text-[9px] font-semibold text-[#1D1D1F]">
+                              {st.groupe_code}
+                            </span>
+                          )}
+                          {st.moduleStats?.thresholdExceeded && (
+                            <span className="rounded bg-[#FDECEB] px-1.5 py-0.5 text-[9px] font-bold text-[#DC220B]">
+                              {lang === 'ar'
+                                ? 'تجاوز العتبة'
+                                : lang === 'fr'
+                                  ? 'Seuil dépassé'
+                                  : 'Threshold'}
+                            </span>
+                          )}
+                          {!st.moduleStats?.thresholdExceeded && st.moduleStats?.preavisReached && (
+                            <span className="rounded bg-[#FEF3C7] px-1.5 py-0.5 text-[9px] font-bold text-[#92400E]">
+                              {lang === 'ar'
+                                ? 'إنذار'
+                                : lang === 'fr'
+                                  ? 'Préavis'
+                                  : 'Warning'}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${badgeStyle}`}
+                      >
+                        {badgeLabel}
+                      </span>
+                    </div>
+                  );
+                })
               )}
             </div>
           </motion.aside>

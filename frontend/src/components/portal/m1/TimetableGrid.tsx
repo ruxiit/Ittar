@@ -18,6 +18,7 @@ interface TimetableGridProps {
   editable: boolean;
   weekContext?: { index: number; start: string; end: string } | null;
   isDepartmentHead?: boolean;
+  canViewAbsences?: boolean;
   isTeacher: boolean;
   mutatingId: string | null;
   pendingRattrapages?: DemandeRattrapageItem[];
@@ -97,6 +98,7 @@ export function TimetableGrid({
   editable,
   weekContext = null,
   isDepartmentHead = false,
+  canViewAbsences = false,
   isTeacher,
   mutatingId,
   pendingRattrapages = [],
@@ -799,6 +801,8 @@ export function TimetableGrid({
             isPublishedEdit={Boolean(isDepartmentHead && edt?.est_verrouille && !weekContext && !editable)}
             weekContext={weekContext}
             canCancel={editable && !weekContext}
+            isDepartmentHead={isDepartmentHead}
+            canViewAbsences={canViewAbsences}
             isTeacher={isTeacher}
             mutating={mutatingId === expanded.item.id}
             onClose={() => setExpanded(null)}

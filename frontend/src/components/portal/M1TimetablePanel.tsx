@@ -116,6 +116,11 @@ export function M1TimetablePanel({
   const canViewExams = canManageExams || isStudent || isTeacher;
   const canManageRooms =
     isN1 || isAts || isN2 || (isR2 && delegatedPermissions.includes('ALLOCATE_ROOMS'));
+  const canViewAbsences =
+    isN1 ||
+    isN2 ||
+    (isR2 && delegatedPermissions.includes('VIEW_ATTENDANCE_PROGRES')) ||
+    isTeacher;
   const hasTimetableGovStats =
     isN1 ||
     isN2 ||
@@ -1381,6 +1386,7 @@ export function M1TimetablePanel({
                   editable={effectiveEditable}
                   weekContext={weekCtx}
                   isDepartmentHead={isN1}
+                  canViewAbsences={canViewAbsences}
                   isTeacher={isTeacher}
                   mutatingId={mutatingId}
                   pendingRattrapages={effectivePending}
