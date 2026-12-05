@@ -18,6 +18,7 @@ import {
 import { hasActiveDelegation } from '../services/delegation.service.js';
 import { generateGroupAttendanceReportPdf } from '../services/attendance-pdf.service.js';
 import { CACHE_TTL, cachedQuery, invalidateCache } from '../services/data-cache.service.js';
+import { dispatchNotifications } from '../services/email.service.js';
 import {
   loadCachedDepartements,
   loadCachedGroupes,
@@ -245,6 +246,22 @@ export async function setSeanceQrActif(seanceId: string, qrActif: boolean): Prom
       console.warn('[Presences] Supabase setSeanceQrActif warning:', err);
     }
   }
+}
+
+/**
+ * Checks whether the requested occurrence is cancelled, or all occurrences for the seance are cancelled.
+ */
+export async function isSeanceOccurrenceCancelled(
+  seanceId: string,
+  requestedOccurrenceId?: string | null
+): Promise<boolean> {
+  const occurrences = (await loadOccurrences()).filter((o) => o.seance_id === seanceId);
+  if (occurrences.length === 0) return false;
+  if (requestedOccurrenceId) {
+    const requested = occurrences.find((o) => o.id === requestedOccurrenceId);
+    if (requested?.statut === 'ANNULEE') return true;
+  }
+  return occurrences.every((o) => o.statut === 'ANNULEE');
 }
 
 /**
@@ -484,52 +501,10 @@ export async function createNotification(params: {
   type?: string;
   lien_action?: string | null;
   metadata?: Record<string, unknown>;
+  sendEmail?: boolean;
 }): Promise<Notification> {
-  const nowIso = new Date().toISOString();
-  const entry: Notification = {
-    id: crypto.randomUUID(),
-    destinataire_id: params.destinataire_id,
-    titre: params.titre,
-    message: params.message,
-    type: params.type ?? 'SYSTEME',
-    severite: params.severite,
-    lu: false,
-    lue: false,
-    lien_action: params.lien_action ?? null,
-    metadata: params.metadata ?? {},
-    lue_a: null,
-    created_at: nowIso,
-  };
-
-  if (isSupabaseActive() && supabaseAdmin) {
-    try {
-      const { data, error } = await supabaseAdmin
-        .from('notifications')
-        .insert({
-          id: entry.id,
-          destinataire_id: entry.destinataire_id,
-          titre: entry.titre,
-          message: entry.message,
-          type: entry.type,
-          severite: entry.severite,
-          lue: false,
-          lien_action: entry.lien_action,
-          metadata: entry.metadata,
-        })
-        .select('*')
-        .single();
-
-      if (!error && data) {
-        Object.assign(entry, data);
-        invalidateCache('table:notifications');
-      }
-    } catch (err) {
-      console.warn('[Notifications] Supabase insert fallback to memory:', err);
-    }
-  }
-
-  store.notifications.push(entry);
-  return entry;
+  const [created] = await dispatchNotifications([params]);
+  return created;
 }
 
 /**
@@ -2191,6 +2166,12 @@ router.post(
         return res.status(403).json({ error: access.error });
       }
 
+      if (await isSeanceOccurrenceCancelled(seanceId, requestedOccId)) {
+        return res.status(403).json({
+          error: 'Impossible de clôturer une séance non publiée ou annulée',
+        });
+      }
+
       const occurrenceId = await resolveTargetOccurrenceId(seanceId, requestedOccId);
       const summary = await finalizeSeanceAbsences({
         seance,
@@ -2361,6 +2342,12 @@ router.post(
       if (!isStudentInSeanceSync(targetStudentGroups, seance, groupesList, etudiantId)) {
         return res.status(400).json({
           error: "L'étudiant n'est pas inscrit dans le groupe ou la section de cette séance",
+        });
+      }
+
+      if (await isSeanceOccurrenceCancelled(seanceId, requestedOccId)) {
+        return res.status(403).json({
+          error: 'Séance annulée : prise de présence impossible',
         });
       }
 

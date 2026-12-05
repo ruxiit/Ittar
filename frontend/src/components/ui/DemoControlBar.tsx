@@ -171,6 +171,7 @@ export async function switchDemoPresetApi(
   } catch {
     if (!serverResponded) {
       try {
+        clearApiCache();
         window.localStorage.setItem('ittar_token', `local-demo-jwt-${preset}`);
         window.localStorage.setItem('ittar_user', JSON.stringify(fallbackUser));
       } catch {

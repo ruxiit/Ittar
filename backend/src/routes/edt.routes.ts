@@ -41,6 +41,7 @@ import {
   resolveTeacherRank,
 } from '../services/conflict-engine.service.js';
 import { invalidateCache } from '../services/data-cache.service.js';
+import { dispatchNotifications } from '../services/email.service.js';
 import { checkRoomAvailability } from '../services/r13.service.js';
 import { updateRoomStatusAndHandleMaintenance } from '../services/room-status.service.js';
 import {
@@ -1930,44 +1931,22 @@ router.patch(
       }
 
       if (recipientIds.size > 0) {
-        const notificationsToCreate: Notification[] = Array.from(recipientIds).map((destId) => ({
-          id: crypto.randomUUID(),
-          destinataire_id: destId,
-          titre: 'Emploi du temps publié',
-          message: `L'emploi du temps ${updatedEdt?.code ?? id} (${updatedEdt?.semestre ?? ''}) a été publié et verrouillé.`,
-          type: 'EDT_PUBLIE',
-          severite: 'INFO',
-          lu: false,
-          lue: false,
-          lien_action: '/portal?tab=timetable',
-          metadata: {
-            edt_id: id,
-            code: updatedEdt?.code ?? null,
-            publishedSeancesCount,
-          },
-          lue_a: null,
-          created_at: now,
-        }));
-
-        if (isSupabaseActive() && supabaseAdmin) {
-          await supabaseAdmin.from('notifications').insert(
-            notificationsToCreate.map((n) => ({
-              id: n.id,
-              destinataire_id: n.destinataire_id,
-              titre: n.titre,
-              message: n.message,
-              type: n.type,
-              severite: 'INFO',
-              lue: false,
-              lien_action: n.lien_action,
-              metadata: n.metadata ?? {},
-              created_at: n.created_at,
-            }))
-          );
-          invalidateCache('table:notifications');
-        } else {
-          store.notifications.push(...notificationsToCreate);
-        }
+        await dispatchNotifications(
+          Array.from(recipientIds).map((destId) => ({
+            destinataire_id: destId,
+            titre: 'Emploi du temps publié',
+            message: `L'emploi du temps ${updatedEdt?.code ?? id} (${updatedEdt?.semestre ?? ''}) a été publié et verrouillé.`,
+            type: 'EDT_PUBLIE',
+            severite: 'INFO' as const,
+            lien_action: '/portal?tab=timetable',
+            metadata: {
+              edt_id: id,
+              code: updatedEdt?.code ?? null,
+              publishedSeancesCount,
+            },
+            created_at: now,
+          }))
+        );
       }
 
       return res.json({
@@ -2079,38 +2058,18 @@ router.patch(
           u.role === ROLES.N1_CHEF_DEPT &&
           (!edt.departement_id || u.departement_id === edt.departement_id)
       );
-      for (const chef of deptChefs) {
-        const notif: Notification = {
-          id: crypto.randomUUID(),
+      await dispatchNotifications(
+        deptChefs.map((chef) => ({
           destinataire_id: chef.id,
           titre: 'Emploi du temps déverrouillé par le Doyen',
           message: `L'EDT ${updatedEdt.code ?? id} a été rouvert en brouillon. Motif : ${motif}`,
           type: 'EDT_UNLOCK',
-          severite: 'WARNING',
-          lu: false,
-          lue: false,
+          severite: 'WARNING' as const,
           lien_action: '/portal?tab=timetable',
           metadata: { edt_id: id, motif },
-          lue_a: null,
           created_at: now,
-        };
-        if (isSupabaseActive() && supabaseAdmin) {
-          await supabaseAdmin.from('notifications').insert({
-            id: notif.id,
-            destinataire_id: notif.destinataire_id,
-            titre: notif.titre,
-            message: notif.message,
-            type: notif.type,
-            severite: notif.severite,
-            lue: false,
-            lien_action: notif.lien_action,
-            metadata: notif.metadata,
-          });
-          invalidateCache('table:notifications');
-        } else {
-          store.notifications.push(notif);
-        }
-      }
+        }))
+      );
 
       return res.json({ edt: updatedEdt, motif });
     } catch (err) {
@@ -2261,41 +2220,19 @@ async function sendWeekChangeNotifications(params: {
   const uniqueIds = Array.from(new Set(params.recipientIds.filter(Boolean)));
   if (uniqueIds.length === 0) return 0;
   const now = new Date().toISOString();
-  const entries: Notification[] = uniqueIds.map((destId) => ({
-    id: crypto.randomUUID(),
-    destinataire_id: destId,
-    titre: params.titre,
-    message: params.message,
-    type: params.type,
-    severite: params.severite ?? 'WARNING',
-    lu: false,
-    lue: false,
-    lien_action: '/portal?tab=timetable',
-    metadata: params.metadata,
-    lue_a: null,
-    created_at: now,
-  }));
-
-  if (isSupabaseActive() && supabaseAdmin) {
-    await supabaseAdmin.from('notifications').insert(
-      entries.map((n) => ({
-        id: n.id,
-        destinataire_id: n.destinataire_id,
-        titre: n.titre,
-        message: n.message,
-        type: n.type,
-        severite: n.severite,
-        lue: false,
-        lien_action: n.lien_action,
-        metadata: n.metadata ?? {},
-        created_at: n.created_at,
-      }))
-    );
-    invalidateCache('table:notifications');
-  } else {
-    store.notifications.push(...entries);
-  }
-  return entries.length;
+  const created = await dispatchNotifications(
+    uniqueIds.map((destId) => ({
+      destinataire_id: destId,
+      titre: params.titre,
+      message: params.message,
+      type: params.type,
+      severite: params.severite ?? 'WARNING',
+      lien_action: '/portal?tab=timetable',
+      metadata: params.metadata,
+      created_at: now,
+    }))
+  );
+  return created.length;
 }
 
 /**

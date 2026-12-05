@@ -1,10 +1,24 @@
 import { Router, type NextFunction, type Request, type Response } from 'express';
+import config from '../../config/index.js';
 import { supabaseAdmin } from '../../config/supabase.js';
 import store, { ROLES, isSupabaseActive } from '../data/store.js';
 import { authenticateJWT, requireRole } from '../middleware/auth.middleware.js';
 import { CACHE_TTL, cachedQuery, invalidateCache } from '../services/data-cache.service.js';
+import {
+  buildNotificationEmailContent,
+  dispatchNotificationEmail,
+  getActiveEmailProviderName,
+  getUserEmailPreference,
+  sendEmailMessage,
+  setUserEmailPreference,
+} from '../services/email.service.js';
 import { loadCachedUtilisateurs } from '../services/timetable-data.service.js';
-import type { AuditLog, Notification, Utilisateur } from '../types/domain.js';
+import type {
+  AuditLog,
+  Notification,
+  NotificationSeverity,
+  Utilisateur,
+} from '../types/domain.js';
 
 export const auditRouter = Router();
 export const notificationsRouter = Router();
@@ -228,6 +242,165 @@ notificationsRouter.get(
 );
 
 /**
+ * GET /api/notifications/preferences
+ * Returns the authenticated user's email notification preference and active provider.
+ */
+notificationsRouter.get(
+  '/preferences',
+  authenticateJWT,
+  async (req: Request, res: Response) => {
+    const userId = req.user?.id;
+    if (!userId) {
+      return res.status(401).json({ error: 'Authentification requise' });
+    }
+    const effectiveEmail = config.email.overrideTo.trim() || req.user?.email || null;
+    return res.json({
+      preference: getUserEmailPreference(userId),
+      email: req.user?.email ?? null,
+      effectiveEmail,
+      provider: getActiveEmailProviderName(),
+      emailNotificationsEnabled: config.email.enabled,
+    });
+  }
+);
+
+/**
+ * PATCH /api/notifications/preferences
+ * Updates the authenticated user's email notification opt-in and minimum severity.
+ */
+notificationsRouter.patch(
+  '/preferences',
+  authenticateJWT,
+  async (req: Request, res: Response) => {
+    const userId = req.user?.id;
+    if (!userId) {
+      return res.status(401).json({ error: 'Authentification requise' });
+    }
+
+    const body = (req.body ?? {}) as {
+      email_enabled?: unknown;
+      min_severity?: unknown;
+    };
+
+    if (body.email_enabled !== undefined && typeof body.email_enabled !== 'boolean') {
+      return res.status(400).json({ error: 'email_enabled doit être un booléen' });
+    }
+
+    let minSeverity: NotificationSeverity | undefined;
+    if (body.min_severity !== undefined) {
+      const upper =
+        typeof body.min_severity === 'string' ? body.min_severity.trim().toUpperCase() : '';
+      if (upper !== 'INFO' && upper !== 'WARNING' && upper !== 'URGENT') {
+        return res.status(400).json({
+          error: "min_severity doit être 'INFO', 'WARNING' ou 'URGENT'",
+        });
+      }
+      minSeverity = upper;
+    }
+
+    const preference = setUserEmailPreference(userId, {
+      email_enabled: typeof body.email_enabled === 'boolean' ? body.email_enabled : undefined,
+      min_severity: minSeverity,
+    });
+
+    return res.json({
+      preference,
+      email: req.user?.email ?? null,
+      provider: getActiveEmailProviderName(),
+      emailNotificationsEnabled: config.email.enabled,
+    });
+  }
+);
+
+/**
+ * GET /api/notifications/emails
+ * Lists recent sent or simulated email notifications for the authenticated user.
+ */
+notificationsRouter.get(
+  '/emails',
+  authenticateJWT,
+  async (req: Request, res: Response) => {
+    const userId = req.user?.id;
+    if (!userId) {
+      return res.status(401).json({ error: 'Authentification requise' });
+    }
+    const limit = parseLimit(req.query.limit, 30, 100);
+    const scopeAll =
+      req.query.scope === 'all' &&
+      (req.user?.role === ROLES.N2_DOYEN || req.user?.role === ROLES.N3_RECTORAT);
+
+    const filtered = scopeAll
+      ? store.sent_emails
+      : store.sent_emails.filter((e) => e.recipient_id === userId);
+    const emails = filtered.slice(0, limit);
+
+    return res.json({
+      emails,
+      count: emails.length,
+      provider: getActiveEmailProviderName(),
+    });
+  }
+);
+
+/**
+ * POST /api/notifications/test-email
+ * Sends an immediate test email to the authenticated user's email address.
+ */
+notificationsRouter.post(
+  '/test-email',
+  authenticateJWT,
+  async (req: Request, res: Response) => {
+    const userId = req.user?.id;
+    if (!userId) {
+      return res.status(401).json({ error: 'Authentification requise' });
+    }
+    const body = (req.body ?? {}) as { to?: unknown; titre?: unknown; message?: unknown };
+    const customTo = typeof body.to === 'string' && body.to.includes('@') ? body.to.trim() : '';
+    const recipientEmail = customTo || req.user?.email?.trim() || '';
+    if (!recipientEmail || !recipientEmail.includes('@')) {
+      return res.status(400).json({
+        error: "Aucune adresse e-mail valide n'est associée à votre compte",
+      });
+    }
+
+    const titre =
+      typeof body.titre === 'string' && body.titre.trim()
+        ? body.titre.trim()
+        : 'Test des notifications par e-mail';
+    const message =
+      typeof body.message === 'string' && body.message.trim()
+        ? body.message.trim()
+        : `Ceci est un e-mail de vérification envoyé à ${recipientEmail} depuis le système de notifications Ittar.`;
+
+    const content = buildNotificationEmailContent({
+      recipientName: req.user?.nom_complet ?? null,
+      titre,
+      message,
+      severite: 'INFO',
+      type: 'EMAIL_TEST',
+      lien_action: '/portal',
+    });
+
+    const emailLog = await sendEmailMessage({
+      recipientId: userId,
+      recipientEmail,
+      recipientName: req.user?.nom_complet ?? null,
+      notificationId: null,
+      subject: content.subject,
+      text: content.text,
+      html: content.html,
+      severite: 'INFO',
+      type: 'EMAIL_TEST',
+    });
+
+    return res.json({
+      emailLog,
+      sent: emailLog.status !== 'FAILED',
+    });
+  }
+);
+
+/**
  * PATCH /api/notifications/read-all
  * Marks all notifications belonging to req.user.id as read (N-01).
  */
@@ -349,6 +522,80 @@ notificationsRouter.patch(
 
       return res.json({
         notification: normalizeNotification(memNotif),
+      });
+    } catch (err) {
+      return next(err);
+    }
+  }
+);
+
+/**
+ * POST /api/notifications/:id/send-email
+ * Dispatches an existing notification to its owner's email address on demand.
+ */
+notificationsRouter.post(
+  '/:id/send-email',
+  authenticateJWT,
+  async (req: Request<{ id: string }>, res: Response, next: NextFunction) => {
+    try {
+      const userId = req.user?.id;
+      if (!userId) {
+        return res.status(401).json({ error: 'Authentification requise' });
+      }
+      const { id } = req.params;
+      let targetNotif: Notification | null = null;
+
+      if (isSupabaseActive() && supabaseAdmin) {
+        try {
+          const { data, error } = await supabaseAdmin
+            .from('notifications')
+            .select('*')
+            .eq('id', id)
+            .maybeSingle();
+          if (!error && data) {
+            targetNotif = data as Notification;
+          }
+        } catch (err) {
+          console.warn('[Notifications] Supabase lookup for send-email fallback:', err);
+        }
+      }
+
+      if (!targetNotif) {
+        targetNotif = store.notifications.find((n) => n.id === id) ?? null;
+      }
+
+      if (!targetNotif) {
+        return res.status(404).json({
+          error: `Notification '${id}' introuvable`,
+        });
+      }
+
+      if (targetNotif.destinataire_id !== userId) {
+        return res.status(403).json({
+          error: 'Accès refusé : cette notification ne vous appartient pas',
+        });
+      }
+
+      const recipientEmail = req.user?.email?.trim();
+      if (!recipientEmail || !recipientEmail.includes('@')) {
+        return res.status(400).json({
+          error: "Aucune adresse e-mail valide n'est associée à votre compte",
+        });
+      }
+
+      const emailLog = await dispatchNotificationEmail(targetNotif, {
+        force: true,
+        user: {
+          id: userId,
+          email: recipientEmail,
+          nom_complet: req.user?.nom_complet ?? '',
+        },
+      });
+
+      return res.json({
+        emailLog,
+        notification: normalizeNotification(targetNotif),
+        sent: Boolean(emailLog && emailLog.status !== 'FAILED'),
       });
     } catch (err) {
       return next(err);

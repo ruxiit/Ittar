@@ -679,18 +679,46 @@ export interface AbsenceEnseignant {
   resolved_at?: string | null;
 }
 
+export type NotificationSeverity = 'INFO' | 'WARNING' | 'URGENT';
+
 export interface Notification {
   id: string;
   destinataire_id: string;
   titre: string;
   message: string;
   type?: string;
-  severite?: 'INFO' | 'WARNING' | 'URGENT';
+  severite?: NotificationSeverity;
   lu?: boolean;
   lue?: boolean;
   lien_action?: string | null;
   metadata?: Record<string, unknown>;
   lue_a?: string | null;
+  created_at: string;
+}
+
+export interface EmailNotificationPreference {
+  user_id: string;
+  email_enabled: boolean;
+  min_severity: NotificationSeverity;
+  updated_at: string;
+}
+
+export type EmailProvider = 'smtp' | 'resend' | 'webhook' | 'outbox';
+
+export interface SentEmailLog {
+  id: string;
+  notification_id: string | null;
+  recipient_id: string;
+  recipient_email: string;
+  recipient_name: string | null;
+  subject: string;
+  text: string;
+  html: string;
+  severite: NotificationSeverity;
+  type: string;
+  provider: EmailProvider;
+  status: 'SENT' | 'SIMULATED' | 'FAILED';
+  error?: string | null;
   created_at: string;
 }
 
@@ -785,6 +813,22 @@ export interface AppConfig {
     timeoutMs: number;
     r13BaseUrl: string;
     progresBaseUrl: string;
+  };
+  email: {
+    enabled: boolean;
+    from: string;
+    overrideTo: string;
+    appUrl: string;
+    resendApiKey: string;
+    webhookUrl: string;
+    webhookSecret: string;
+    smtp: {
+      host: string;
+      port: number;
+      secure: boolean;
+      user: string;
+      pass: string;
+    };
   };
 }
 

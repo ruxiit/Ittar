@@ -310,7 +310,7 @@ export async function loadCachedSeances(): Promise<Seance[]> {
       }
       return store.seances;
     },
-    { staleMaxMs: CACHE_TTL.DYNAMIC_STALE_MS }
+    { staleMaxMs: CACHE_TTL.DYNAMIC_MS }
   );
 }
 
@@ -330,7 +330,7 @@ export async function loadCachedOccurrences(): Promise<SeanceOccurrence[]> {
       }
       return store.seance_occurrences;
     },
-    { staleMaxMs: CACHE_TTL.DYNAMIC_STALE_MS }
+    { staleMaxMs: CACHE_TTL.DYNAMIC_MS }
   );
 }
 

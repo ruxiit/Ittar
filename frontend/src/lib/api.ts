@@ -63,6 +63,7 @@ function getDefaultGetTtlMs(path: string): number {
     lower.includes('/qr/') ||
     lower.includes('/roster') ||
     lower.includes('/availability') ||
+    lower.includes('/seances') ||
     lower.includes('/mocks/progres/') ||
     lower.includes('/mocks/chaos') ||
     lower.includes('/auth/me')

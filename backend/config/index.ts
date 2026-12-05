@@ -1,4 +1,23 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import type { AppConfig } from '../src/types/domain.js';
+
+if (process.env.ITTAR_TEST_MODE !== '1') {
+  const envCandidates = [
+    path.resolve(process.cwd(), '.env'),
+    path.resolve(process.cwd(), 'backend/.env'),
+  ];
+  for (const envPath of envCandidates) {
+    if (fs.existsSync(envPath) && typeof process.loadEnvFile === 'function') {
+      try {
+        process.loadEnvFile(envPath);
+      } catch {
+        // Ignore malformed optional .env file
+      }
+      break;
+    }
+  }
+}
 
 /**
  * Centralized application configuration.
@@ -48,6 +67,26 @@ const config: AppConfig = {
     timeoutMs: 2000,
     r13BaseUrl: `http://localhost:${port}/api/mocks/r13`,
     progresBaseUrl: `http://localhost:${port}/api/mocks/progres`,
+  },
+  email: {
+    enabled: process.env.EMAIL_NOTIFICATIONS_ENABLED !== 'false',
+    from:
+      process.env.EMAIL_FROM ??
+      (process.env.RESEND_API_KEY
+        ? 'Ittar UBMA <onboarding@resend.dev>'
+        : 'Ittar · UBMA <no-reply@ittar.ubma.dz>'),
+    overrideTo: process.env.EMAIL_OVERRIDE_TO ?? '',
+    appUrl: process.env.FRONTEND_URL ?? 'https://ittar-phi.vercel.app',
+    resendApiKey: process.env.RESEND_API_KEY ?? '',
+    webhookUrl: process.env.EMAIL_WEBHOOK_URL ?? '',
+    webhookSecret: process.env.EMAIL_WEBHOOK_SECRET ?? '',
+    smtp: {
+      host: process.env.SMTP_HOST ?? '',
+      port: Number(process.env.SMTP_PORT ?? 587),
+      secure: process.env.SMTP_SECURE === 'true',
+      user: process.env.SMTP_USER ?? '',
+      pass: process.env.SMTP_PASS ?? '',
+    },
   },
 };
 

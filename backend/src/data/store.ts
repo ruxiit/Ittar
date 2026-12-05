@@ -7,9 +7,11 @@ import type {
   DelegationRecord,
   DemandeAffectationModules,
   DemoPreset,
+  EmailNotificationPreference,
   RessourceCommentaire,
   Salle,
   SavedExamSchedule,
+  SentEmailLog,
   TeacherAbsenceSignal,
   Utilisateur,
 } from '../types/domain.js';
@@ -39,6 +41,8 @@ const teacher_absences: TeacherAbsenceSignal[] = [];
 const demandes_affectation_modules: DemandeAffectationModules[] = [];
 const exam_schedules: SavedExamSchedule[] = [];
 const delegations: DelegationRecord[] = [...initial.delegations];
+const email_preferences = new Map<string, EmailNotificationPreference>();
+const sent_emails: SentEmailLog[] = [];
 
 export const chaosState: ChaosState = {
   r13Offline: false,
@@ -104,6 +108,8 @@ export const store = {
   privateFiles: initial.privateFiles,
   audit_logs: initial.audit_logs,
   notifications: initial.notifications,
+  email_preferences,
+  sent_emails,
   calendrier_universitaire: initial.calendrier_universitaire,
   attributions_salles: initial.attributions_salles,
   grilles_horaires: initial.grilles_horaires,
@@ -162,6 +168,8 @@ export function resetStore(): void {
   }
   store.audit_logs.splice(0, store.audit_logs.length, ...fresh.audit_logs);
   store.notifications.splice(0, store.notifications.length, ...fresh.notifications);
+  store.email_preferences.clear();
+  store.sent_emails.splice(0, store.sent_emails.length);
   store.calendrier_universitaire = { ...fresh.calendrier_universitaire };
   store.attributions_salles.splice(0, store.attributions_salles.length, ...fresh.attributions_salles);
   store.grilles_horaires.splice(0, store.grilles_horaires.length, ...fresh.grilles_horaires);
