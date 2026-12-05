@@ -1,6 +1,9 @@
 import { Router } from 'express';
 import { ROLES } from '../data/store.js';
-import { authenticateJWT, requireRole } from '../middleware/auth.middleware.js';
+import {
+  authenticateJWT,
+  requireRoleOrDelegated,
+} from '../middleware/auth.middleware.js';
 import { flushPendingProgresSyncs, getProgresSyncState } from '../services/progres.service.js';
 
 const router = Router();
@@ -13,7 +16,7 @@ const router = Router();
 router.get(
   '/sync',
   authenticateJWT,
-  requireRole(ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN),
+  requireRoleOrDelegated('VIEW_ATTENDANCE_PROGRES', ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN),
   (_req, res) => {
     res.json(getProgresSyncState());
   }
@@ -27,7 +30,7 @@ router.get(
 router.post(
   '/sync/retry',
   authenticateJWT,
-  requireRole(ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN),
+  requireRoleOrDelegated('VIEW_ATTENDANCE_PROGRES', ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN),
   async (_req, res, next) => {
     try {
       const result = await flushPendingProgresSyncs();

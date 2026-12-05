@@ -35,13 +35,13 @@ function parseLimit(raw: unknown, defaultLimit: number, maxLimit: number): numbe
 
 /**
  * GET /api/audit
- * Lists immutable audit_logs sorted newest-first, filterable by entite_type and entite_id,
- * enriched with acteur_nom and acteur_role.
+ * Lists immutable audit_logs sorted newest-first, restricted strictly to N2_DOYEN and N3_RECTORAT,
+ * enriched with actor identity and N2 -> R2 delegation traceability.
  */
 auditRouter.get(
   '/',
   authenticateJWT,
-  requireRole(ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN),
+  requireRole(ROLES.N2_DOYEN, ROLES.N3_RECTORAT),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const entiteType =
@@ -109,10 +109,25 @@ auditRouter.get(
       const userMap = new Map(users.map((u) => [u.id, u]));
       const sorted = sortNewestFirst(logs).map((entry) => {
         const actor = entry.acteur_id ? userMap.get(entry.acteur_id) : undefined;
+        const details = (entry.details ?? {}) as Record<string, unknown>;
         return {
           ...entry,
-          acteur_nom: actor?.nom_complet ?? null,
-          acteur_role: entry.acteur_role ?? actor?.role ?? null,
+          acteur_nom:
+            actor?.nom_complet ??
+            (typeof details.acted_by_name === 'string' ? details.acted_by_name : null),
+          acteur_role:
+            entry.acteur_role ??
+            actor?.role ??
+            (typeof details.acted_by_role === 'string' ? details.acted_by_role : null),
+          via_delegation: Boolean(details.via_delegation),
+          delegated_from_nom:
+            typeof details.delegated_from_name === 'string'
+              ? details.delegated_from_name
+              : null,
+          delegated_from_role:
+            typeof details.delegated_from_role === 'string'
+              ? details.delegated_from_role
+              : null,
         };
       });
 

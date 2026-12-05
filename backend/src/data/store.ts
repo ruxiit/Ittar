@@ -4,6 +4,7 @@ import type {
   AuthUser,
   ChaosState,
   DecisionExclusion,
+  DelegationRecord,
   DemandeAffectationModules,
   DemoPreset,
   RessourceCommentaire,
@@ -26,6 +27,7 @@ export const DEMO_PRESETS: Record<DemoPreset, string> = {
   A2: 'prof.algo@ubma.dz',
   A1_G1: 'etudiant.g1@ubma.dz',
   A1_G2: 'etudiant.g2@ubma.dz',
+  R2: 'adjoint@ubma.dz',
   N2: 'doyen@ubma.dz',
   A3: 'ats@ubma.dz',
   N3: 'rectorat@ubma.dz',
@@ -36,6 +38,7 @@ const decisions_exclusion: DecisionExclusion[] = [];
 const teacher_absences: TeacherAbsenceSignal[] = [];
 const demandes_affectation_modules: DemandeAffectationModules[] = [];
 const exam_schedules: SavedExamSchedule[] = [];
+const delegations: DelegationRecord[] = [...initial.delegations];
 
 export const chaosState: ChaosState = {
   r13Offline: false,
@@ -111,6 +114,7 @@ export const store = {
   affectations: initial.affectations,
   absences_enseignants: initial.absences_enseignants,
   exam_schedules,
+  delegations,
   demoClockOffsetMs: 0,
   chaosState,
   progresIdempotencyKeys,
@@ -168,6 +172,7 @@ export function resetStore(): void {
   store.affectations.splice(0, store.affectations.length, ...fresh.affectations);
   store.absences_enseignants.splice(0, store.absences_enseignants.length, ...fresh.absences_enseignants);
   store.exam_schedules.splice(0, store.exam_schedules.length);
+  store.delegations.splice(0, store.delegations.length, ...fresh.delegations);
   store.demoClockOffsetMs = 0;
   store.chaosState.r13Offline = false;
   store.chaosState.progresOffline = false;

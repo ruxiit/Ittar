@@ -1,6 +1,9 @@
 import { Router, type Request, type Response } from 'express';
 import store, { ROLES } from '../data/store.js';
-import { authenticateJWT, requireRole } from '../middleware/auth.middleware.js';
+import {
+  authenticateJWT,
+  requireRoleOrDelegated,
+} from '../middleware/auth.middleware.js';
 import { computeRoomOccupancyStats } from '../services/editions-pdf.service.js';
 import {
   computeCampaignCoverageAndWorkloads,
@@ -174,7 +177,12 @@ function computeDepartmentDashboard(departementId: string) {
 router.get(
   '/overview',
   authenticateJWT,
-  requireRole(ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN, ROLES.N3_RECTORAT),
+  requireRoleOrDelegated(
+    ['VIEW_DASHBOARDS_PDF', 'ALLOCATE_ROOMS'],
+    ROLES.N1_CHEF_DEPT,
+    ROLES.N2_DOYEN,
+    ROLES.N3_RECTORAT
+  ),
   (req: Request, res: Response) => {
     const user = req.user!;
 
@@ -187,7 +195,7 @@ router.get(
       });
     }
 
-    if (user.role === ROLES.N2_DOYEN) {
+    if (user.role === ROLES.N2_DOYEN || user.role === ROLES.R2_ADJOINT) {
       const facultyDepts = store.departements.filter(
         (d) => !user.faculte_id || d.faculte_id === user.faculte_id
       );

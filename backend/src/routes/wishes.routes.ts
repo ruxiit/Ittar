@@ -1,7 +1,11 @@
 import crypto from 'node:crypto';
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import store, { ROLES, getChefDeptUsers } from '../data/store.js';
-import { authenticateJWT, requireRole } from '../middleware/auth.middleware.js';
+import {
+  authenticateJWT,
+  requireRole,
+  requireRoleOrDelegated,
+} from '../middleware/auth.middleware.js';
 import { logAudit } from '../services/audit.service.js';
 import {
   autoProposeAllocations,
@@ -52,7 +56,7 @@ function isCampaignClosedForSubmission(c: CampagneVoeux): boolean {
 router.get(
   '/',
   authenticateJWT,
-  requireRole(ROLES.A2_ENSEIGNANT, ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN),
+  requireRoleOrDelegated('APPROVE_MODULE_REQUESTS', ROLES.A2_ENSEIGNANT, ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN),
   (req: Request, res: Response) => {
     const user = req.user!;
     const requestedDeptId =
@@ -861,7 +865,11 @@ router.post(
 router.get(
   '/pdf',
   authenticateJWT,
-  requireRole(ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN),
+  requireRoleOrDelegated(
+    ['APPROVE_MODULE_REQUESTS', 'VIEW_DASHBOARDS_PDF'],
+    ROLES.N1_CHEF_DEPT,
+    ROLES.N2_DOYEN
+  ),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const requestedDeptId =

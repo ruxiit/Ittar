@@ -12,6 +12,7 @@ import store, {
   isSupabaseActive,
 } from '../data/store.js';
 import { authenticateJWT, requireRole } from '../middleware/auth.middleware.js';
+import { hasActiveDelegation } from '../services/delegation.service.js';
 import { logAudit } from '../services/audit.service.js';
 import { CACHE_TTL, cachedQuery, invalidateCache } from '../services/data-cache.service.js';
 import { syncFinalAbsenceCase, type ProgresSyncResult } from '../services/progres.service.js';
@@ -291,7 +292,10 @@ function enrichJustificatif(item: Justificatif, ctx?: EnrichContext) {
 router.get('/', authenticateJWT, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const user = req.user!;
-    if (user.role === ROLES.A3_ATS) {
+    if (
+      user.role === ROLES.A3_ATS ||
+      (user.role === ROLES.R2_ADJOINT && !hasActiveDelegation(user.id, 'VIEW_ATTENDANCE_PROGRES'))
+    ) {
       return res.status(403).json({
         error: "Accès refusé : le profil ATS n'a pas accès aux justificatifs d'absence",
       });
@@ -334,7 +338,10 @@ router.get('/', authenticateJWT, async (req: Request, res: Response, next: NextF
       ) {
         return false;
       }
-      if (user.role === ROLES.N2_DOYEN && user.faculte_id) {
+      if (
+        (user.role === ROLES.N2_DOYEN || user.role === ROLES.R2_ADJOINT) &&
+        user.faculte_id
+      ) {
         const dept = j.departement_id ? deptMap.get(j.departement_id) : undefined;
         if (dept && dept.faculte_id !== user.faculte_id) return false;
       }

@@ -7,8 +7,13 @@ import store, {
   findUserById,
   isSupabaseActive,
 } from '../data/store.js';
-import { authenticateJWT, requireRole } from '../middleware/auth.middleware.js';
+import {
+  authenticateJWT,
+  requireRole,
+  requireRoleOrDelegated,
+} from '../middleware/auth.middleware.js';
 import { logAudit } from '../services/audit.service.js';
+import { hasAnyActiveDelegation } from '../services/delegation.service.js';
 import { CACHE_TTL, cachedQuery } from '../services/data-cache.service.js';
 import { generateExclusionPdfBuffer } from '../services/exclusion-pdf.service.js';
 import {
@@ -161,6 +166,11 @@ function enrichDecision(
   const nbJustifiees = decision.nb_absences_justifiees ?? 0;
   const nbTotales = decision.nb_absences_totales ?? nbNonJustifiees + nbJustifiees;
 
+  const validatorActorLabel =
+    validator?.role === ROLES.R2_ADJOINT
+      ? `${validator.nom_complet} (Par délégation N2)`
+      : validator?.nom_complet ?? null;
+
   const timeline = [
     {
       step: 'SIGNALEMENT_AUTO',
@@ -191,7 +201,7 @@ function enrichDecision(
             ? ('completed' as const)
             : ('rejected' as const),
       date: isProposedDean || isPendingChef || isExonere ? null : decision.date_decision,
-      actor: validator?.nom_complet ?? null,
+      actor: validatorActorLabel,
     },
     {
       step: 'SYNC_PROGRES',
@@ -220,7 +230,7 @@ function enrichDecision(
     max_absences_non_justifiees: mod?.max_absences_non_justifiees ?? MAX_UNJUSTIFIED_ABSENCES,
     max_absences_totales: mod?.max_absences_totales ?? MAX_TOTAL_ABSENCES,
     proposee_par_nom: proposer?.nom_complet ?? null,
-    validee_par_nom: validator?.nom_complet ?? null,
+    validee_par_nom: validatorActorLabel,
     departement_nom: dept?.nom ?? null,
     faculte_nom: faculte?.nom ?? null,
     timeline,
@@ -246,7 +256,12 @@ exclusionsRouter.get(
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const user = req.user!;
-      if (user.role === ROLES.N3_RECTORAT || user.role === ROLES.A3_ATS) {
+      if (
+        user.role === ROLES.N3_RECTORAT ||
+        user.role === ROLES.A3_ATS ||
+        (user.role === ROLES.R2_ADJOINT &&
+          !hasAnyActiveDelegation(user.id, ['CONFIRM_EXCLUSIONS', 'VIEW_DASHBOARDS_PDF']))
+      ) {
         return res.status(403).json({
           error: "Accès refusé : ce profil n'a pas accès aux décisions d'exclusion",
         });
@@ -648,7 +663,7 @@ exclusionsRouter.patch(
 exclusionsRouter.patch(
   '/:id/confirm',
   authenticateJWT,
-  requireRole(ROLES.N2_DOYEN),
+  requireRoleOrDelegated('CONFIRM_EXCLUSIONS', ROLES.N2_DOYEN),
   async (req: Request<{ id: string }>, res: Response, next: NextFunction) => {
     try {
       const { id } = req.params;
@@ -814,7 +829,7 @@ exclusionsRouter.patch(
 exclusionsRouter.post(
   '/:id/retry-sync',
   authenticateJWT,
-  requireRole(ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN),
+  requireRoleOrDelegated('CONFIRM_EXCLUSIONS', ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN),
   async (req: Request<{ id: string }>, res: Response, next: NextFunction) => {
     try {
       const { id } = req.params;
@@ -890,7 +905,12 @@ exclusionsRouter.get(
     try {
       const { id } = req.params;
       const user = req.user!;
-      if (user.role === ROLES.N3_RECTORAT || user.role === ROLES.A3_ATS) {
+      if (
+        user.role === ROLES.N3_RECTORAT ||
+        user.role === ROLES.A3_ATS ||
+        (user.role === ROLES.R2_ADJOINT &&
+          !hasAnyActiveDelegation(user.id, ['CONFIRM_EXCLUSIONS', 'VIEW_DASHBOARDS_PDF']))
+      ) {
         return res.status(403).json({
           error: "Accès refusé : ce profil n'a pas accès aux décisions d'exclusion",
         });
@@ -911,7 +931,11 @@ exclusionsRouter.get(
         }
       } else if (
         user.role !== ROLES.N1_CHEF_DEPT &&
-        user.role !== ROLES.N2_DOYEN
+        user.role !== ROLES.N2_DOYEN &&
+        !(
+          user.role === ROLES.R2_ADJOINT &&
+          hasAnyActiveDelegation(user.id, ['CONFIRM_EXCLUSIONS', 'VIEW_DASHBOARDS_PDF'])
+        )
       ) {
         return res.status(403).json({
           error: 'Accès refusé : rôle insuffisant pour télécharger ce document officiel',

@@ -104,6 +104,7 @@ export type NormalizedRole =
   | 'A1_ETUDIANT'
   | 'A2_ENSEIGNANT'
   | 'A3_ATS'
+  | 'R2_ADJOINT'
   | 'N1_CHEF_DEPT'
   | 'N2_DOYEN'
   | 'N3_RECTORAT';

@@ -1,5 +1,6 @@
 import { parseSlotToMinutes } from '../config/timetable.constants.js';
 import store, { ROLES, isSupabaseActive, loadInscriptionsEtudiantes } from '../data/store.js';
+import { hasActiveDelegation, hasAnyActiveDelegation } from './delegation.service.js';
 import { loadCachedGroupes } from './timetable-data.service.js';
 import type {
   AuthUser,
@@ -79,6 +80,22 @@ export function filterVisibleEdts(
         (edt) => !user.departement_id || edt.departement_id === user.departement_id
       );
     case ROLES.N2_DOYEN:
+      return activeEdts.filter((edt) => {
+        if (!user.faculte_id) return true;
+        const dept = edt.departement_id ? deptMap.get(edt.departement_id) : undefined;
+        return dept ? dept.faculte_id === user.faculte_id : false;
+      });
+    case ROLES.R2_ADJOINT:
+      if (
+        !hasAnyActiveDelegation(user.id, [
+          'UNLOCK_TIMETABLE',
+          'MANAGE_EXAM_SCHEDULES',
+          'VIEW_DASHBOARDS_PDF',
+          'ALLOCATE_ROOMS',
+        ])
+      ) {
+        return [];
+      }
       return activeEdts.filter((edt) => {
         if (!user.faculte_id) return true;
         const dept = edt.departement_id ? deptMap.get(edt.departement_id) : undefined;
@@ -165,6 +182,14 @@ export function filterVisibleSeances(
       case ROLES.N2_DOYEN:
       case ROLES.N3_RECTORAT:
         return true;
+      case ROLES.R2_ADJOINT:
+        return hasAnyActiveDelegation(user.id, [
+          'UNLOCK_TIMETABLE',
+          'MANAGE_EXAM_SCHEDULES',
+          'VIEW_DASHBOARDS_PDF',
+          'ALLOCATE_ROOMS',
+          'VIEW_ATTENDANCE_PROGRES',
+        ]);
       default:
         return false;
     }
@@ -202,8 +227,10 @@ export function assertN2OwnsEdt(
   user: AuthUser,
   departements: Departement[]
 ): { ok: true } | { ok: false; status: 403; error: string } {
-  if (user.role !== ROLES.N2_DOYEN) {
-    return { ok: false, status: 403, error: 'Accès refusé : rôle Doyen (N2) requis' };
+  const isDelegatedR2 =
+    user.role === ROLES.R2_ADJOINT && hasActiveDelegation(user.id, 'UNLOCK_TIMETABLE');
+  if (user.role !== ROLES.N2_DOYEN && !isDelegatedR2) {
+    return { ok: false, status: 403, error: 'Accès refusé : rôle Doyen (N2) ou délégation R2 requise' };
   }
   if (user.faculte_id && edt.departement_id) {
     const dept = departements.find((d) => d.id === edt.departement_id);

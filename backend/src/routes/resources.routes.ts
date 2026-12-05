@@ -12,6 +12,7 @@ import store, {
 } from '../data/store.js';
 import { authenticateJWT, requireRole } from '../middleware/auth.middleware.js';
 import { logAudit } from '../services/audit.service.js';
+import { hasActiveDelegation } from '../services/delegation.service.js';
 import { CACHE_TTL, cachedQuery, invalidateCache } from '../services/data-cache.service.js';
 import {
   loadCachedModules,
@@ -434,7 +435,11 @@ router.get('/', authenticateJWT, async (req: Request, res: Response, next: NextF
         : undefined;
 
     const user = req.user;
-    if (user?.role === ROLES.A3_ATS || user?.role === ROLES.N3_RECTORAT) {
+    if (
+      user?.role === ROLES.A3_ATS ||
+      user?.role === ROLES.N3_RECTORAT ||
+      (user?.role === ROLES.R2_ADJOINT && !hasActiveDelegation(user.id, 'VIEW_RESOURCES'))
+    ) {
       return res.status(403).json({
         error: "Accès refusé : ce profil n'a pas accès aux ressources pédagogiques",
       });
@@ -863,14 +868,22 @@ router.get(
         });
       }
 
-      if (req.user?.role === ROLES.A3_ATS || req.user?.role === ROLES.N3_RECTORAT) {
+      if (
+        req.user?.role === ROLES.A3_ATS ||
+        req.user?.role === ROLES.N3_RECTORAT ||
+        (req.user?.role === ROLES.R2_ADJOINT && !hasActiveDelegation(req.user.id, 'VIEW_RESOURCES'))
+      ) {
         return res.status(403).json({
           error: "Accès refusé : ce profil n'a pas accès aux ressources pédagogiques",
         });
       }
 
       // CRITICAL ENROLLMENT CHECK (M3 Security)
-      if (req.user?.role === ROLES.A3_ATS || req.user?.role === ROLES.N3_RECTORAT) {
+      if (
+        req.user?.role === ROLES.A3_ATS ||
+        req.user?.role === ROLES.N3_RECTORAT ||
+        (req.user?.role === ROLES.R2_ADJOINT && !hasActiveDelegation(req.user.id, 'VIEW_RESOURCES'))
+      ) {
         return res.status(403).json({
           error: "Accès refusé : ce profil n'a pas accès aux ressources pédagogiques",
         });
@@ -1187,7 +1200,11 @@ router.get(
         return res.status(404).json({ error: `Ressource '${id}' introuvable` });
       }
 
-      if (req.user?.role === ROLES.A3_ATS || req.user?.role === ROLES.N3_RECTORAT) {
+      if (
+        req.user?.role === ROLES.A3_ATS ||
+        req.user?.role === ROLES.N3_RECTORAT ||
+        (req.user?.role === ROLES.R2_ADJOINT && !hasActiveDelegation(req.user.id, 'VIEW_RESOURCES'))
+      ) {
         return res.status(403).json({
           error: "Accès refusé : ce profil n'a pas accès aux ressources pédagogiques",
         });

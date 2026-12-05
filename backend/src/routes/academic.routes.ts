@@ -8,7 +8,11 @@ import {
   SEMESTER_START_DATE,
 } from '../data/demo-dataset.js';
 import store, { ROLES, isSupabaseActive } from '../data/store.js';
-import { authenticateJWT, requireRole } from '../middleware/auth.middleware.js';
+import {
+  authenticateJWT,
+  requireRole,
+  requireRoleOrDelegated,
+} from '../middleware/auth.middleware.js';
 import { logAudit } from '../services/audit.service.js';
 import {
   TEACHER_RANK_RULES,
@@ -133,7 +137,13 @@ function enrichTeacherModuleRequest(
 router.get(
   '/overview',
   authenticateJWT,
-  requireRole(ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN, ROLES.N3_RECTORAT, ROLES.A2_ENSEIGNANT),
+  requireRoleOrDelegated(
+    ['APPROVE_MODULE_REQUESTS', 'VIEW_DASHBOARDS_PDF', 'UNLOCK_TIMETABLE', 'MANAGE_EXAM_SCHEDULES'],
+    ROLES.N1_CHEF_DEPT,
+    ROLES.N2_DOYEN,
+    ROLES.N3_RECTORAT,
+    ROLES.A2_ENSEIGNANT
+  ),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const ctx = await loadTimetableContext();
@@ -1625,7 +1635,13 @@ router.patch(
 router.get(
   '/teacher-module-requests',
   authenticateJWT,
-  requireRole(ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN, ROLES.N3_RECTORAT, ROLES.A2_ENSEIGNANT),
+  requireRoleOrDelegated(
+    'APPROVE_MODULE_REQUESTS',
+    ROLES.N1_CHEF_DEPT,
+    ROLES.N2_DOYEN,
+    ROLES.N3_RECTORAT,
+    ROLES.A2_ENSEIGNANT
+  ),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const ctx = await loadTimetableContext();
@@ -1638,7 +1654,10 @@ router.get(
         if (user.role === ROLES.N1_CHEF_DEPT && user.departement_id) {
           return r.departement_id === user.departement_id;
         }
-        if (user.role === ROLES.N2_DOYEN && user.faculte_id) {
+        if (
+          (user.role === ROLES.N2_DOYEN || user.role === ROLES.R2_ADJOINT) &&
+          user.faculte_id
+        ) {
           const dept = ctx.departements.find((d) => d.id === r.departement_id);
           if (dept?.faculte_id && dept.faculte_id !== user.faculte_id) return false;
         }
@@ -1842,7 +1861,7 @@ router.post(
 router.patch(
   '/teacher-module-requests/:requestId/decision',
   authenticateJWT,
-  requireRole(ROLES.N2_DOYEN),
+  requireRoleOrDelegated('APPROVE_MODULE_REQUESTS', ROLES.N2_DOYEN),
   async (req: Request<{ requestId: string }>, res: Response, next: NextFunction) => {
     try {
       const { requestId } = req.params;

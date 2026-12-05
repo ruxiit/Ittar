@@ -828,12 +828,14 @@ describe('RBAC Matrix across all 6 Roles + W4 + M2 Integration', () => {
     });
     assert.equal(n2UnlockOk.status, 200);
 
-    // N3 reads KPIs & dashboards/calendar only, and is blocked from removed modules
+    // N3 reads KPIs & dashboards/calendar + Admin Audit Log (restricted to N2 & N3 only)
     const n3Stats = await api('/api/edt/stats', { token: n3Token });
     assert.equal(n3Stats.status, 200);
     assert.ok(typeof n3Stats.data.totalEdts === 'number');
     const n3Audit = await api('/api/audit', { token: n3Token });
-    assert.equal(n3Audit.status, 403);
+    assert.equal(n3Audit.status, 200);
+    const n1AuditBlocked = await api('/api/audit', { token: n1Token });
+    assert.equal(n1AuditBlocked.status, 403);
     const n3Wishes = await api('/api/wishes', { token: n3Token });
     assert.equal(n3Wishes.status, 403);
     const n3Exclusions = await api('/api/exclusions', { token: n3Token });

@@ -25,6 +25,7 @@ import { StatusBadge } from '@/components/ui/StatusBadge';
 export interface W3ExclusionsAuditPanelProps {
   userId?: string;
   userRole?: string;
+  delegatedPermissions?: string[];
   onDataChanged?: () => void;
 }
 
@@ -79,6 +80,9 @@ interface AuditLogItem {
   action: string;
   acteur_nom: string | null;
   acteur_role: string | null;
+  via_delegation?: boolean;
+  delegated_from_nom?: string | null;
+  delegated_from_role?: string | null;
   details: Record<string, unknown> | null;
   created_at: string;
 }
@@ -125,6 +129,7 @@ type NormalizedRole =
   | 'A1_ETUDIANT'
   | 'A2_ENSEIGNANT'
   | 'A3_ATS'
+  | 'R2_ADJOINT'
   | 'N1_CHEF_DEPT'
   | 'N2_DOYEN'
   | 'N3_RECTORAT';
@@ -132,6 +137,7 @@ type NormalizedRole =
 function normalizeRole(raw?: string | null): NormalizedRole {
   const val = (raw || '').trim().toUpperCase();
   if (val === 'N1' || val === 'N1_CHEF_DEPT') return 'N1_CHEF_DEPT';
+  if (val === 'R2' || val === 'R2_ADJOINT') return 'R2_ADJOINT';
   if (val === 'N2' || val === 'N2_DOYEN') return 'N2_DOYEN';
   if (val === 'N3' || val === 'N3_RECTORAT') return 'N3_RECTORAT';
   if (val === 'A2' || val === 'A2_ENSEIGNANT') return 'A2_ENSEIGNANT';
@@ -289,9 +295,9 @@ const COPY: Record<
     deanCommentPlaceholder: 'تعليل قرار العميد (اختياري)...',
     confirmBtn: 'المصادقة على الإقصاء',
     refuseBtn: 'رفض المصادقة',
-    auditTitle: 'سجل التدقيق غير القابل للتعديل (Audit Trail)',
-    auditSubtitle: 'تتبّع فوري للعمليات البيداغوجية والأمنية — متاح للحوكمة فقط.',
-    auditRestricted: 'سجل التدقيق الشامل مخصص لأدوار الحوكمة (N1 / N2 / N3).',
+    auditTitle: 'سجل التدقيق الإداري غير القابل للتعديل (Admin Audit Log)',
+    auditSubtitle: 'تتبّع فوري للعمليات البيداغوجية والتفويض — محصور في N2 و N3 فقط.',
+    auditRestricted: 'سجل التدقيق الإداري (Admin Log) محصور حصرياً بدوري العميد (N2) ورئاسة الجامعة (N3).',
     allEntities: 'الكل',
     emptyAudit: 'لا توجد سجلات تدقيق مطابقة.',
     errorGeneric: 'تعذّر تنفيذ العملية.',
@@ -344,9 +350,9 @@ const COPY: Record<
     deanCommentPlaceholder: 'Commentaire officiel du Doyen (optionnel)...',
     confirmBtn: 'Valider l’exclusion',
     refuseBtn: 'Refuser l’exclusion',
-    auditTitle: 'Journal d’Audit Immuable (Governance Feed)',
-    auditSubtitle: 'Traçabilité en temps réel des actions critiques — réservé N1/N2/N3.',
-    auditRestricted: 'Le journal d’audit complet est réservé à la gouvernance (N1 / N2 / N3).',
+    auditTitle: 'Journal d’Audit Administrateur Immuable (Admin Log)',
+    auditSubtitle: 'Traçabilité en temps réel (incluant actions R2 par délégation) — réservé N2 et N3 uniquement.',
+    auditRestricted: 'Le journal d’audit administrateur est strictement réservé à N2 (Doyen) et N3 (Rectorat).',
     allEntities: 'Tous',
     emptyAudit: 'Aucune entrée d’audit pour ce filtre.',
     errorGeneric: 'Erreur lors du traitement de la requête.',
@@ -399,9 +405,9 @@ const COPY: Record<
     deanCommentPlaceholder: 'Optional official Dean comment...',
     confirmBtn: 'Confirm Exclusion',
     refuseBtn: 'Refuse Exclusion',
-    auditTitle: 'Immutable Audit Trail',
-    auditSubtitle: 'Live governance event stream — restricted to N1, N2, and N3.',
-    auditRestricted: 'Full audit trail is restricted to governance roles (N1 / N2 / N3).',
+    auditTitle: 'Immutable Admin Audit Trail',
+    auditSubtitle: 'Live governance & delegation event stream — restricted strictly to N2 and N3.',
+    auditRestricted: 'The admin audit log is restricted exclusively to N2 (Dean) and N3 (Rectorate).',
     allEntities: 'All',
     emptyAudit: 'No audit logs match this filter.',
     errorGeneric: 'Unable to complete the request.',
@@ -411,6 +417,7 @@ const COPY: Record<
 export function W3ExclusionsAuditPanel({
   userId,
   userRole,
+  delegatedPermissions = [],
   onDataChanged,
 }: W3ExclusionsAuditPanelProps) {
   const { lang } = useLanguage();
@@ -422,12 +429,14 @@ export function W3ExclusionsAuditPanel({
 
   const isN1 = effectiveRole === 'N1_CHEF_DEPT';
   const isN2 = effectiveRole === 'N2_DOYEN';
-  const isGovernance =
-    effectiveRole === 'N1_CHEF_DEPT' ||
-    effectiveRole === 'N2_DOYEN' ||
-    effectiveRole === 'N3_RECTORAT';
+  const isN3 = effectiveRole === 'N3_RECTORAT';
+  const isR2 = effectiveRole === 'R2_ADJOINT';
+  const canConfirmExclusions =
+    isN2 || (isR2 && delegatedPermissions.includes('CONFIRM_EXCLUSIONS'));
+  // Admin Audit Log is strictly ONLY for N2 and N3 (not N1, not R2).
+  const canReadAdminLog = isN2 || isN3;
   const canDownloadPdf =
-    isGovernance || effectiveRole === 'A1_ETUDIANT';
+    isN1 || canConfirmExclusions || effectiveRole === 'A1_ETUDIANT';
 
   const [exclusions, setExclusions] = useState<ExclusionItem[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
@@ -462,8 +471,8 @@ export function W3ExclusionsAuditPanel({
   const fetchData = useCallback(async () => {
     try {
       const [exRes, auditRes, meta, sumRes] = await Promise.all([
-        apiRequest<ExclusionsResponse>('/exclusions'),
-        isGovernance ? apiRequest<AuditResponse>('/audit').catch(() => null) : Promise.resolve(null),
+        isN3 ? Promise.resolve<ExclusionsResponse>({ count: 0, decisions: [] }) : apiRequest<ExclusionsResponse>('/exclusions'),
+        canReadAdminLog ? apiRequest<AuditResponse>('/audit').catch(() => null) : Promise.resolve(null),
         isN1 ? apiRequest<EdtMetaResponse>('/edt/meta').catch(() => null) : Promise.resolve(null),
         isN1
           ? apiRequest<{ studentStats?: FlaggedCandidate[] }>('/presences/summary').catch(() => null)
@@ -473,8 +482,8 @@ export function W3ExclusionsAuditPanel({
       const items = exRes.exclusions ?? exRes.decisions ?? [];
       setExclusions(Array.isArray(items) ? items : []);
 
-      // CRITICAL: ONLY expose /audit if userRole is governance (N1 / N2 / N3)
-      if (isGovernance && auditRes) {
+      // CRITICAL: Admin audit log is strictly ONLY exposed to N2_DOYEN and N3_RECTORAT
+      if (canReadAdminLog && auditRes) {
         const logs = auditRes.audit_logs ?? auditRes.logs ?? [];
         setAuditLogs(Array.isArray(logs) ? logs : []);
       } else {
@@ -498,7 +507,7 @@ export function W3ExclusionsAuditPanel({
     } finally {
       setLoading(false);
     }
-  }, [isGovernance, isN1, c.errorGeneric]);
+  }, [canReadAdminLog, isN1, isN3, c.errorGeneric]);
 
   useEffect(() => {
     let active = true;
@@ -839,8 +848,9 @@ export function W3ExclusionsAuditPanel({
 
       {/* Main Content Grid */}
       <div className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-12">
-        {/* Exclusions Column */}
-        <div className={isGovernance ? 'space-y-3 lg:col-span-7' : 'space-y-3 lg:col-span-12'}>
+        {/* Exclusions Column (hidden for N3 Rectorat who views Admin Audit Log) */}
+        {!isN3 && (
+          <div className={canReadAdminLog ? 'space-y-3 lg:col-span-7' : 'space-y-3 lg:col-span-12'}>
           <div className="flex flex-wrap items-center gap-1.5">
             {[
               { id: 'ALL', label: c.filterAll },
@@ -908,7 +918,7 @@ export function W3ExclusionsAuditPanel({
                             >
                               {ex.progres_synced ? c.progresSynced : c.progresPending}
                             </StatusBadge>
-                            {!ex.progres_synced && (isN1 || isN2) && (
+                            {!ex.progres_synced && (isN1 || canConfirmExclusions) && (
                               <button
                                 type="button"
                                 disabled={retryingId === ex.id}
@@ -1057,8 +1067,8 @@ export function W3ExclusionsAuditPanel({
                     </div>
                   )}
 
-                  {/* N2 Dean Action Box */}
-                  {isN2 && ex.statut === 'PROPOSEE' && (
+                  {/* N2 Dean (or Delegated R2) Action Box */}
+                  {canConfirmExclusions && ex.statut === 'PROPOSEE' && (
                     <div className="rounded-xl border border-[#D97706]/30 bg-white p-3 space-y-2.5">
                       <div className="text-xs font-bold text-[#1D1D1F]">
                         {c.deanDecisionBox}
@@ -1132,11 +1142,16 @@ export function W3ExclusionsAuditPanel({
               );
             })
           )}
-        </div>
+          </div>
+        )}
 
-        {/* Live Audit Trail Column (Governance Roles Only) */}
-        {isGovernance ? (
-          <div className="rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7] p-4 lg:col-span-5">
+        {/* Live Admin Audit Trail Column (Strictly N2 & N3 Only) */}
+        {canReadAdminLog ? (
+          <div
+            className={`rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7] p-4 ${
+              isN3 ? 'lg:col-span-12' : 'lg:col-span-5'
+            }`}
+          >
             <div className="flex items-start justify-between gap-2">
               <div>
                 <h3 className="flex items-center gap-1.5 text-sm font-bold text-[#1D1D1F]">
@@ -1200,7 +1215,7 @@ export function W3ExclusionsAuditPanel({
                       </span>
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-[#1D1D1F]">
-                      <span className="font-medium truncate max-w-[200px]">
+                      <span className="font-medium truncate max-w-[260px]">
                         {log.acteur_nom || 'Système'}
                         {log.acteur_role ? ` · ${log.acteur_role}` : ''}
                       </span>
@@ -1208,6 +1223,18 @@ export function W3ExclusionsAuditPanel({
                         {formatDateTime(log.created_at, lang)}
                       </span>
                     </div>
+                    {log.via_delegation && (
+                      <div className="inline-flex items-center gap-1 rounded-full bg-[#FEF3C7] px-2 py-0.5 text-[10px] font-bold text-[#92400E]">
+                        <ShieldCheck className="h-3 w-3" />
+                        <span>
+                          {lang === 'ar'
+                            ? `بتفويض من: ${log.delegated_from_nom ?? 'N2'}`
+                            : lang === 'fr'
+                              ? `Par délégation de : ${log.delegated_from_nom ?? 'N2'}`
+                              : `Delegated by: ${log.delegated_from_nom ?? 'N2'}`}
+                        </span>
+                      </div>
+                    )}
                   </div>
                 ))
               )}

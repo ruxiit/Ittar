@@ -1,14 +1,15 @@
 import type { PortalTabId } from '@/i18n/dictionaries';
-import type { CanonicalRole } from '@/lib/auth';
+import type { CanonicalRole, DelegatablePermission } from '@/lib/auth';
+
+export type { DelegatablePermission } from '@/lib/auth';
 
 /**
- * Single source of truth for the RBAC matrix (CDC v6).
+ * Single source of truth for the RBAC matrix (CDC v6 + R2 Delegation + N2/N3-only Admin Log).
  *
  * Access levels:
  * - `full` : the role uses the module normally (permissions below decide what
  *            it may write).
- * - `read` : the module is visible but limited to consultation (the "⊘ partiel
- *            ou lecture seule" column of the matrix).
+ * - `read` : the module is visible but limited to consultation.
  * - `none` : the module is not available to the role.
  */
 export type AccessLevel = 'full' | 'read' | 'none';
@@ -21,11 +22,11 @@ export type RbacModule =
   | 'resources'
   | 'cv'
   | 'supervision'
-  | 'exclusions';
+  | 'exclusions'
+  | 'adminLog'
+  | 'delegation';
 
 export const RBAC_MATRIX: Record<CanonicalRole, Record<RbacModule, AccessLevel>> = {
-  // A1 Étudiant: consulte son EDT et ses ressources, dépose ses justificatifs,
-  // consulte son taux d'absentéisme, choisit ses séances de dette.
   A1_ETUDIANT: {
     timetable: 'full',
     wishes: 'none',
@@ -35,8 +36,9 @@ export const RBAC_MATRIX: Record<CanonicalRole, Record<RbacModule, AccessLevel>>
     cv: 'none',
     supervision: 'none',
     exclusions: 'none',
+    adminLog: 'none',
+    delegation: 'none',
   },
-  // A2 Enseignant: vœux M0, EDT, appel, absences, ressources (bonus).
   A2_ENSEIGNANT: {
     timetable: 'full',
     wishes: 'full',
@@ -46,8 +48,9 @@ export const RBAC_MATRIX: Record<CanonicalRole, Record<RbacModule, AccessLevel>>
     cv: 'none',
     supervision: 'none',
     exclusions: 'none',
+    adminLog: 'none',
+    delegation: 'none',
   },
-  // A3 ATS: EDT en lecture (support logistique / état des salles uniquement).
   A3_ATS: {
     timetable: 'read',
     wishes: 'none',
@@ -57,8 +60,22 @@ export const RBAC_MATRIX: Record<CanonicalRole, Record<RbacModule, AccessLevel>>
     cv: 'none',
     supervision: 'none',
     exclusions: 'none',
+    adminLog: 'none',
+    delegation: 'none',
   },
-  // N1 Département: M0 vœux/charges, M1 EDT/EMD, M2/M3 absences, M5/M6 éditions & tableaux de bord.
+  // R2 (Adjoint chargé de la pédagogie) starts with ZERO permissions; tabs & writes unlock dynamically from N2 grants.
+  R2_ADJOINT: {
+    timetable: 'none',
+    wishes: 'none',
+    dashboards: 'none',
+    attendance: 'none',
+    resources: 'none',
+    cv: 'none',
+    supervision: 'none',
+    exclusions: 'none',
+    adminLog: 'none',
+    delegation: 'none',
+  },
   N1_CHEF_DEPT: {
     timetable: 'full',
     wishes: 'full',
@@ -68,8 +85,9 @@ export const RBAC_MATRIX: Record<CanonicalRole, Record<RbacModule, AccessLevel>>
     cv: 'none',
     supervision: 'none',
     exclusions: 'full',
+    adminLog: 'none',
+    delegation: 'none',
   },
-  // N2 Faculté: attribution salles (C-02), tableau de bord faculté (TB-05), lecture vœux/absences.
   N2_DOYEN: {
     timetable: 'read',
     wishes: 'read',
@@ -79,8 +97,10 @@ export const RBAC_MATRIX: Record<CanonicalRole, Record<RbacModule, AccessLevel>>
     cv: 'none',
     supervision: 'none',
     exclusions: 'full',
+    adminLog: 'full',
+    delegation: 'full',
   },
-  // N3 Rectorat: calendrier universitaire (C-01) & tableau de bord rectorat (TB-06) uniquement.
+  // N3 Rectorat: University Calendar (C-01), Global Dashboard (TB-06), AND Admin Audit Log (N2 & N3 only).
   N3_RECTORAT: {
     timetable: 'none',
     wishes: 'none',
@@ -90,6 +110,8 @@ export const RBAC_MATRIX: Record<CanonicalRole, Record<RbacModule, AccessLevel>>
     cv: 'none',
     supervision: 'none',
     exclusions: 'none',
+    adminLog: 'full',
+    delegation: 'none',
   },
 };
 
@@ -98,32 +120,31 @@ const PROGRES_ACCESS: Record<CanonicalRole, AccessLevel> = {
   A1_ETUDIANT: 'read',
   A2_ENSEIGNANT: 'none',
   A3_ATS: 'none',
+  R2_ADJOINT: 'none',
   N1_CHEF_DEPT: 'read',
   N2_DOYEN: 'read',
   N3_RECTORAT: 'none',
 };
 
 export interface RolePermissions {
-  /** Creates / edits / drags séances and publishes an EDT (N1). */
   canManageTimetable: boolean;
-  /** Unlocks a published EDT (N2 only). */
   canUnlockTimetable: boolean;
-  /** Teacher roll call, QR session and manual attendance entry. */
   canRecordAttendance: boolean;
   canGenerateQr: boolean;
-  /** Student self check-in by scanning the rotating QR. */
   canScanQr: boolean;
   canSubmitJustification: boolean;
-  /** Reviews (accept/refuse) the justification queue. */
   canValidateJustificatifs: boolean;
-  /** Publishes new resources and appends versions. */
   canManageResources: boolean;
   canProposeExclusion: boolean;
   canConfirmExclusion: boolean;
+  /** Strictly restricted to N2_DOYEN and N3_RECTORAT only. */
   canReadAuditLog: boolean;
   canManageWishes: boolean;
   canManageCv: boolean;
   canManageSupervision: boolean;
+  canDelegateR2: boolean;
+  canManageExamSchedules: boolean;
+  canAllocateRooms: boolean;
 }
 
 const NO_PERMISSIONS: RolePermissions = {
@@ -141,6 +162,9 @@ const NO_PERMISSIONS: RolePermissions = {
   canManageWishes: false,
   canManageCv: false,
   canManageSupervision: false,
+  canDelegateR2: false,
+  canManageExamSchedules: false,
+  canAllocateRooms: false,
 };
 
 export const ROLE_PERMISSIONS: Record<CanonicalRole, RolePermissions> = {
@@ -161,14 +185,18 @@ export const ROLE_PERMISSIONS: Record<CanonicalRole, RolePermissions> = {
   A3_ATS: {
     ...NO_PERMISSIONS,
   },
+  R2_ADJOINT: {
+    ...NO_PERMISSIONS,
+  },
   N1_CHEF_DEPT: {
     ...NO_PERMISSIONS,
     canManageTimetable: true,
     canRecordAttendance: true,
     canValidateJustificatifs: true,
     canProposeExclusion: true,
-    canReadAuditLog: true,
+    canReadAuditLog: false, // Admin log ONLY for N3 and N2
     canManageWishes: true,
+    canManageExamSchedules: true,
   },
   N2_DOYEN: {
     ...NO_PERMISSIONS,
@@ -176,13 +204,16 @@ export const ROLE_PERMISSIONS: Record<CanonicalRole, RolePermissions> = {
     canConfirmExclusion: true,
     canReadAuditLog: true,
     canManageWishes: true,
+    canDelegateR2: true,
+    canManageExamSchedules: true,
+    canAllocateRooms: true,
   },
   N3_RECTORAT: {
     ...NO_PERMISSIONS,
+    canReadAuditLog: true,
   },
 };
 
-/** Tab order used when a role's navigation is not governance-first. */
 const DEFAULT_TAB_ORDER: PortalTabId[] = [
   'wishes',
   'timetable',
@@ -191,11 +222,57 @@ const DEFAULT_TAB_ORDER: PortalTabId[] = [
   'resources',
   'progres',
   'audit',
+  'delegation',
+  'adminLog',
   'supervision',
   'cv',
 ];
 
-function moduleTabAccess(role: CanonicalRole, tab: PortalTabId): AccessLevel {
+function hasPerm(
+  delegated: ReadonlyArray<DelegatablePermission> | undefined,
+  ...targets: DelegatablePermission[]
+): boolean {
+  if (!delegated || delegated.length === 0) return false;
+  return targets.some((t) => delegated.includes(t));
+}
+
+function moduleTabAccess(
+  role: CanonicalRole,
+  tab: PortalTabId,
+  delegatedPermissions: ReadonlyArray<DelegatablePermission> = []
+): AccessLevel {
+  if (role === 'R2_ADJOINT') {
+    switch (tab) {
+      case 'timetable':
+        return hasPerm(
+          delegatedPermissions,
+          'UNLOCK_TIMETABLE',
+          'MANAGE_EXAM_SCHEDULES',
+          'ALLOCATE_ROOMS'
+        )
+          ? 'read'
+          : 'none';
+      case 'attendance':
+        return hasPerm(delegatedPermissions, 'VIEW_ATTENDANCE_PROGRES') ? 'read' : 'none';
+      case 'dashboards':
+        return hasPerm(delegatedPermissions, 'ALLOCATE_ROOMS')
+          ? 'full'
+          : hasPerm(delegatedPermissions, 'VIEW_DASHBOARDS_PDF')
+            ? 'read'
+            : 'none';
+      case 'resources':
+        return hasPerm(delegatedPermissions, 'VIEW_RESOURCES') ? 'read' : 'none';
+      case 'audit':
+        return hasPerm(delegatedPermissions, 'CONFIRM_EXCLUSIONS') ? 'full' : 'none';
+      case 'progres':
+        return hasPerm(delegatedPermissions, 'VIEW_ATTENDANCE_PROGRES') ? 'read' : 'none';
+      case 'wishes':
+        return hasPerm(delegatedPermissions, 'APPROVE_MODULE_REQUESTS') ? 'read' : 'none';
+      default:
+        return 'none';
+    }
+  }
+
   switch (tab) {
     case 'timetable':
       return RBAC_MATRIX[role].timetable;
@@ -207,6 +284,10 @@ function moduleTabAccess(role: CanonicalRole, tab: PortalTabId): AccessLevel {
       return RBAC_MATRIX[role].resources;
     case 'audit':
       return RBAC_MATRIX[role].exclusions;
+    case 'adminLog':
+      return RBAC_MATRIX[role].adminLog;
+    case 'delegation':
+      return RBAC_MATRIX[role].delegation;
     case 'progres':
       return PROGRES_ACCESS[role];
     case 'wishes':
@@ -221,10 +302,15 @@ function moduleTabAccess(role: CanonicalRole, tab: PortalTabId): AccessLevel {
 }
 
 /** Navigation tabs a role is allowed to open, in display order. */
-export function tabsForRole(role: CanonicalRole): PortalTabId[] {
-  const allowed = DEFAULT_TAB_ORDER.filter((tab) => moduleTabAccess(role, tab) !== 'none');
+export function tabsForRole(
+  role: CanonicalRole,
+  delegatedPermissions: ReadonlyArray<DelegatablePermission> = []
+): PortalTabId[] {
+  const allowed = DEFAULT_TAB_ORDER.filter(
+    (tab) => moduleTabAccess(role, tab, delegatedPermissions) !== 'none'
+  );
 
-  // Governance roles land on their primary workspace (exclusions/audit).
+  // N2 lands on Exclusions & Audit first, with Délégation R2 prominently available.
   if (role === 'N2_DOYEN') {
     return [
       ...allowed.filter((tab) => tab === 'audit'),
@@ -235,15 +321,54 @@ export function tabsForRole(role: CanonicalRole): PortalTabId[] {
   return allowed;
 }
 
-export function accessFor(role: CanonicalRole, module: RbacModule): AccessLevel {
+export function accessFor(
+  role: CanonicalRole,
+  module: RbacModule,
+  delegatedPermissions: ReadonlyArray<DelegatablePermission> = []
+): AccessLevel {
+  if (role === 'R2_ADJOINT') {
+    const mappedTab: PortalTabId | null =
+      module === 'exclusions'
+        ? 'audit'
+        : module === 'cv' ||
+            module === 'supervision' ||
+            module === 'timetable' ||
+            module === 'wishes' ||
+            module === 'dashboards' ||
+            module === 'attendance' ||
+            module === 'resources' ||
+            module === 'adminLog' ||
+            module === 'delegation'
+          ? module
+          : null;
+    return mappedTab ? moduleTabAccess(role, mappedTab, delegatedPermissions) : 'none';
+  }
   return RBAC_MATRIX[role][module];
 }
 
-export function permissionsFor(role: CanonicalRole): RolePermissions {
-  return ROLE_PERMISSIONS[role];
+export function permissionsFor(
+  role: CanonicalRole,
+  delegatedPermissions: ReadonlyArray<DelegatablePermission> = []
+): RolePermissions {
+  if (role !== 'R2_ADJOINT') {
+    return ROLE_PERMISSIONS[role];
+  }
+  return {
+    ...NO_PERMISSIONS,
+    canConfirmExclusion: hasPerm(delegatedPermissions, 'CONFIRM_EXCLUSIONS'),
+    canUnlockTimetable: hasPerm(delegatedPermissions, 'UNLOCK_TIMETABLE'),
+    canManageExamSchedules: hasPerm(delegatedPermissions, 'MANAGE_EXAM_SCHEDULES'),
+    canAllocateRooms: hasPerm(delegatedPermissions, 'ALLOCATE_ROOMS'),
+    canManageWishes: hasPerm(delegatedPermissions, 'APPROVE_MODULE_REQUESTS'),
+    canReadAuditLog: false, // Strictly N2 & N3 only
+  };
 }
 
 /** True when the role may write in that module (used to show/hide actions). */
-export function canWrite(role: CanonicalRole, module: RbacModule): boolean {
-  return RBAC_MATRIX[role][module] === 'full';
+export function canWrite(
+  role: CanonicalRole,
+  module: RbacModule,
+  delegatedPermissions: ReadonlyArray<DelegatablePermission> = []
+): boolean {
+  return accessFor(role, module, delegatedPermissions) === 'full';
 }

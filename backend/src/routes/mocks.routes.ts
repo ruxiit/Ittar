@@ -7,7 +7,12 @@ import store, {
   listRooms,
   setChaosState,
 } from '../data/store.js';
-import { authenticateJWT, requireRole } from '../middleware/auth.middleware.js';
+import {
+  authenticateJWT,
+  requireRole,
+  requireRoleOrDelegated,
+} from '../middleware/auth.middleware.js';
+import { hasActiveDelegation } from '../services/delegation.service.js';
 import { flushPendingProgresSyncs, receiveAbsenceCase } from '../services/progres.service.js';
 import { updateRoomStatusAndHandleMaintenance } from '../services/room-status.service.js';
 import { loadDecisions } from './exclusions.routes.js';
@@ -397,7 +402,7 @@ router.get(
 router.patch(
   '/r13/rooms/:code/status',
   authenticateJWT,
-  requireRole(ROLES.A3_ATS, ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN),
+  requireRoleOrDelegated('ALLOCATE_ROOMS', ROLES.A3_ATS, ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN),
   async (req: Request<{ code: string }>, res: Response, next: NextFunction) => {
     try {
       const { code } = req.params;
@@ -454,7 +459,12 @@ router.get(
         });
       }
 
-      if (req.user.role === ROLES.A3_ATS || req.user.role === ROLES.N3_RECTORAT) {
+      if (
+        req.user.role === ROLES.A3_ATS ||
+        req.user.role === ROLES.N3_RECTORAT ||
+        (req.user.role === ROLES.R2_ADJOINT &&
+          !hasActiveDelegation(req.user.id, 'VIEW_ATTENDANCE_PROGRES'))
+      ) {
         return res.status(403).json({
           error: "Accès refusé : ce profil n'a pas accès au registre PROGRES",
         });

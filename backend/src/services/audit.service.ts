@@ -1,8 +1,29 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import crypto from 'node:crypto';
 import { supabaseAdmin } from '../../config/supabase.js';
 import store, { isSupabaseActive } from '../data/store.js';
-import type { AuditLog } from '../types/domain.js';
+import type { AuditLog, DelegationContext, Role } from '../types/domain.js';
 import { invalidateCache } from './data-cache.service.js';
+
+export interface RequestAuditContext {
+  actorId: string;
+  actorName: string;
+  actorRole: Role;
+  delegation: DelegationContext | null;
+}
+
+const auditContextStorage = new AsyncLocalStorage<RequestAuditContext>();
+
+export function runWithAuditContext<T>(
+  ctx: RequestAuditContext,
+  fn: () => T
+): T {
+  return auditContextStorage.run(ctx, fn);
+}
+
+export function getAuditContext(): RequestAuditContext | undefined {
+  return auditContextStorage.getStore();
+}
 
 export interface LogAuditParams {
   entiteType: string;
@@ -17,6 +38,7 @@ export interface LogAuditParams {
 
 /**
  * Persists an immutable audit entry to Supabase (if configured) or the in-memory store.
+ * Automatically enriches the entry with the active actor and N2 -> R2 delegation traceability.
  */
 export async function logAudit({
   entiteType,
@@ -28,7 +50,45 @@ export async function logAudit({
   apres = null,
   motif = null,
 }: LogAuditParams): Promise<AuditLog> {
+  const reqCtx = getAuditContext();
+  const effectiveActorId = acteurId ?? reqCtx?.actorId ?? null;
+  const actorUser = effectiveActorId
+    ? store.utilisateurs.find((u) => u.id === effectiveActorId)
+    : undefined;
+  const effectiveActorRole: Role | null =
+    reqCtx && reqCtx.actorId === effectiveActorId
+      ? reqCtx.actorRole
+      : actorUser?.role ?? null;
+  const effectiveActorName =
+    reqCtx && reqCtx.actorId === effectiveActorId
+      ? reqCtx.actorName
+      : actorUser?.nom_complet ?? null;
+
+  const delegation =
+    reqCtx &&
+    reqCtx.actorId === effectiveActorId &&
+    reqCtx.actorRole === 'R2_ADJOINT' &&
+    reqCtx.delegation
+      ? reqCtx.delegation
+      : null;
+
+  const traceabilityDetails: Record<string, unknown> = {
+    ...(effectiveActorId ? { acted_by_id: effectiveActorId } : {}),
+    ...(effectiveActorName ? { acted_by_name: effectiveActorName } : {}),
+    ...(effectiveActorRole ? { acted_by_role: effectiveActorRole } : {}),
+    ...(delegation
+      ? {
+          via_delegation: true,
+          delegation_id: delegation.delegationId,
+          delegated_from_id: delegation.delegatedById,
+          delegated_from_name: delegation.delegatedByName,
+          delegated_from_role: delegation.delegatedByRole,
+        }
+      : {}),
+  };
+
   const enrichedDetails = {
+    ...traceabilityDetails,
     ...(details ?? {}),
     ...(avant ? { avant } : {}),
     ...(apres ? { apres } : {}),
@@ -40,7 +100,8 @@ export async function logAudit({
     entite_type: entiteType,
     entite_id: entiteId ?? null,
     action,
-    acteur_id: acteurId ?? null,
+    acteur_id: effectiveActorId,
+    acteur_role: effectiveActorRole,
     details: enrichedDetails,
     avant,
     apres,
@@ -66,7 +127,10 @@ export async function logAudit({
 
       if (!error && data) {
         invalidateCache('table:audit_logs');
-        return data as AuditLog;
+        return {
+          ...(data as AuditLog),
+          acteur_role: effectiveActorRole,
+        };
       }
       if (error) {
         console.warn('[Audit] Supabase insert fallback to memory:', error.message);

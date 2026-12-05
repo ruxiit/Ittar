@@ -247,17 +247,26 @@ const M6_LABELS: Record<
 
 interface Props {
   userRole: string;
+  delegatedPermissions?: string[];
   onDataChanged?: () => void;
 }
 
-export function M6DashboardsGovernancePanel({ userRole, onDataChanged }: Props) {
+export function M6DashboardsGovernancePanel({
+  userRole,
+  delegatedPermissions = [],
+  onDataChanged,
+}: Props) {
   const { lang } = useLanguage();
   const L = M6_LABELS[lang];
   const isN1 = userRole === 'N1_CHEF_DEPT';
   const isN2 = userRole === 'N2_DOYEN';
   const isN3 = userRole === 'N3_RECTORAT';
+  const isR2 = userRole === 'R2_ADJOINT';
   const isStudent = userRole === 'A1_ETUDIANT';
-  const isGovernance = isN1 || isN2 || isN3;
+  const canViewDashboards =
+    isN1 || isN2 || isN3 || (isR2 && delegatedPermissions.includes('VIEW_DASHBOARDS_PDF'));
+  const canAllocateRooms =
+    isN2 || (isR2 && delegatedPermissions.includes('ALLOCATE_ROOMS'));
 
   const [dashboard, setDashboard] = useState<{
     scope: string;
@@ -341,16 +350,16 @@ export function M6DashboardsGovernancePanel({ userRole, onDataChanged }: Props) 
             { skipCache: true }
           ),
           apiRequest<NonNullable<typeof meta>>('/edt/meta', { skipCache: true }),
-          isGovernance
+          canViewDashboards
             ? apiRequest<NonNullable<typeof dashboard>>('/dashboards/overview', { skipCache: true })
             : Promise.resolve(null),
-          isN1 || isGovernance
+          canViewDashboards || canAllocateRooms
             ? apiRequest<NonNullable<typeof settings>>('/governance/settings', { skipCache: true })
             : Promise.resolve(null),
-          isN1 || isGovernance
+          isN1 || canViewDashboards
             ? apiRequest<{ grids: typeof grids }>('/governance/grids', { skipCache: true })
             : Promise.resolve(null),
-          isN2 || isN1 || isN3
+          canAllocateRooms || isN1 || isN3 || canViewDashboards
             ? apiRequest<NonNullable<typeof roomAllocs>>('/governance/room-allocations', { skipCache: true })
             : Promise.resolve(null),
         ]);
@@ -383,7 +392,7 @@ export function M6DashboardsGovernancePanel({ userRole, onDataChanged }: Props) 
     return () => {
       active = false;
     };
-  }, [L.loadError, isGovernance, isN1, isN2, isN3, refreshTick]);
+  }, [L.loadError, canAllocateRooms, canViewDashboards, isN1, isN3, refreshTick]);
 
   async function downloadPdfSafe(path: string, filename: string) {
     setErr(null);
@@ -471,12 +480,12 @@ export function M6DashboardsGovernancePanel({ userRole, onDataChanged }: Props) 
       )}
 
       {/* M6: Dashboards (TB-01 .. TB-06) */}
-      {isGovernance && dashboard && (
+      {canViewDashboards && dashboard && (
         <section className="rounded-3xl border border-[#E5E5EA] bg-white p-5 space-y-4">
           <div className="flex items-center gap-2">
             <BarChart3 className="h-5 w-5 text-[#00752E]" />
             <h2 className="text-lg font-bold text-[#1D1D1F]">
-              {isN2 ? L.dashN2Title : isN3 ? L.dashN3Title : L.dashN1Title}
+              {isN2 || isR2 ? L.dashN2Title : isN3 ? L.dashN3Title : L.dashN1Title}
             </h2>
           </div>
 
@@ -525,7 +534,7 @@ export function M6DashboardsGovernancePanel({ userRole, onDataChanged }: Props) 
       )}
 
       {/* M5: Official PDF Editions (D-01 .. D-05) */}
-      {isGovernance && (
+      {canViewDashboards && (
         <section className="rounded-3xl border border-[#E5E5EA] bg-white p-5 space-y-3">
           <div className="flex items-center gap-2">
             <FileText className="h-5 w-5 text-[#00752E]" />
@@ -879,8 +888,8 @@ export function M6DashboardsGovernancePanel({ userRole, onDataChanged }: Props) 
         </section>
       )}
 
-      {/* C-02: N2 Room Allocations */}
-      {isN2 && roomAllocs && (
+      {/* C-02: N2 (or Delegated R2) Room Allocations */}
+      {canAllocateRooms && roomAllocs && (
         <section className="rounded-3xl border border-[#E5E5EA] bg-white p-5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">

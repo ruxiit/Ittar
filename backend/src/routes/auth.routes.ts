@@ -5,12 +5,17 @@ import config from '../../config/index.js';
 import { supabase } from '../../config/supabase.js';
 import {
   DEMO_PRESETS,
+  ROLES,
   findUserByEmail,
   getUserGroupIds,
   sanitizeUser,
 } from '../data/store.js';
 import { authenticateJWT } from '../middleware/auth.middleware.js';
 import { logAudit } from '../services/audit.service.js';
+import {
+  getDelegatedPermissionsForUser,
+  syncDelegationsFromSupabase,
+} from '../services/delegation.service.js';
 import type { AuthUser, DemoPreset, Utilisateur } from '../types/domain.js';
 
 const router = Router();
@@ -21,9 +26,16 @@ const router = Router();
 async function buildAuthResponse(
   user: Utilisateur
 ): Promise<{ token: string; user: AuthUser }> {
+  await syncDelegationsFromSupabase();
   const groupIds = await getUserGroupIds(user.id);
-  const userPayload = sanitizeUser(user, groupIds);
-  const token = jwt.sign(userPayload, config.auth.jwtSecret, {
+  const basePayload = sanitizeUser(user, groupIds);
+  const delegatedPermissions =
+    user.role === ROLES.R2_ADJOINT ? getDelegatedPermissionsForUser(user.id) : [];
+  const userPayload: AuthUser = {
+    ...basePayload,
+    delegated_permissions: delegatedPermissions,
+  };
+  const token = jwt.sign(basePayload, config.auth.jwtSecret, {
     expiresIn: config.auth.jwtExpiresIn,
   });
   return { token, user: userPayload };

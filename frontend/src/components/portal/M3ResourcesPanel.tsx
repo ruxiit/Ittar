@@ -57,11 +57,13 @@ import type {
 export interface M3ResourcesPanelProps {
   userId?: string;
   userRole?: string;
+  delegatedPermissions?: string[];
 }
 
 function normalizeRole(raw?: string | null): NormalizedRole {
   const val = (raw || '').trim().toUpperCase();
   if (val === 'N1' || val === 'N1_CHEF_DEPT') return 'N1_CHEF_DEPT';
+  if (val === 'R2' || val === 'R2_ADJOINT') return 'R2_ADJOINT';
   if (val === 'N2' || val === 'N2_DOYEN') return 'N2_DOYEN';
   if (val === 'N3' || val === 'N3_RECTORAT') return 'N3_RECTORAT';
   if (val === 'A2' || val === 'A2_ENSEIGNANT') return 'A2_ENSEIGNANT';
@@ -80,15 +82,20 @@ function readStoredUser(): { id?: string; role?: string } {
   }
 }
 
-export function M3ResourcesPanel({ userId, userRole }: M3ResourcesPanelProps) {
+export function M3ResourcesPanel({
+  userId,
+  userRole,
+  delegatedPermissions = [],
+}: M3ResourcesPanelProps) {
   const { lang } = useLanguage();
   const c = M3_COPY[lang];
 
   const stored = useMemo(() => readStoredUser(), []);
   const effectiveUserId = userId || stored.id || '';
   const effectiveRole = normalizeRole(userRole || stored.role);
-  const canCreate = permissionsFor(effectiveRole).canManageResources;
-  const isReadOnly = accessFor(effectiveRole, 'resources') === 'read';
+  const typedDelegated = delegatedPermissions as import('@/lib/auth').DelegatablePermission[];
+  const canCreate = permissionsFor(effectiveRole, typedDelegated).canManageResources;
+  const isReadOnly = accessFor(effectiveRole, 'resources', typedDelegated) === 'read';
   const isStudent = effectiveRole === 'A1_ETUDIANT';
 
   const [resources, setResources] = useState<ResourceItem[]>([]);

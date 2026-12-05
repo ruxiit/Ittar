@@ -22,7 +22,11 @@ import store, {
   isSupabaseActive,
   loadInscriptionsEtudiantes,
 } from '../data/store.js';
-import { authenticateJWT, requireRole } from '../middleware/auth.middleware.js';
+import {
+  authenticateJWT,
+  requireRole,
+  requireRoleOrDelegated,
+} from '../middleware/auth.middleware.js';
 import { logAudit } from '../services/audit.service.js';
 import {
   TEACHER_RANK_RULES,
@@ -369,7 +373,12 @@ router.get('/meta', authenticateJWT, async (req: Request, res: Response, next: N
 router.get(
   '/stats',
   authenticateJWT,
-  requireRole(ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN, ROLES.N3_RECTORAT),
+  requireRoleOrDelegated(
+    ['UNLOCK_TIMETABLE', 'MANAGE_EXAM_SCHEDULES', 'VIEW_DASHBOARDS_PDF'],
+    ROLES.N1_CHEF_DEPT,
+    ROLES.N2_DOYEN,
+    ROLES.N3_RECTORAT
+  ),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const ctx = await loadTimetableContext();
@@ -427,7 +436,7 @@ router.get(
 router.patch(
   '/rooms/:code/status',
   authenticateJWT,
-  requireRole(ROLES.A3_ATS, ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN),
+  requireRoleOrDelegated('ALLOCATE_ROOMS', ROLES.A3_ATS, ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN),
   async (req: Request<{ code: string }>, res: Response, next: NextFunction) => {
     try {
       const { code } = req.params;
@@ -479,7 +488,12 @@ router.patch(
 router.get(
   '/:id/conflicts',
   authenticateJWT,
-  requireRole(ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN, ROLES.N3_RECTORAT),
+  requireRoleOrDelegated(
+    ['UNLOCK_TIMETABLE', 'MANAGE_EXAM_SCHEDULES', 'VIEW_DASHBOARDS_PDF'],
+    ROLES.N1_CHEF_DEPT,
+    ROLES.N2_DOYEN,
+    ROLES.N3_RECTORAT
+  ),
   async (req: Request<{ id: string }>, res: Response, next: NextFunction) => {
     try {
       const { id } = req.params;
@@ -1791,7 +1805,7 @@ router.patch(
 router.patch(
   '/:id/unlock',
   authenticateJWT,
-  requireRole(ROLES.N2_DOYEN),
+  requireRoleOrDelegated('UNLOCK_TIMETABLE', ROLES.N2_DOYEN),
   async (req: Request<{ id: string }>, res: Response, next: NextFunction) => {
     try {
       const { id } = req.params;

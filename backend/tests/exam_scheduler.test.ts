@@ -373,5 +373,29 @@ describe('Automated University Exam Schedule Generator', () => {
     const listRes = await api('/api/schedules', { token: n1Token });
     assert.equal(listRes.status, 200);
     assert.ok((listRes.data.schedules as unknown[]).length >= 1);
+
+    // A1 Student and A2 Teacher can read saved exam timetables (200), but cannot generate/save (403)
+    const a1Token = await loginPreset('A1_G1');
+    const a2Token = await loginPreset('A2');
+    const [a1List, a2List, a1Gen, a2Save] = await Promise.all([
+      api('/api/schedules', { token: a1Token }),
+      api('/api/schedules', { token: a2Token }),
+      api('/api/schedules/generate', {
+        method: 'POST',
+        token: a1Token,
+        body: JSON.stringify({ config: { startDate: '2026-12-05' } }),
+      }),
+      api('/api/schedules/save', {
+        method: 'POST',
+        token: a2Token,
+        body: JSON.stringify({ entries }),
+      }),
+    ]);
+    assert.equal(a1List.status, 200);
+    assert.ok((a1List.data.schedules as unknown[]).length >= 1);
+    assert.equal(a2List.status, 200);
+    assert.ok((a2List.data.schedules as unknown[]).length >= 1);
+    assert.equal(a1Gen.status, 403);
+    assert.equal(a2Save.status, 403);
   });
 });

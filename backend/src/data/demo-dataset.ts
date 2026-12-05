@@ -10,6 +10,7 @@ import type {
   AuditLog,
   CalendrierUniversitaire,
   CampagneVoeux,
+  DelegationRecord,
   DemandeRattrapage,
   Departement,
   EmploiDuTemps,
@@ -51,6 +52,7 @@ export const ROLES: Record<Role, Role> = {
   A1_ETUDIANT: 'A1_ETUDIANT',
   A2_ENSEIGNANT: 'A2_ENSEIGNANT',
   A3_ATS: 'A3_ATS',
+  R2_ADJOINT: 'R2_ADJOINT',
   N1_CHEF_DEPT: 'N1_CHEF_DEPT',
   N2_DOYEN: 'N2_DOYEN',
   N3_RECTORAT: 'N3_RECTORAT',
@@ -96,6 +98,7 @@ export interface DemoDataset {
   voeux: VoeuEnseignant[];
   affectations: AffectationCharge[];
   absences_enseignants: AbsenceEnseignant[];
+  delegations: DelegationRecord[];
 }
 
 export function createDemoDataset(passwordRounds = 8): DemoDataset {
@@ -408,6 +411,7 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
   const DOYEN_ID = deterministicUuid(7, 3);
   const RECTORAT_ID = deterministicUuid(7, 4);
   const CHEF_MATH_ID = deterministicUuid(7, 5);
+  const ADJOINT_ID = deterministicUuid(7, 6);
 
   utilisateurs.push(
     {
@@ -477,6 +481,20 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
       role: ROLES.N1_CHEF_DEPT,
       matricule: 'CHEF-MATH-001',
       departement_id: DEPT_MATH_ID,
+      faculte_id: FACULTE_ID,
+      actif: true,
+    },
+    {
+      id: ADJOINT_ID,
+      email: 'adjoint@ubma.dz',
+      password_hash: passwordHash,
+      mot_de_passe_hash: passwordHash,
+      prenom: 'Kamel',
+      nom: 'Bouzid',
+      nom_complet: 'Dr. Kamel Bouzid (Adjoint Pédagogie R2)',
+      role: ROLES.R2_ADJOINT,
+      matricule: 'R2-ADJ-001',
+      departement_id: null,
       faculte_id: FACULTE_ID,
       actif: true,
     }
@@ -2158,6 +2176,8 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
 
   const affectations: AffectationCharge[] = [];
   const absences_enseignants: AbsenceEnseignant[] = [];
+  // R2 starts with zero delegated permissions until N2 grants them explicitly.
+  const delegations: DelegationRecord[] = [];
 
   return {
     facultes,
@@ -2194,5 +2214,6 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
     voeux,
     affectations,
     absences_enseignants,
+    delegations,
   };
 }

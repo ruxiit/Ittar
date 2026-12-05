@@ -342,6 +342,7 @@ const M0_LABELS: Record<
 
 interface Props {
   userRole: string;
+  delegatedPermissions?: string[];
   onDataChanged?: () => void;
 }
 
@@ -409,12 +410,20 @@ interface ChoiceDraft {
 
 const LEVEL_OPTIONS = ['L1', 'L2', 'L3', 'M1', 'M2'] as const;
 
-export function M0WishesPanel({ userRole, onDataChanged }: Props) {
+export function M0WishesPanel({
+  userRole,
+  delegatedPermissions = [],
+  onDataChanged,
+}: Props) {
   const { lang } = useLanguage();
   const L = M0_LABELS[lang];
   const isTeacher = userRole === 'A2_ENSEIGNANT';
   const isN1 = userRole === 'N1_CHEF_DEPT';
-  const isGovernance = isN1 || userRole === 'N2_DOYEN' || userRole === 'N3_RECTORAT';
+  const isGovernance =
+    isN1 ||
+    userRole === 'N2_DOYEN' ||
+    userRole === 'N3_RECTORAT' ||
+    (userRole === 'R2_ADJOINT' && delegatedPermissions.includes('APPROVE_MODULE_REQUESTS'));
 
   const [data, setData] = useState<{
     campaign: {

@@ -11,6 +11,7 @@ export type CanonicalRole =
   | 'A1_ETUDIANT'
   | 'A2_ENSEIGNANT'
   | 'A3_ATS'
+  | 'R2_ADJOINT'
   | 'N1_CHEF_DEPT'
   | 'N2_DOYEN'
   | 'N3_RECTORAT';
@@ -22,6 +23,7 @@ export const PRESET_TO_ROLE: Record<DemoPreset, CanonicalRole> = {
   A1_G1: 'A1_ETUDIANT',
   A1_G2: 'A1_ETUDIANT',
   A3: 'A3_ATS',
+  R2: 'R2_ADJOINT',
   N2: 'N2_DOYEN',
   N3: 'N3_RECTORAT',
 };
@@ -33,6 +35,7 @@ const PRESET_TO_FALLBACK_ID: Record<DemoPreset, string> = {
   A1_G1: '00000004-0000-4000-8000-000000000001',
   A1_G2: '00000004-0000-4000-8000-000000000031',
   A3: '00000007-0000-4000-8000-000000000001',
+  R2: '00000007-0000-4000-8000-000000000006',
   N2: '00000007-0000-4000-8000-000000000003',
   N3: '00000007-0000-4000-8000-000000000004',
 };
@@ -44,6 +47,7 @@ const PRESET_TO_FALLBACK_GROUPS: Record<DemoPreset, string[]> = {
   A1_G1: ['00000003-0000-4000-8000-000000000001'],
   A1_G2: ['00000003-0000-4000-8000-000000000002'],
   A3: [],
+  R2: [],
   N2: [],
   N3: [],
 };
@@ -59,6 +63,7 @@ export interface DemoUser {
   matricule?: string | null;
   departement_id?: string | null;
   group_ids: string[];
+  delegated_permissions?: string[];
   department: string;
   group?: string;
 }
@@ -76,6 +81,7 @@ interface BackendAuthUser {
   matricule?: string | null;
   departement_id?: string | null;
   group_ids?: string[];
+  delegated_permissions?: string[];
 }
 
 interface DemoControlBarProps {
@@ -86,7 +92,7 @@ interface DemoControlBarProps {
   onClockAdvanced?: () => void;
 }
 
-const PRESETS: DemoPreset[] = ['N1', 'N1_MATH', 'A2', 'A1_G1', 'A1_G2', 'A3', 'N2', 'N3'];
+const PRESETS: DemoPreset[] = ['N1', 'N1_MATH', 'A2', 'A1_G1', 'A1_G2', 'A3', 'R2', 'N2', 'N3'];
 
 export function buildFallbackDemoUser(
   preset: DemoPreset,
@@ -140,6 +146,9 @@ export async function switchDemoPresetApi(
       group_ids: Array.isArray(data.user?.group_ids)
         ? data.user.group_ids
         : fallbackUser.group_ids,
+      delegated_permissions: Array.isArray(data.user?.delegated_permissions)
+        ? data.user.delegated_permissions
+        : [],
       department: fallbackUser.department,
       group: fallbackUser.group,
     };

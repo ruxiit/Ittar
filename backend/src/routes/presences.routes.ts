@@ -10,7 +10,12 @@ import store, {
   getUserGroupIds,
   isSupabaseActive,
 } from '../data/store.js';
-import { authenticateJWT, requireRole } from '../middleware/auth.middleware.js';
+import {
+  authenticateJWT,
+  requireRole,
+  requireRoleOrDelegated,
+} from '../middleware/auth.middleware.js';
+import { hasActiveDelegation } from '../services/delegation.service.js';
 import { generateGroupAttendanceReportPdf } from '../services/attendance-pdf.service.js';
 import { CACHE_TTL, cachedQuery, invalidateCache } from '../services/data-cache.service.js';
 import {
@@ -1188,7 +1193,10 @@ function canStaffAccessSeance(
     }
     return { ok: true };
   }
-  if (user.role === ROLES.N2_DOYEN) {
+  if (
+    user.role === ROLES.N2_DOYEN ||
+    (user.role === ROLES.R2_ADJOINT && hasActiveDelegation(user.id, 'VIEW_ATTENDANCE_PROGRES'))
+  ) {
     const mod = modulesMap.get(seance.module_id);
     const dept = mod?.departement_id ? deptsMap.get(mod.departement_id) : undefined;
     if (user.faculte_id && dept?.faculte_id && dept.faculte_id !== user.faculte_id) {
@@ -1206,7 +1214,11 @@ function canStaffAccessSeance(
 router.get('/', authenticateJWT, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const user = req.user!;
-    if (user.role === ROLES.A3_ATS || user.role === ROLES.N3_RECTORAT) {
+    if (
+      user.role === ROLES.A3_ATS ||
+      user.role === ROLES.N3_RECTORAT ||
+      (user.role === ROLES.R2_ADJOINT && !hasActiveDelegation(user.id, 'VIEW_ATTENDANCE_PROGRES'))
+    ) {
       return res.status(403).json({
         error: "Accès refusé : ce profil n'a pas accès au suivi des présences",
       });
@@ -1274,7 +1286,10 @@ router.get('/', authenticateJWT, async (req: Request, res: Response, next: NextF
       ) {
         return false;
       }
-      if (user.role === ROLES.N2_DOYEN && user.faculte_id) {
+      if (
+        (user.role === ROLES.N2_DOYEN || user.role === ROLES.R2_ADJOINT) &&
+        user.faculte_id
+      ) {
         const dept = mod?.departement_id ? deptMap.get(mod.departement_id) : undefined;
         if (!dept || dept.faculte_id !== user.faculte_id) return false;
       }
@@ -1355,7 +1370,7 @@ router.get('/', authenticateJWT, async (req: Request, res: Response, next: NextF
 router.get(
   '/seances/:seanceId/roster',
   authenticateJWT,
-  requireRole(ROLES.A2_ENSEIGNANT, ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN),
+  requireRoleOrDelegated('VIEW_ATTENDANCE_PROGRES', ROLES.A2_ENSEIGNANT, ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN),
   async (req: Request<{ seanceId: string }>, res: Response, next: NextFunction) => {
     try {
       const { seanceId } = req.params;
@@ -1483,7 +1498,7 @@ router.get(
 router.get(
   '/summary',
   authenticateJWT,
-  requireRole(ROLES.A2_ENSEIGNANT, ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN),
+  requireRoleOrDelegated('VIEW_ATTENDANCE_PROGRES', ROLES.A2_ENSEIGNANT, ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const user = req.user!;
@@ -1505,7 +1520,10 @@ router.get(
         if (user.role === ROLES.N1_CHEF_DEPT && user.departement_id) {
           return m.departement_id === user.departement_id;
         }
-        if (user.role === ROLES.N2_DOYEN && user.faculte_id) {
+        if (
+          (user.role === ROLES.N2_DOYEN || user.role === ROLES.R2_ADJOINT) &&
+          user.faculte_id
+        ) {
           const dept = deptMap.get(m.departement_id);
           return dept?.faculte_id === user.faculte_id;
         }
@@ -1523,7 +1541,10 @@ router.get(
         if (user.role === ROLES.N1_CHEF_DEPT && user.departement_id) {
           return g.departement_id === user.departement_id;
         }
-        if (user.role === ROLES.N2_DOYEN && user.faculte_id) {
+        if (
+          (user.role === ROLES.N2_DOYEN || user.role === ROLES.R2_ADJOINT) &&
+          user.faculte_id
+        ) {
           const dept = deptMap.get(g.departement_id);
           return dept?.faculte_id === user.faculte_id;
         }
@@ -1719,7 +1740,7 @@ router.patch(
 router.get(
   '/export',
   authenticateJWT,
-  requireRole(ROLES.A2_ENSEIGNANT, ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN),
+  requireRoleOrDelegated('VIEW_ATTENDANCE_PROGRES', ROLES.A2_ENSEIGNANT, ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const groupeId = typeof req.query.groupe_id === 'string' ? req.query.groupe_id.trim() : '';
@@ -1766,7 +1787,10 @@ router.get(
         });
       }
 
-      if (req.user!.role === ROLES.N2_DOYEN && req.user!.faculte_id) {
+      if (
+        (req.user!.role === ROLES.N2_DOYEN || req.user!.role === ROLES.R2_ADJOINT) &&
+        req.user!.faculte_id
+      ) {
         const dept = deptMap.get(targetGroup.departement_id);
         if (!dept || dept.faculte_id !== req.user!.faculte_id) {
           return res.status(403).json({
@@ -2456,7 +2480,7 @@ router.post(
 router.post(
   '/sync-progres',
   authenticateJWT,
-  requireRole(ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN),
+  requireRoleOrDelegated('VIEW_ATTENDANCE_PROGRES', ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const moduleId =

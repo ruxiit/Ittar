@@ -4,6 +4,7 @@ export type Role =
   | 'A1_ETUDIANT'
   | 'A2_ENSEIGNANT'
   | 'A3_ATS'
+  | 'R2_ADJOINT'
   | 'N1_CHEF_DEPT'
   | 'N2_DOYEN'
   | 'N3_RECTORAT';
@@ -14,9 +15,45 @@ export type DemoPreset =
   | 'A2'
   | 'A1_G1'
   | 'A1_G2'
+  | 'R2'
   | 'N2'
   | 'A3'
   | 'N3';
+
+export type DelegatablePermission =
+  | 'CONFIRM_EXCLUSIONS'
+  | 'UNLOCK_TIMETABLE'
+  | 'MANAGE_EXAM_SCHEDULES'
+  | 'ALLOCATE_ROOMS'
+  | 'APPROVE_MODULE_REQUESTS'
+  | 'VIEW_DASHBOARDS_PDF'
+  | 'VIEW_ATTENDANCE_PROGRES'
+  | 'VIEW_RESOURCES'
+  | 'READ_ADMIN_AUDIT_LOG'
+  | 'EDIT_UNIVERSITY_CALENDAR'
+  | 'MANAGE_DEPT_TIMETABLE';
+
+export interface DelegationRecord {
+  id: string;
+  delegator_id: string;
+  delegator_role: Role;
+  delegatee_id: string;
+  delegatee_role: Role;
+  permissions: DelegatablePermission[];
+  motif: string | null;
+  active: boolean;
+  updated_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DelegationContext {
+  delegatedById: string;
+  delegatedByName: string;
+  delegatedByRole: Role;
+  delegationId: string;
+  permissions: DelegatablePermission[];
+}
 
 export interface AuthUser {
   id: string;
@@ -27,6 +64,7 @@ export interface AuthUser {
   departement_id: string | null;
   faculte_id: string | null;
   group_ids: string[];
+  delegated_permissions?: DelegatablePermission[];
 }
 
 export interface Faculte {
@@ -752,6 +790,7 @@ declare global {
   namespace Express {
     interface Request {
       user?: AuthUser;
+      delegationContext?: DelegationContext | null;
     }
   }
 }
