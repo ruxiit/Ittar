@@ -41,39 +41,39 @@ export function Hero() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <section className="relative overflow-hidden border-b border-[#E5E5EA]/70 bg-white py-28 sm:py-36 lg:py-44">
-        {/* Ultra-subtle transparent crimson ambient tint drifting softly along the bottom and fading upward */}
+      <section
+        id="hero"
+        className="relative flex min-h-[540px] items-end overflow-hidden border-b border-[#E5E5EA]/70 bg-[#0B1912] pt-44 pb-16 sm:min-h-[620px] sm:pt-56 sm:pb-20 lg:min-h-[680px] lg:pt-64 lg:pb-24"
+      >
+        {/* University Campus Entrance Background Image (UBMA Annaba) */}
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 overflow-hidden"
         >
-          <motion.div
-            animate={{
-              x: ['-12%', '12%', '-12%'],
-              scale: [1, 1.06, 1],
-            }}
-            transition={{
-              duration: 14,
-              repeat: Infinity,
-              ease: 'easeInOut',
-            }}
-            className="absolute -bottom-28 left-1/4 h-72 w-1/2 rounded-full bg-[#DC220B]/[0.055] blur-3xl sm:h-88"
+          <Image
+            src="/ubma-campus.jpg"
+            alt="Université Badji Mokhtar - Annaba (UBMA)"
+            fill
+            priority
+            sizes="100vw"
+            className="object-cover object-[center_24%]"
           />
-          {/* Smooth upward fade to pure white */}
-          <div className="absolute inset-0 bg-gradient-to-b from-white via-white/85 to-transparent" />
+          {/* Leave upper arch sign crisp and readable; smooth contrast scrim below for headline & CTAs */}
+          <div className="absolute inset-0 bg-gradient-to-t from-[#09140E]/92 via-[#09140E]/58 via-45% to-[#09140E]/15" />
+          <div className="absolute inset-0 bg-gradient-to-b from-black/15 via-transparent to-transparent" />
         </div>
 
-        <div className="relative z-10 mx-auto max-w-5xl px-4 text-center sm:px-6">
-          {/* Refined Smaller Headline with Black Faculty Name & Frameless Logo on One Line */}
+        <div className="relative z-10 mx-auto w-full max-w-5xl px-4 text-center sm:px-6">
+          {/* Refined Headline with Glass Pill Faculty Switcher */}
           <motion.h1
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.5, ease: APPLE_EASE }}
-            className="mx-auto flex max-w-5xl flex-col items-center gap-2.5 text-2xl leading-[1.28] font-bold tracking-tight text-[#1D1D1F] sm:text-3xl lg:text-[38px]"
+            className="mx-auto flex max-w-5xl flex-col items-center gap-3 text-2xl leading-[1.28] font-bold tracking-tight text-white drop-shadow-[0_2px_10px_rgba(0,0,0,0.45)] sm:text-3xl lg:text-[40px]"
           >
             <span>{t.hero.availableInPrefix}</span>
 
-            <span className="relative flex min-h-[48px] w-full items-center justify-center sm:min-h-[54px]">
+            <span className="relative flex min-h-[52px] w-full items-center justify-center sm:min-h-[58px]">
               <AnimatePresence mode="wait">
                 <motion.span
                   key={activeFaculty.id}
@@ -81,17 +81,17 @@ export function Hero() {
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: -8 }}
                   transition={{ duration: 0.34, ease: APPLE_EASE }}
-                  className="inline-flex max-w-full flex-nowrap items-center justify-center gap-2.5 sm:gap-3"
+                  className="inline-flex max-w-full flex-nowrap items-center justify-center gap-2.5 rounded-full border border-white/25 bg-white/15 px-4 py-1.5 backdrop-blur-md shadow-lg sm:gap-3 sm:px-5 sm:py-2"
                 >
                   <Image
                     src={activeFaculty.logo}
                     alt={activeFacultyName}
-                    width={44}
-                    height={44}
-                    className="h-9 w-9 shrink-0 object-contain sm:h-11 sm:w-11"
+                    width={40}
+                    height={40}
+                    className="h-8 w-8 shrink-0 rounded-full bg-white/95 object-contain p-0.5 sm:h-10 sm:w-10"
                     priority
                   />
-                  <span className="truncate text-lg font-bold text-[#1D1D1F] sm:text-2xl lg:text-[32px]">
+                  <span className="truncate text-base font-bold text-white sm:text-xl lg:text-[26px]">
                     {activeFacultyName}
                   </span>
                 </motion.span>
@@ -99,17 +99,17 @@ export function Hero() {
             </span>
           </motion.h1>
 
-          {/* Richer description explaining the idea cleanly */}
+          {/* Subtitle */}
           <motion.p
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.5, delay: 0.08, ease: APPLE_EASE }}
-            className="mx-auto mt-5 max-w-2xl text-sm leading-relaxed text-[#6E6E73] sm:text-base"
+            className="mx-auto mt-5 max-w-2xl text-sm leading-relaxed text-white/90 drop-shadow-[0_1px_6px_rgba(0,0,0,0.5)] sm:text-base"
           >
             {t.hero.subtitle}
           </motion.p>
 
-          {/* Two clean buttons underneath */}
+          {/* Primary & Secondary CTAs */}
           <motion.div
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
@@ -118,14 +118,14 @@ export function Hero() {
           >
             <Link
               href="/portal"
-              className="inline-flex items-center justify-center gap-2 rounded-full bg-[#00752E] px-6 py-2.5 text-sm font-semibold text-white transition-all hover:bg-[#005C24] sm:px-7 sm:py-3 sm:text-base"
+              className="inline-flex items-center justify-center gap-2 rounded-full bg-[#00752E] px-6 py-2.5 text-sm font-semibold text-white shadow-lg transition-all hover:bg-[#008A37] sm:px-7 sm:py-3 sm:text-base"
             >
               <span>{t.hero.primaryCta}</span>
               <ArrowIcon className="h-4 w-4 shrink-0" />
             </Link>
             <a
               href="#features"
-              className="inline-flex items-center justify-center rounded-full border border-[#E5E5EA] bg-white px-6 py-2.5 text-sm font-semibold text-[#1D1D1F] transition-colors hover:border-[#DC220B]/30 hover:bg-[#FDECEB]/40 hover:text-[#DC220B] sm:px-7 sm:py-3 sm:text-base"
+              className="inline-flex items-center justify-center rounded-full border border-white/35 bg-white/15 px-6 py-2.5 text-sm font-semibold text-white backdrop-blur-md transition-colors hover:bg-white/25 sm:px-7 sm:py-3 sm:text-base"
             >
               {t.hero.secondaryCta}
             </a>
