@@ -733,6 +733,21 @@ router.patch(
             existing.etudiant_id,
             seance.module_id
           );
+          if (normalizedDecision === 'ACCEPTE' && !absenceStats.seuilDepasse) {
+            await logAudit({
+              entiteType: 'PRESENCE',
+              entiteId: `${existing.etudiant_id}:${seance.module_id}`,
+              action: 'CLEAR_SEUIL_ALERT',
+              acteurId: req.user!.id,
+              details: {
+                etudiant_id: existing.etudiant_id,
+                module_id: seance.module_id,
+                justificatif_id: existing.id,
+                counted_absences: absenceStats.countedAbsencesCount,
+                seuil: absenceStats.seuilDepartement,
+              },
+            });
+          }
         }
       }
 

@@ -23,6 +23,7 @@ interface SeanceDetailModalProps {
   meta: EdtMetaResponse | null;
   labels: M1Labels;
   editable: boolean;
+  isPublishedEdit?: boolean;
   weekContext?: { index: number; start: string; end: string } | null;
   canCancel?: boolean;
   isTeacher: boolean;
@@ -63,6 +64,7 @@ export function SeanceDetailModal({
   meta,
   labels,
   editable,
+  isPublishedEdit = false,
   weekContext = null,
   canCancel = editable,
   isTeacher,
@@ -80,6 +82,9 @@ export function SeanceDetailModal({
   const [slotDay, setSlotDay] = useState<string>(seance.jour_semaine);
   const [slotTime, setSlotTime] = useState<string>(seance.creneau_horaire);
   const [weekMotif, setWeekMotif] = useState<string>(seance.motif_modification ?? '');
+  const [publishedMotif, setPublishedMotif] = useState<string>(
+    'Déplacement séance publiée (E-08)'
+  );
 
   const [availability, setAvailability] = useState<SlotAvailabilityResponse | null>(null);
   const [loadedKey, setLoadedKey] = useState<string>('');
@@ -222,7 +227,15 @@ export function SeanceDetailModal({
         warning?: string | null;
       }>(`/seances/${encodeURIComponent(draft.id)}`, {
         method: 'PATCH',
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          ...payload,
+          ...(isPublishedEdit
+            ? {
+                allowPublishedEdit: true,
+                motif: publishedMotif.trim() || 'Déplacement séance publiée (E-08)',
+              }
+            : {}),
+        }),
       });
       setDraft(res.seance);
       setSlotDay(res.seance.jour_semaine);
@@ -370,6 +383,25 @@ export function SeanceDetailModal({
               </button>
             </div>
 
+            {!weekContext && isPublishedEdit && editable && (
+              <div className="mt-3 space-y-1.5 rounded-2xl border border-[#D97706]/30 bg-[#FFFBEB] px-3 py-2.5">
+                <div className="text-[11px] font-semibold text-[#92400E]">
+                  {lang === 'ar'
+                    ? 'تعديل حصة منشورة (E-08) — يُبلَّغ الأستاذ والطلبة المعنيون فقط'
+                    : lang === 'fr'
+                      ? 'Déplacement séance publiée (E-08) — seuls l’enseignant et les étudiants concernés seront notifiés'
+                      : 'Move published session (E-08) — only concerned teacher & students will be notified'}
+                </div>
+                <input
+                  type="text"
+                  value={publishedMotif}
+                  onChange={(e) => setPublishedMotif(e.target.value)}
+                  placeholder="Motif du déplacement (E-08)"
+                  className="w-full rounded-xl border border-[#E5E5EA] bg-white px-2.5 py-1.5 text-xs text-[#1D1D1F] outline-none focus:border-[#D97706]"
+                />
+              </div>
+            )}
+
             {weekContext && editable && (
               <div className="mt-3 space-y-2 rounded-2xl border border-[#00752E]/20 bg-[#EAF6EE]/60 px-3 py-2.5">
                 <div className="text-[11px] font-semibold text-[#005C24]">
@@ -478,7 +510,26 @@ export function SeanceDetailModal({
                   >
                     {draft.salle_code}
                   </span>
-                  {weekContext && editable && (
+                  {!weekContext && isPublishedEdit && editable && (
+              <div className="mt-3 space-y-1.5 rounded-2xl border border-[#D97706]/30 bg-[#FFFBEB] px-3 py-2.5">
+                <div className="text-[11px] font-semibold text-[#92400E]">
+                  {lang === 'ar'
+                    ? 'تعديل حصة منشورة (E-08) — يُبلَّغ الأستاذ والطلبة المعنيون فقط'
+                    : lang === 'fr'
+                      ? 'Déplacement séance publiée (E-08) — seuls l’enseignant et les étudiants concernés seront notifiés'
+                      : 'Move published session (E-08) — only concerned teacher & students will be notified'}
+                </div>
+                <input
+                  type="text"
+                  value={publishedMotif}
+                  onChange={(e) => setPublishedMotif(e.target.value)}
+                  placeholder="Motif du déplacement (E-08)"
+                  className="w-full rounded-xl border border-[#E5E5EA] bg-white px-2.5 py-1.5 text-xs text-[#1D1D1F] outline-none focus:border-[#D97706]"
+                />
+              </div>
+            )}
+
+            {weekContext && editable && (
               <div className="mt-3 space-y-2 rounded-2xl border border-[#00752E]/20 bg-[#EAF6EE]/60 px-3 py-2.5">
                 <div className="text-[11px] font-semibold text-[#005C24]">
                   {labels.weekLabel} S{weekContext.index} ({weekDate}) — {labels.weekEditBanner}
@@ -532,7 +583,26 @@ export function SeanceDetailModal({
               (draft.statut === 'PUBLIEE' || draft.statut === 'RATTRAPAGE') &&
               (onRequestRattrapage || onOpenAttendance))) && (
             <div className="mt-4 flex flex-wrap justify-end gap-2 border-t border-[#F0F0F5] pt-3">
-              {weekContext && editable && (
+              {!weekContext && isPublishedEdit && editable && (
+              <div className="mt-3 space-y-1.5 rounded-2xl border border-[#D97706]/30 bg-[#FFFBEB] px-3 py-2.5">
+                <div className="text-[11px] font-semibold text-[#92400E]">
+                  {lang === 'ar'
+                    ? 'تعديل حصة منشورة (E-08) — يُبلَّغ الأستاذ والطلبة المعنيون فقط'
+                    : lang === 'fr'
+                      ? 'Déplacement séance publiée (E-08) — seuls l’enseignant et les étudiants concernés seront notifiés'
+                      : 'Move published session (E-08) — only concerned teacher & students will be notified'}
+                </div>
+                <input
+                  type="text"
+                  value={publishedMotif}
+                  onChange={(e) => setPublishedMotif(e.target.value)}
+                  placeholder="Motif du déplacement (E-08)"
+                  className="w-full rounded-xl border border-[#E5E5EA] bg-white px-2.5 py-1.5 text-xs text-[#1D1D1F] outline-none focus:border-[#D97706]"
+                />
+              </div>
+            )}
+
+            {weekContext && editable && (
                 <button
                   type="button"
                   disabled={mutating || saving}

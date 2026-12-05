@@ -1255,8 +1255,28 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
     buildSeance(57, EDT_SEC_B_ID, SEC_INFO_B_ID, modules[3].id, GRP_INFO_G6_ID, teacherIds[3], 'SALLE-TP2', 'TP', 'MERCREDI', '14:30-16:00', '2026-12-02', 'BROUILLON', false),
   ];
 
-  // Generate semester occurrences for all PUBLIEE seances (skipping public holidays RG-20)
+  // Generate semester occurrences for all PUBLIEE seances (skipping public holidays & vacations RG-20, applying Ramadan grid)
   const SEED_HOLIDAY_DATES = new Set(['2026-10-12', '2026-11-01']);
+  const SEED_VACATION_START = '2026-12-20';
+  const SEED_VACATION_END = '2026-12-24';
+  const SEED_RAMADAN_START = '2026-11-23';
+  const SEED_RAMADAN_END = '2026-12-19';
+  const SEED_NORMAL_SLOTS = [
+    '08:00-09:30',
+    '09:30-11:00',
+    '11:00-12:30',
+    '13:00-14:30',
+    '14:30-16:00',
+    '16:00-17:30',
+  ];
+  const SEED_RAMADAN_SLOTS = [
+    { debut: '08:30', fin: '09:30', label: '08:30-09:30' },
+    { debut: '09:40', fin: '10:40', label: '09:40-10:40' },
+    { debut: '10:50', fin: '11:50', label: '10:50-11:50' },
+    { debut: '12:30', fin: '13:30', label: '12:30-13:30' },
+    { debut: '13:40', fin: '14:40', label: '13:40-14:40' },
+    { debut: '14:50', fin: '15:50', label: '14:50-15:50' },
+  ];
   const seance_occurrences: SeanceOccurrence[] = [];
   let occSeq = 1;
   for (const s of seances) {
@@ -1266,18 +1286,23 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
       SEMESTER_END_DATE,
       s.jour_semaine ?? 'DIMANCHE'
     );
+    const slotIdx = SEED_NORMAL_SLOTS.indexOf(s.creneau_horaire ?? '08:00-09:30');
     for (const dateStr of dates) {
       if (SEED_HOLIDAY_DATES.has(dateStr)) continue;
+      if (dateStr >= SEED_VACATION_START && dateStr <= SEED_VACATION_END) continue;
+      const inRamadan = dateStr >= SEED_RAMADAN_START && dateStr <= SEED_RAMADAN_END;
+      const ramadanSlot = inRamadan && slotIdx >= 0 ? SEED_RAMADAN_SLOTS[slotIdx] : undefined;
       seance_occurrences.push({
         id: deterministicUuid(22, occSeq),
         seance_id: s.id,
         date_seance: dateStr,
         jour_semaine: s.jour_semaine ?? 'DIMANCHE',
-        creneau_horaire: s.creneau_horaire ?? '08:00-09:30',
-        heure_debut: s.heure_debut,
-        heure_fin: s.heure_fin,
+        creneau_horaire: ramadanSlot?.label ?? s.creneau_horaire ?? '08:00-09:30',
+        heure_debut: ramadanSlot?.debut ?? s.heure_debut,
+        heure_fin: ramadanSlot?.fin ?? s.heure_fin,
         salle_code: s.salle_code,
         enseignant_id: s.enseignant_id,
+        type_grille: inRamadan ? 'RAMADAN' : 'NORMALE',
         statut: dateStr <= '2026-12-03' ? 'EFFECTUEE' : 'PLANIFIEE',
       });
       occSeq += 1;

@@ -358,7 +358,8 @@ export interface TeacherAbsenceSignal {
   jour_semaine: string;
   creneau_horaire: string;
   salle_code: string;
-  statut: 'SIGNALE' | 'RATTRAPAGE_DEMANDE' | 'JUSTIFIE' | 'CLOTURE';
+  statut: 'SIGNALE' | 'RATTRAPAGE_DEMANDE' | 'CONFIRMEE' | 'JUSTIFIE' | 'CLOTURE';
+  remplacant_id?: string | null;
   motif_resolution?: string | null;
   resolu_par?: string | null;
   detected_at: string;

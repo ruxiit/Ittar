@@ -299,15 +299,20 @@ export function TimetableGrid({
     );
     const shortTeacher = formatShortTeacherName(s.enseignant_nom);
     const isMaintenanceDisabled = Boolean(s.room_maintenance_disabled);
+    const canDragSeance =
+      (editable || (isDepartmentHead && Boolean(edt?.est_verrouille))) &&
+      !weekContext &&
+      !isMaintenanceDisabled &&
+      mutatingId !== s.id;
 
     return (
       <div
         key={s.id}
         role="button"
         tabIndex={0}
-        draggable={editable && !weekContext && !isMaintenanceDisabled && mutatingId !== s.id}
+        draggable={canDragSeance}
         onDragStart={(e) => {
-          if (!editable || weekContext || isMaintenanceDisabled) return;
+          if (!canDragSeance) return;
           e.dataTransfer.effectAllowed = 'move';
           e.dataTransfer.setData('text/plain', s.id);
           setDraggingId(s.id);
@@ -688,6 +693,8 @@ export function TimetableGrid({
                   const hasCm = items.some(
                     (s) => (s.type ?? '').toUpperCase() === 'CM' || !s.groupe_id
                   );
+                  const canDragPublished = Boolean(isDepartmentHead && edt?.est_verrouille && !weekContext);
+                  const canDropHere = editable || canDragPublished;
                   const canAdd = editable && !hasCm;
                   const cellKey = `${day}|${slot}`;
                   const isCellDropActive = dropTargetCell === cellKey && !dropTargetCardId;
@@ -701,7 +708,7 @@ export function TimetableGrid({
                         data-grid-cell={cellKey}
                         tabIndex={0}
                         onDragOver={(e) => {
-                          if (!editable || !draggingId) return;
+                          if (!canDropHere || !draggingId) return;
                           e.preventDefault();
                           e.dataTransfer.dropEffect = 'move';
                           if (dropTargetCell !== cellKey) setDropTargetCell(cellKey);
@@ -715,7 +722,7 @@ export function TimetableGrid({
                           }
                         }}
                         onDrop={(e) => {
-                          if (!editable) return;
+                          if (!canDropHere) return;
                           e.preventDefault();
                           const sourceId = draggingId || e.dataTransfer.getData('text/plain');
                           setDraggingId(null);
@@ -783,7 +790,13 @@ export function TimetableGrid({
             edt={edt}
             meta={meta}
             labels={labels}
-            editable={editable || (isDepartmentHead && Boolean(expanded.item.room_maintenance_disabled))}
+            editable={
+              editable ||
+              (isDepartmentHead &&
+                (Boolean(expanded.item.room_maintenance_disabled) ||
+                  (Boolean(edt?.est_verrouille) && !weekContext)))
+            }
+            isPublishedEdit={Boolean(isDepartmentHead && edt?.est_verrouille && !weekContext && !editable)}
             weekContext={weekContext}
             canCancel={editable && !weekContext}
             isTeacher={isTeacher}

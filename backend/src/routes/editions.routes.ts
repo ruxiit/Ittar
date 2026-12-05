@@ -4,6 +4,7 @@ import {
   authenticateJWT,
   requireRoleOrDelegated,
 } from '../middleware/auth.middleware.js';
+import { logAudit } from '../services/audit.service.js';
 import {
   generateEdtEnseignantPdf,
   generateEdtSpecialitePdf,
@@ -86,6 +87,13 @@ router.get('/edt-specialite.pdf', authenticateJWT, requireRoleOrDelegated('VIEW_
     const deptId = resolveScopedDept(req, res);
     if (deptId === null) return;
     const buf = await generateEdtSpecialitePdf(specialite, deptId);
+    await logAudit({
+      entiteType: 'EDITION_PDF',
+      entiteId: 'D-01',
+      action: 'EXPORT_EDT_SPECIALITE_PDF',
+      acteurId: req.user!.id,
+      details: { departement_id: deptId, specialite: specialite || null },
+    });
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', 'attachment; filename="edt-specialite.pdf"');
     return res.send(buf);
@@ -103,6 +111,13 @@ router.get('/emd-specialite.pdf', authenticateJWT, requireRoleOrDelegated(['VIEW
     const deptId = resolveScopedDept(req, res);
     if (deptId === null) return;
     const buf = await generateEmdSpecialitePdf(specialite, deptId);
+    await logAudit({
+      entiteType: 'EDITION_PDF',
+      entiteId: 'D-02',
+      action: 'EXPORT_EMD_SPECIALITE_PDF',
+      acteurId: req.user!.id,
+      details: { departement_id: deptId, specialite: specialite || null },
+    });
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', 'attachment; filename="planning-emd-specialite.pdf"');
     return res.send(buf);
@@ -119,6 +134,13 @@ router.get('/edt-enseignant.pdf', authenticateJWT, requireRoleOrDelegated('VIEW_
     const enseignantId = resolveScopedTeacherId(req, res);
     if (!enseignantId) return;
     const buf = await generateEdtEnseignantPdf(enseignantId);
+    await logAudit({
+      entiteType: 'EDITION_PDF',
+      entiteId: 'D-03',
+      action: 'EXPORT_EDT_ENSEIGNANT_PDF',
+      acteurId: req.user!.id,
+      details: { enseignant_id: enseignantId },
+    });
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', 'attachment; filename="edt-enseignant.pdf"');
     return res.send(buf);
@@ -156,6 +178,13 @@ router.get(
       }
 
       const buf = await generateOccupationSallePdf(salleCode);
+      await logAudit({
+        entiteType: 'EDITION_PDF',
+        entiteId: 'D-04',
+        action: 'EXPORT_OCCUPATION_SALLE_PDF',
+        acteurId: req.user!.id,
+        details: { salle_code: salleCode },
+      });
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Content-Disposition', `attachment; filename="occupation-${salleCode}.pdf"`);
       return res.send(buf);
@@ -173,6 +202,13 @@ router.get('/volume-horaire.pdf', authenticateJWT, requireRoleOrDelegated('VIEW_
     const enseignantId = resolveScopedTeacherId(req, res);
     if (!enseignantId) return;
     const buf = await generateVolumeHoraireEnseignantPdf(enseignantId);
+    await logAudit({
+      entiteType: 'EDITION_PDF',
+      entiteId: 'D-05',
+      action: 'EXPORT_VOLUME_HORAIRE_PDF',
+      acteurId: req.user!.id,
+      details: { enseignant_id: enseignantId },
+    });
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', 'attachment; filename="volume-horaire-enseignant.pdf"');
     return res.send(buf);

@@ -1104,6 +1104,7 @@ function enrichTeacherAbsenceSignals(
     const sec = seance ? ctx.maps.sections.get(seance.section_id) : undefined;
     const dept = ctx.departements.find((d) => d.id === sig.departement_id);
     const resolver = sig.resolu_par ? ctx.maps.utilisateurs.get(sig.resolu_par) : undefined;
+    const remplacant = sig.remplacant_id ? ctx.maps.utilisateurs.get(sig.remplacant_id) : undefined;
 
     return {
       ...sig,
@@ -1115,6 +1116,7 @@ function enrichTeacherAbsenceSignals(
       section_code: sec?.code ?? null,
       departement_nom: dept?.nom ?? null,
       resolu_par_nom: resolver?.nom_complet ?? null,
+      remplacant_nom: remplacant?.nom_complet ?? null,
     };
   });
 }
@@ -1221,7 +1223,7 @@ router.post(
 
 /**
  * PATCH /api/rattrapages/teacher-absences/:occurrenceId/resolve
- * N1_CHEF_DEPT justifies or closes an auto-detected teacher absence alert.
+ * N1_CHEF_DEPT confirms (CONFIRMEE, optionally with replacement teacher), justifies, or closes an auto-detected teacher absence alert.
  */
 router.patch(
   '/teacher-absences/:occurrenceId/resolve',
@@ -1230,19 +1232,25 @@ router.patch(
   async (req: Request<{ occurrenceId: string }>, res: Response, next: NextFunction) => {
     try {
       const { occurrenceId } = req.params;
-      const body = (req.body ?? {}) as { statut?: unknown; motif_resolution?: unknown };
+      const body = (req.body ?? {}) as {
+        statut?: unknown;
+        motif_resolution?: unknown;
+        remplacant_id?: unknown;
+      };
       const rawStatut = typeof body.statut === 'string' ? body.statut.trim().toUpperCase() : 'JUSTIFIE';
-      if (rawStatut !== 'JUSTIFIE' && rawStatut !== 'CLOTURE') {
+      if (rawStatut !== 'JUSTIFIE' && rawStatut !== 'CLOTURE' && rawStatut !== 'CONFIRMEE') {
         return res.status(400).json({
-          error: "statut doit être 'JUSTIFIE' ou 'CLOTURE'",
+          error: "statut doit être 'CONFIRMEE', 'JUSTIFIE' ou 'CLOTURE'",
         });
       }
       const motifResolution =
         typeof body.motif_resolution === 'string' && body.motif_resolution.trim()
           ? body.motif_resolution.trim()
-          : rawStatut === 'JUSTIFIE'
-            ? 'Absence justifiée auprès du département'
-            : 'Signalement clôturé par le Chef de Département';
+          : rawStatut === 'CONFIRMEE'
+            ? 'Absence enseignant confirmée par le Chef de Département'
+            : rawStatut === 'JUSTIFIE'
+              ? 'Absence justifiée auprès du département'
+              : 'Signalement clôturé par le Chef de Département';
 
       const signal = store.teacher_absences.find((t) => t.occurrence_id === occurrenceId);
       if (!signal) {
@@ -1261,35 +1269,154 @@ router.patch(
         });
       }
 
+      const ctx = await loadTimetableContext();
+      const requestedRemplacantId =
+        typeof body.remplacant_id === 'string' && body.remplacant_id.trim()
+          ? body.remplacant_id.trim()
+          : null;
+      let remplacantUser: (typeof store.utilisateurs)[number] | null = null;
+
+      if (requestedRemplacantId) {
+        remplacantUser =
+          ctx.maps.utilisateurs.get(requestedRemplacantId) ?? null;
+        if (!remplacantUser || remplacantUser.role !== ROLES.A2_ENSEIGNANT) {
+          return res.status(400).json({ error: 'Enseignant remplaçant invalide (A2)' });
+        }
+        const seance = ctx.seances.find((s) => s.id === signal.seance_id);
+        const mod = ctx.maps.modules.get(signal.module_id);
+        if (seance && mod && !isTeacherCompatibleWithModule(remplacantUser, mod).ok) {
+          return res.status(400).json({
+            error: `${remplacantUser.nom_complet} n'est pas spécialisé(e) pour le module ${mod.code}`,
+          });
+        }
+        if (seance) {
+          const conflicts = detectConflicts(
+            ctx.seances,
+            {
+              emploi_du_temps_id: getSeanceEdtId(seance) ?? '',
+              section_id: seance.section_id,
+              module_id: seance.module_id,
+              type: (seance.type ?? 'CM') as 'CM' | 'TD' | 'TP',
+              groupe_id: seance.groupe_id,
+              enseignant_id: remplacantUser.id,
+              salle_code: seance.salle_code,
+              jour_semaine: normalizeDay(seance.jour_semaine ?? 'DIMANCHE'),
+              creneau_horaire: normalizeSlotString(seance.creneau_horaire ?? '08:00-09:30'),
+            },
+            ctx.maps,
+            seance.id
+          );
+          if (conflicts.length > 0) {
+            return res.status(409).json({
+              error: conflicts[0].message,
+              conflicts,
+            });
+          }
+        }
+      }
+
       const nowIso = new Date().toISOString();
       signal.statut = rawStatut;
-      signal.motif_resolution = motifResolution;
+      signal.motif_resolution = remplacantUser
+        ? `${motifResolution} · Remplaçant désigné : ${remplacantUser.nom_complet}`
+        : motifResolution;
       signal.resolu_par = req.user!.id;
       signal.resolved_at = nowIso;
+      if (remplacantUser) {
+        signal.remplacant_id = remplacantUser.id;
+        const occ = store.seance_occurrences.find((o) => o.id === occurrenceId);
+        if (occ) {
+          occ.enseignant_id = remplacantUser.id;
+          occ.est_modifiee = true;
+          occ.motif_modification = `Remplacement désigné (${remplacantUser.nom_complet})`;
+        }
+      }
+
+      if (rawStatut === 'CONFIRMEE') {
+        const mod = ctx.maps.modules.get(signal.module_id);
+        store.absences_enseignants.push({
+          id: crypto.randomUUID(),
+          seance_id: signal.seance_id,
+          occurrence_id: occurrenceId,
+          enseignant_id: signal.enseignant_id,
+          departement_id: signal.departement_id,
+          module_id: signal.module_id,
+          date_seance: signal.date_seance,
+          jour_semaine: signal.jour_semaine,
+          creneau_horaire: signal.creneau_horaire,
+          salle_code: signal.salle_code,
+          origine: 'DETECTEE',
+          statut: 'CONFIRMEE',
+          motif: signal.motif_resolution ?? motifResolution,
+          remplacant_id: remplacantUser?.id ?? null,
+          detected_at: signal.detected_at,
+          resolved_at: nowIso,
+        });
+
+        await createNotif({
+          destinataire_id: signal.enseignant_id,
+          titre: `Absence confirmée — ${mod?.code ?? ''} (${signal.date_seance})`,
+          message: `Le Chef de Département a confirmé votre absence (${signal.creneau_horaire} · ${signal.salle_code}).${remplacantUser ? ` Remplaçant : ${remplacantUser.nom_complet}.` : ''}`,
+          type: 'TEACHER_ABSENCE',
+          severite: 'URGENT',
+          metadata: { occurrence_id: occurrenceId, statut: 'CONFIRMEE', remplacant_id: remplacantUser?.id ?? null },
+        });
+
+        if (remplacantUser) {
+          await createNotif({
+            destinataire_id: remplacantUser.id,
+            titre: `Désignation de remplacement — ${mod?.code ?? ''} (${signal.date_seance})`,
+            message: `Vous avez été désigné(e) comme remplaçant(e) pour ${mod?.code ?? ''} le ${signal.date_seance} (${signal.creneau_horaire}, ${signal.salle_code}).`,
+            type: 'TEACHER_REPLACEMENT',
+            severite: 'INFO',
+            metadata: { occurrence_id: occurrenceId, seance_id: signal.seance_id },
+          });
+          const seance = ctx.seances.find((s) => s.id === signal.seance_id);
+          if (seance) {
+            const studentIds = await getSeanceRecipientStudentIds(seance, ctx.groupes);
+            for (const sid of studentIds) {
+              await createNotif({
+                destinataire_id: sid,
+                titre: `Enseignant remplaçant — ${mod?.code ?? ''} (${signal.date_seance})`,
+                message: `La séance du ${signal.date_seance} (${signal.creneau_horaire}) sera assurée par ${remplacantUser.nom_complet}.`,
+                type: 'TEACHER_REPLACEMENT',
+                severite: 'INFO',
+                metadata: { occurrence_id: occurrenceId, seance_id: signal.seance_id },
+              });
+            }
+          }
+        }
+      } else {
+        await createNotif({
+          destinataire_id: signal.enseignant_id,
+          titre: `Absence séance du ${signal.date_seance} traitée`,
+          message: `Le Chef de Département a marqué votre absence (${signal.creneau_horaire}) comme ${rawStatut === 'JUSTIFIE' ? 'justifiée' : 'clôturée'} : ${motifResolution}.`,
+          type: 'TEACHER_ABSENCE',
+          severite: 'INFO',
+          metadata: { occurrence_id: occurrenceId, statut: rawStatut },
+        });
+      }
 
       await logAudit({
         entiteType: 'TEACHER_ABSENCE',
         entiteId: signal.id,
-        action: 'RESOLVE_TEACHER_ABSENCE',
+        action:
+          rawStatut === 'CONFIRMEE'
+            ? remplacantUser
+              ? 'CONFIRM_TEACHER_ABSENCE_WITH_REPLACEMENT'
+              : 'CONFIRM_TEACHER_ABSENCE'
+            : 'RESOLVE_TEACHER_ABSENCE',
         acteurId: req.user!.id,
         details: {
           occurrence_id: occurrenceId,
           seance_id: signal.seance_id,
           statut: rawStatut,
-          motif_resolution: motifResolution,
+          remplacant_id: remplacantUser?.id ?? null,
+          remplacant_nom: remplacantUser?.nom_complet ?? null,
+          motif_resolution: signal.motif_resolution,
         },
       });
 
-      await createNotif({
-        destinataire_id: signal.enseignant_id,
-        titre: `Absence séance du ${signal.date_seance} traitée`,
-        message: `Le Chef de Département a marqué votre absence (${signal.creneau_horaire}) comme ${rawStatut === 'JUSTIFIE' ? 'justifiée' : 'clôturée'} : ${motifResolution}.`,
-        type: 'TEACHER_ABSENCE',
-        severite: 'INFO',
-        metadata: { occurrence_id: occurrenceId, statut: rawStatut },
-      });
-
-      const ctx = await loadTimetableContext();
       return res.json({
         absence: enrichTeacherAbsenceSignals([signal], ctx)[0],
       });

@@ -701,6 +701,24 @@ router.post(
           type: 'CHARGE_DEFINITIVE',
           lien_action: '/portal?tab=wishes',
         });
+      } else {
+        await logAudit({
+          entiteType: 'AFFECTATION_CHARGES',
+          entiteId: entry.id,
+          action:
+            teacher.statut_enseignant === 'VACATAIRE'
+              ? 'ASSIGN_VACATAIRE_ALLOCATION'
+              : 'ASSIGN_MANUAL_ALLOCATION',
+          acteurId: req.user!.id,
+          apres: {
+            enseignant_id: enseignantId,
+            module_id: moduleId,
+            type,
+            cible_label: cibleLabel,
+            origine: entry.origine,
+          },
+          motif,
+        });
       }
 
       const result = computeCampaignCoverageAndWorkloads(campaign);
@@ -768,6 +786,21 @@ router.delete(
           severite: 'WARNING',
           type: 'CHARGE_DEFINITIVE',
           lien_action: '/portal?tab=wishes',
+        });
+      } else {
+        await logAudit({
+          entiteType: 'AFFECTATION_CHARGES',
+          entiteId: target.id,
+          action: 'REMOVE_DRAFT_ALLOCATION',
+          acteurId: req.user!.id,
+          avant: {
+            enseignant_id: target.enseignant_id,
+            module_id: target.module_id,
+            type: target.type,
+            cible_label: target.cible_label,
+          },
+          apres: null,
+          motif: motif || 'Ajustement charge / traitement surcharge',
         });
       }
 

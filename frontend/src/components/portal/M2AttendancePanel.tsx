@@ -132,6 +132,12 @@ interface ModuleStatsItem {
   presentCount?: number;
   justifiedCount?: number;
   totalAbsencesCount: number;
+  countedAbsencesCount?: number;
+  seuilDepartement?: number;
+  absencesComptees?: boolean;
+  compterAbsencesCm?: boolean;
+  preavisReached?: boolean;
+  seuilDepasse?: boolean;
   maxUnjustified: number;
   maxTotalAbsences: number;
   unjustifiedReached?: boolean;
@@ -3760,21 +3766,31 @@ function FlaggedStudentsCard({
   studentStats: SummaryStudentAlert[];
   copy: LocalizedCopy;
 }) {
-  const flagged = studentStats.filter((s) => s.thresholdExceeded);
+  // Department threshold alerts (seuilDepasse: countedAbsencesCount >= seuilDepartement, cleared immediately when justificatif accepted)
+  const deptAlerts = studentStats.filter((s) => Boolean(s.seuilDepasse));
+  const preavisList = studentStats.filter((s) => Boolean(s.preavisReached) && !s.seuilDepasse);
+  const flagged = deptAlerts.length > 0 ? deptAlerts : studentStats.filter((s) => s.thresholdExceeded && s.absencesComptees !== false);
   return (
-    <section className="rounded-3xl border border-[#E5E5EA] bg-[#FFFFFF] p-5">
+    <section className="rounded-3xl border border-[#E5E5EA] bg-[#FFFFFF] p-5 space-y-3">
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-sm font-bold text-[#1D1D1F]">{copy.flaggedTitle}</h3>
-        <StatusBadge variant={flagged.length > 0 ? 'red' : 'green'} mono>
-          {flagged.length}
-        </StatusBadge>
+        <div className="flex items-center gap-1.5">
+          {preavisList.length > 0 && (
+            <StatusBadge variant="orange" mono>
+              Préavis : {preavisList.length}
+            </StatusBadge>
+          )}
+          <StatusBadge variant={deptAlerts.length > 0 ? 'red' : 'green'} mono>
+            {deptAlerts.length}
+          </StatusBadge>
+        </div>
       </div>
 
-      {flagged.length === 0 ? (
-        <p className="mt-3 text-xs text-[#6E6E73]">{copy.flaggedEmpty}</p>
+      {deptAlerts.length === 0 && flagged.length === 0 ? (
+        <p className="mt-1 text-xs text-[#6E6E73]">{copy.flaggedEmpty}</p>
       ) : (
-        <div className="mt-3 grid grid-cols-1 gap-2.5 md:grid-cols-2">
-          {flagged.map((st) => (
+        <div className="mt-1 grid grid-cols-1 gap-2.5 md:grid-cols-2">
+          {deptAlerts.map((st) => (
             <div
               key={`${st.etudiant_id}-${st.module_id}`}
               className="flex items-center justify-between gap-2 rounded-2xl border border-[#DC220B]/25 bg-[#FDECEB]/45 px-3.5 py-2.5"
@@ -3793,9 +3809,25 @@ function FlaggedStudentsCard({
                 </div>
               </div>
               <StatusBadge variant="red" mono>
-                {st.absentCount}/{st.maxUnjustified ?? 3} · {st.totalAbsencesCount ?? st.absentCount}/{st.maxTotalAbsences ?? 5}
+                {st.countedAbsencesCount ?? st.absentCount}/{st.seuilDepartement ?? 5}
               </StatusBadge>
             </div>
+          ))}
+        </div>
+      )}
+
+      {preavisList.length > 0 && (
+        <div className="flex flex-wrap gap-2 border-t border-[#F0F0F5] pt-2.5">
+          {preavisList.map((st) => (
+            <span
+              key={`preavis-${st.etudiant_id}-${st.module_id}`}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#D97706]/30 bg-[#FFFBEB] px-3 py-1 text-[11px] font-medium text-[#92400E]"
+            >
+              <span>Préavis : {st.etudiant_nom} ({st.module_code})</span>
+              <span className="font-mono font-bold">
+                {st.countedAbsencesCount ?? st.absentCount}/{st.seuilDepartement ?? 5}
+              </span>
+            </span>
           ))}
         </div>
       )}

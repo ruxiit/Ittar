@@ -142,9 +142,25 @@ export async function generateEmdSpecialitePdf(specialite: string, departementId
     (s) => (!departementId || s.departement_id === departementId) && (!specialite || s.filiere === specialite)
   );
   const sectionIds = new Set(sections.map((s) => s.id));
-  const emds = getActiveEditionSeances().filter(
+  const emdsFromSeances = getActiveEditionSeances().filter(
     (s) => s.type === 'EMD' && sectionIds.has(s.section_id)
   );
+  const emdsFromSchedules = store.exam_schedules
+    .filter((sch) => !departementId || sch.departement_id === departementId)
+    .flatMap((sch) =>
+      sch.entries
+        .filter((entry) => sectionIds.has(entry.classId) || !specialite)
+        .map((entry) => ({
+          date_seance: entry.date,
+          jour_semaine: entry.jourSemaine,
+          creneau_horaire: entry.timeSlot,
+          module_code: entry.moduleCode,
+          module_nom: entry.moduleName,
+          section_code: entry.className,
+          salle_code: entry.amphiName,
+          surveillants_label: entry.professorName,
+        }))
+    );
 
   const { doc, getBuffer, pageWidth } = createPdfDoc(
     `PLANNING DES EXAMENS (EMD) — ${specialite || dept?.nom || 'INFO'}`,
@@ -165,27 +181,43 @@ export async function generateEmdSpecialitePdf(specialite: string, departementId
   doc.text('Surveillant(s)', 590, y + 6);
   y += 20;
 
-  if (emds.length === 0) {
-    doc.fillColor('#6E6E73').font('Helvetica').fontSize(10).text('Aucun EMD publie pour cette specialite.', 42, y + 12);
-  } else {
-    for (const e of emds) {
-      if (y > doc.page.height - 50) {
-        doc.addPage();
-        y = 36;
-      }
+  const combinedRows = [
+    ...emdsFromSeances.map((e) => {
       const mod = modMap.get(e.module_id);
       const sec = sections.find((x) => x.id === e.section_id);
       const survNames = (e.surveillants && e.surveillants.length > 0 ? e.surveillants : [e.enseignant_id])
         .map((id) => userMap.get(id)?.nom_complet ?? id)
         .join(', ');
+      return {
+        date_seance: e.date_seance ?? '',
+        jour_semaine: e.jour_semaine ?? '',
+        creneau_horaire: e.creneau_horaire ?? '',
+        module_code: mod?.code ?? '',
+        module_nom: mod?.nom ?? '',
+        section_code: sec?.code ?? '',
+        salle_code: e.salle_code,
+        surveillants_label: survNames,
+      };
+    }),
+    ...emdsFromSchedules,
+  ];
+
+  if (combinedRows.length === 0) {
+    doc.fillColor('#6E6E73').font('Helvetica').fontSize(10).text('Aucun EMD publie pour cette specialite.', 42, y + 12);
+  } else {
+    for (const e of combinedRows) {
+      if (y > doc.page.height - 50) {
+        doc.addPage();
+        y = 36;
+      }
       doc.rect(36, y, pageWidth, 18).fillAndStroke('#FFFFFF', '#E5E5EA');
       doc.fillColor('#1D1D1F').font('Helvetica').fontSize(8);
-      doc.text(`${e.date_seance ?? ''} (${e.jour_semaine ?? ''})`, 42, y + 5, { width: 110 });
-      doc.text(e.creneau_horaire ?? '', 155, y + 5, { width: 80 });
-      doc.text(`${mod?.code ?? ''} - ${mod?.nom ?? ''}`, 240, y + 5, { width: 175, ellipsis: true });
-      doc.text(sec?.code ?? '', 420, y + 5, { width: 90 });
+      doc.text(`${e.date_seance} (${e.jour_semaine})`, 42, y + 5, { width: 110 });
+      doc.text(e.creneau_horaire, 155, y + 5, { width: 80 });
+      doc.text(`${e.module_code} - ${e.module_nom}`, 240, y + 5, { width: 175, ellipsis: true });
+      doc.text(e.section_code, 420, y + 5, { width: 90 });
       doc.text(e.salle_code, 515, y + 5, { width: 70 });
-      doc.text(survNames, 590, y + 5, { width: 175, ellipsis: true });
+      doc.text(e.surveillants_label, 590, y + 5, { width: 175, ellipsis: true });
       y += 18;
     }
   }

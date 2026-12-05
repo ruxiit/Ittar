@@ -2,13 +2,14 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import type { M1Labels } from './labels';
-import type { EdtItem, MetaModule, SeanceItem } from './types';
+import type { GovernanceCalendarSummary, EdtItem, MetaModule, SeanceItem } from './types';
 
 interface SemesterOverviewProps {
   edt: EdtItem | null;
   seances: SeanceItem[];
   modules: MetaModule[];
   labels: M1Labels;
+  calendar?: GovernanceCalendarSummary | null;
   onWeekChange?: (week: { index: number; start: string; end: string } | null) => void;
   renderWeeklyProgram?: (week: { index: number; start: string; end: string } | null) => React.ReactNode;
 }
@@ -42,6 +43,7 @@ export function SemesterOverview({
   seances,
   modules,
   labels,
+  calendar = null,
   onWeekChange,
   renderWeeklyProgram,
 }: SemesterOverviewProps) {
@@ -114,6 +116,15 @@ export function SemesterOverview({
               if (!dateOnly) return true;
               return dateOnly >= w.start && dateOnly <= w.end;
             }).length;
+            const weekHolidays = (calendar?.jours_feries ?? []).filter(
+              (h) => h.date >= w.start && h.date <= w.end
+            );
+            const weekIsRamadan = Boolean(
+              calendar?.ramadan_debut &&
+                calendar?.ramadan_fin &&
+                w.end >= calendar.ramadan_debut.slice(0, 10) &&
+                w.start <= calendar.ramadan_fin.slice(0, 10)
+            );
             const totalWeekCount = regularCount + makeupCount;
             const isSelected = activeWeek?.index === w.index;
             return (
@@ -127,15 +138,27 @@ export function SemesterOverview({
                     : 'border-[#E5E5EA] bg-white hover:border-[#00752E]/50'
                 }`}
               >
-                <div className="flex items-center justify-between gap-1">
+                <div className="flex flex-wrap items-center justify-between gap-1">
                   <span className="font-mono text-[11px] font-bold text-[#00752E]">
                     S{w.index}
                   </span>
-                  {makeupCount > 0 && (
-                    <span className="rounded bg-[#FEF3C7] px-1.5 py-0.5 font-mono text-[9px] font-semibold text-[#92400E]">
-                      +{makeupCount}
-                    </span>
-                  )}
+                  <div className="flex items-center gap-1">
+                    {weekIsRamadan && (
+                      <span className="rounded bg-[#E0F2FE] px-1.5 py-0.5 font-mono text-[9px] font-semibold text-[#0369A1]">
+                        Ramadan
+                      </span>
+                    )}
+                    {weekHolidays.length > 0 && (
+                      <span className="rounded bg-[#FDECEB] px-1.5 py-0.5 font-mono text-[9px] font-semibold text-[#AC1300]">
+                        Férié
+                      </span>
+                    )}
+                    {makeupCount > 0 && (
+                      <span className="rounded bg-[#FEF3C7] px-1.5 py-0.5 font-mono text-[9px] font-semibold text-[#92400E]">
+                        +{makeupCount}
+                      </span>
+                    )}
+                  </div>
                 </div>
                 <div className="mt-0.5 font-mono text-[10px] text-[#6E6E73]">
                   {w.start.slice(5)} → {w.end.slice(5)}
@@ -151,21 +174,45 @@ export function SemesterOverview({
 
       {renderWeeklyProgram && (
         <div className="space-y-3">
-          {activeWeek && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#E5E5EA] bg-white px-4 py-2.5">
-              <div className="flex items-center gap-2">
-                <span className="rounded-lg bg-[#ECFDF5] px-2.5 py-1 font-mono text-xs font-bold text-[#00752E]">
-                  {labels.weekLabel} S{activeWeek.index}
-                </span>
-                <span className="font-mono text-xs font-medium text-[#1D1D1F]">
-                  {activeWeek.start} → {activeWeek.end}
+          {activeWeek && (() => {
+            const activeHolidays = (calendar?.jours_feries ?? []).filter(
+              (h) => h.date >= activeWeek.start && h.date <= activeWeek.end
+            );
+            const activeInRamadan = Boolean(
+              calendar?.ramadan_debut &&
+                calendar?.ramadan_fin &&
+                activeWeek.end >= calendar.ramadan_debut.slice(0, 10) &&
+                activeWeek.start <= calendar.ramadan_fin.slice(0, 10)
+            );
+            return (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#E5E5EA] bg-white px-4 py-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="rounded-lg bg-[#ECFDF5] px-2.5 py-1 font-mono text-xs font-bold text-[#00752E]">
+                    {labels.weekLabel} S{activeWeek.index}
+                  </span>
+                  <span className="font-mono text-xs font-medium text-[#1D1D1F]">
+                    {activeWeek.start} → {activeWeek.end}
+                  </span>
+                  {activeInRamadan && (
+                    <span className="rounded-full bg-[#E0F2FE] px-2.5 py-0.5 text-[11px] font-semibold text-[#0369A1]">
+                      Grille Ramadan appliquée (C-01)
+                    </span>
+                  )}
+                  {activeHolidays.map((h) => (
+                    <span
+                      key={h.date}
+                      className="rounded-full bg-[#FDECEB] px-2.5 py-0.5 text-[11px] font-semibold text-[#AC1300]"
+                    >
+                      Jour férié exclu : {h.date} ({h.label}) — 0 séance datée
+                    </span>
+                  ))}
+                </div>
+                <span className="text-xs font-medium text-[#6E6E73]">
+                  {labels.weekView}
                 </span>
               </div>
-              <span className="text-xs font-medium text-[#6E6E73]">
-                {labels.weekView}
-              </span>
-            </div>
-          )}
+            );
+          })()}
           {renderWeeklyProgram(activeWeek)}
         </div>
       )}

@@ -607,9 +607,21 @@ export async function computeModuleAbsenceStats(
         if (s?.type === 'CM' && !compterAbsencesCm) return false;
         return true;
       }).length;
+  const countedJustifiedCount = !absencesComptees
+    ? 0
+    : studentModulePresences.filter((p) => {
+        if (p.statut !== 'JUSTIFIE') return false;
+        const s = seanceById.get(p.seance_id);
+        if (s?.type === 'CM' && !compterAbsencesCm) return false;
+        return true;
+      }).length;
 
-  const preavisReached = absencesComptees && countedAbsencesCount === seuilDepartement;
-  const seuilDepasse = absencesComptees && countedAbsencesCount > seuilDepartement;
+  // Scenario RG-12: When threshold is S (default 5), (S - 1) = 4 triggers préavis, >= S (5) triggers Chef alert.
+  const preavisReached =
+    absencesComptees &&
+    seuilDepartement >= 2 &&
+    countedAbsencesCount === seuilDepartement - 1;
+  const seuilDepasse = absencesComptees && countedAbsencesCount >= seuilDepartement;
 
   const totalSeances = Math.max(
     calledSessionKeys.size,
@@ -618,8 +630,10 @@ export async function computeModuleAbsenceStats(
     1
   );
 
-  const unjustifiedReached = absentCount >= maxUnjustified;
-  const totalAbsencesReached = totalAbsencesCount >= maxTotalAbsences;
+  // Respect unchecked modules (absences_comptees === false) & CM toggle on referral triggers as well
+  const unjustifiedReached = absencesComptees && countedAbsencesCount >= maxUnjustified;
+  const totalAbsencesReached =
+    absencesComptees && countedAbsencesCount + countedJustifiedCount >= maxTotalAbsences;
   const thresholdExceeded = unjustifiedReached || totalAbsencesReached;
   const limitReason: AbsenceStats['limitReason'] =
     unjustifiedReached && totalAbsencesReached
@@ -893,7 +907,7 @@ export async function recalculateModuleAbsenceAndAlert(
 
   await syncAutomaticChefReferral(etudiantId, moduleId, stats);
 
-  // RG-12 / P-05: Send préavis once per module when student hits threshold (5th absence)
+  // RG-12 / P-05: Send préavis once per module when student reaches (seuil - 1), e.g. 4 absences when seuil = 5
   if (stats.preavisReached) {
     const alreadyNotifiedPreavis = store.notifications.some(
       (n) =>
@@ -904,40 +918,91 @@ export async function recalculateModuleAbsenceAndAlert(
     if (!alreadyNotifiedPreavis) {
       await createNotification({
         destinataire_id: etudiantId,
-        titre: `Préavis d'absences (${stats.module_code}) : seuil ${stats.seuilDepartement} atteint`,
-        message: `Attention : vous avez atteint la dernière absence autorisée (${stats.countedAbsencesCount}/${stats.seuilDepartement}) en ${stats.module_code}. La prochaine absence non justifiée déclenchera une alerte au Chef de Département.`,
+        titre: `Préavis d'absences (${stats.module_code}) : ${stats.countedAbsencesCount}/${stats.seuilDepartement}`,
+        message: `Attention : vous avez atteint ${stats.countedAbsencesCount}/${stats.seuilDepartement} absences comptées en ${stats.module_code}. La prochaine absence non justifiée déclenchera une alerte au Chef de Département.`,
         severite: 'WARNING',
         type: 'PREAVIS_ABSENCE',
         lien_action: '/portal?tab=attendance',
-        metadata: { etudiant_id: etudiantId, module_id: moduleId },
+        metadata: { etudiant_id: etudiantId, module_id: moduleId, counted: stats.countedAbsencesCount },
+      });
+      await logAudit({
+        entiteType: 'PRESENCE',
+        entiteId: `${etudiantId}:${moduleId}`,
+        action: 'SEND_PREAVIS_ABSENCE',
+        acteurId: null,
+        details: {
+          etudiant_id: etudiantId,
+          module_id: moduleId,
+          module_code: stats.module_code,
+          counted_absences: stats.countedAbsencesCount,
+          seuil: stats.seuilDepartement,
+        },
       });
     }
   }
 
-  // RG-12 / P-06: Alert Chef & Student when exceeding threshold (6th+ counted absence)
+  // RG-12 / P-06: Alert Chef & Student when reaching/exceeding department threshold (e.g. >= 5 when seuil = 5)
   if (stats.seuilDepasse) {
     const [modulesList, student] = await Promise.all([loadModules(), findUserById(etudiantId)]);
     const mod = modulesList.find((m) => m.id === moduleId);
     const chefUsers = await getChefDeptUsers(mod?.departement_id ?? student?.departement_id ?? null);
-    await createNotification({
-      destinataire_id: etudiantId,
-      titre: `Seuil d'absences dépassé — ${stats.module_code}`,
-      message: `Vous avez dépassé le seuil (${stats.countedAbsencesCount}/${stats.seuilDepartement}) en ${stats.module_code}.`,
-      severite: 'URGENT',
-      type: 'SEUIL_DEPASSE',
-      lien_action: '/portal?tab=attendance',
-      metadata: { etudiant_id: etudiantId, module_id: moduleId, counted: stats.countedAbsencesCount },
-    });
-    for (const chef of chefUsers) {
+    const alreadyAlertedAtCount = store.notifications.some(
+      (n) =>
+        n.type === 'SEUIL_DEPASSE' &&
+        n.metadata?.etudiant_id === etudiantId &&
+        n.metadata?.module_id === moduleId &&
+        Number(n.metadata?.counted ?? 0) === stats.countedAbsencesCount &&
+        n.lue === false
+    );
+    if (!alreadyAlertedAtCount) {
       await createNotification({
-        destinataire_id: chef.id,
-        titre: `Alerte dépassement de seuil — ${student?.nom_complet ?? 'Étudiant'} (${stats.module_code})`,
-        message: `${student?.nom_complet ?? 'Étudiant'} a dépassé le seuil (${stats.countedAbsencesCount}/${stats.seuilDepartement}) en ${stats.module_code}.`,
+        destinataire_id: etudiantId,
+        titre: `Seuil d'absences atteint (${stats.countedAbsencesCount}/${stats.seuilDepartement}) — ${stats.module_code}`,
+        message: `Vous avez atteint le seuil (${stats.countedAbsencesCount}/${stats.seuilDepartement}) en ${stats.module_code}. Déposez un justificatif ou contactez votre département.`,
         severite: 'URGENT',
         type: 'SEUIL_DEPASSE',
         lien_action: '/portal?tab=attendance',
         metadata: { etudiant_id: etudiantId, module_id: moduleId, counted: stats.countedAbsencesCount },
       });
+      for (const chef of chefUsers) {
+        await createNotification({
+          destinataire_id: chef.id,
+          titre: `Alerte seuil d'absences — ${student?.nom_complet ?? 'Étudiant'} (${stats.module_code})`,
+          message: `${student?.nom_complet ?? 'Étudiant'} a atteint le seuil (${stats.countedAbsencesCount}/${stats.seuilDepartement}) en ${stats.module_code}.`,
+          severite: 'URGENT',
+          type: 'SEUIL_DEPASSE',
+          lien_action: '/portal?tab=attendance',
+          metadata: { etudiant_id: etudiantId, module_id: moduleId, counted: stats.countedAbsencesCount },
+        });
+      }
+      await logAudit({
+        entiteType: 'PRESENCE',
+        entiteId: `${etudiantId}:${moduleId}`,
+        action: 'TRIGGER_SEUIL_ALERT',
+        acteurId: null,
+        details: {
+          etudiant_id: etudiantId,
+          module_id: moduleId,
+          module_code: stats.module_code,
+          counted_absences: stats.countedAbsencesCount,
+          seuil: stats.seuilDepartement,
+        },
+      });
+    }
+  } else {
+    // Clear active SEUIL_DEPASSE notifications when student drops back below threshold (e.g. accepted justificatif)
+    const nowClear = new Date().toISOString();
+    for (const n of store.notifications) {
+      if (
+        n.type === 'SEUIL_DEPASSE' &&
+        n.metadata?.etudiant_id === etudiantId &&
+        n.metadata?.module_id === moduleId &&
+        !n.lue
+      ) {
+        n.lu = true;
+        n.lue = true;
+        n.lue_a = nowClear;
+      }
     }
   }
 
@@ -1623,6 +1688,8 @@ router.get(
         groupes: scopedGroups,
         studentStats: studentAlerts,
         flaggedCount: studentAlerts.filter((s) => s.thresholdExceeded).length,
+        seuilDepasseCount: studentAlerts.filter((s) => s.seuilDepasse).length,
+        preavisCount: studentAlerts.filter((s) => s.preavisReached).length,
       });
     } catch (err) {
       return next(err);
@@ -1963,6 +2030,13 @@ router.post(
       );
 
       if (!isStudentInSeanceSync(studentGroupIds, seance, groupesList, req.user!.id)) {
+        await logAudit({
+          entiteType: 'PRESENCE',
+          entiteId: seanceId,
+          action: 'QR_SCAN_REJECTED',
+          acteurId: req.user!.id,
+          details: { reason: 'NOT_ENROLLED_IN_SEANCE', seance_id: seanceId },
+        });
         return res.status(403).json({
           error: "Accès refusé : vous n'appartenez pas au groupe ou à la section de cette séance",
         });
@@ -1997,6 +2071,13 @@ router.post(
       );
 
       if (alreadyPresent) {
+        await logAudit({
+          entiteType: 'PRESENCE',
+          entiteId: seanceId,
+          action: 'QR_SCAN_REJECTED',
+          acteurId: req.user!.id,
+          details: { reason: 'DUPLICATE_SCAN', seance_id: seanceId },
+        });
         return res.status(409).json({
           error: 'Scan refusé : votre présence a déjà été enregistrée pour cette séance (P-02 / RG-10)',
           alreadyCheckedIn: true,
