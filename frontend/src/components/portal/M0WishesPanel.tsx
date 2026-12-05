@@ -227,6 +227,13 @@ const M0_LABELS: Record<
     launchCampaignBtn: string;
     campaignCreatedMsg: string;
     invalidDatesErr: string;
+    pastCampaignsTitle: string;
+    currentCampaignBadge: string;
+    backToCurrentBtn: string;
+    viewingArchivedMsg: string;
+    deleteCampaignBtn: string;
+    campaignDeletedMsg: string;
+    confirmDeleteCampaign: string;
   }
 > = {
   ar: {
@@ -303,6 +310,13 @@ const M0_LABELS: Record<
     launchCampaignBtn: 'حفظ وإطلاق الحملة',
     campaignCreatedMsg: 'تم إطلاق الحملة وإشعار الأساتذة',
     invalidDatesErr: 'تاريخ النهاية يجب أن يكون بعد تاريخ البداية',
+    pastCampaignsTitle: 'الحملات المحفوظة (الأرشيف)',
+    currentCampaignBadge: 'الحالية',
+    backToCurrentBtn: 'العودة للحملة الحالية',
+    viewingArchivedMsg: 'عرض حملة مؤرشفة:',
+    deleteCampaignBtn: 'حذف الحملة',
+    campaignDeletedMsg: 'تم حذف الحملة نهائياً',
+    confirmDeleteCampaign: 'هل أنت متأكد من حذف هذه الحملة وجميع رغباتها نهائياً؟',
   },
   fr: {
     title: 'Vœux & Charges',
@@ -378,6 +392,13 @@ const M0_LABELS: Record<
     launchCampaignBtn: 'Enregistrer & lancer',
     campaignCreatedMsg: 'Campagne lancée et enseignants notifiés',
     invalidDatesErr: 'La date de clôture doit être postérieure au début',
+    pastCampaignsTitle: 'Historique des campagnes',
+    currentCampaignBadge: 'Actuelle',
+    backToCurrentBtn: 'Revenir à la campagne actuelle',
+    viewingArchivedMsg: 'Consultation d’une campagne archivée :',
+    deleteCampaignBtn: 'Supprimer',
+    campaignDeletedMsg: 'Campagne supprimée définitivement',
+    confirmDeleteCampaign: 'Voulez-vous vraiment supprimer cette campagne et tous ses vœux ?',
   },
   en: {
     title: 'Teaching Wishes',
@@ -453,6 +474,13 @@ const M0_LABELS: Record<
     launchCampaignBtn: 'Save & Launch Campaign',
     campaignCreatedMsg: 'Campaign launched & teachers notified',
     invalidDatesErr: 'End date must be after start date',
+    pastCampaignsTitle: 'Saved Campaigns (Archive)',
+    currentCampaignBadge: 'Current',
+    backToCurrentBtn: 'Back to current campaign',
+    viewingArchivedMsg: 'Viewing archived campaign:',
+    deleteCampaignBtn: 'Delete',
+    campaignDeletedMsg: 'Campaign permanently deleted',
+    confirmDeleteCampaign: 'Are you sure you want to permanently delete this campaign and all its wishes?',
   },
 };
 
@@ -536,6 +564,18 @@ interface SubmittedWishItem {
   remarque: string;
 }
 
+interface CampaignSummaryItem {
+  id: string;
+  titre: string;
+  semestre: string;
+  annee_universitaire?: string;
+  statut: 'OUVERTE' | 'CLOTUREE' | 'VALIDEE';
+  date_ouverture: string;
+  date_cloture: string;
+  submittedCount: number;
+  totalTeachers: number;
+}
+
 interface WishesPayload {
   campaign: {
     id: string;
@@ -548,6 +588,7 @@ interface WishesPayload {
     besoins: BesoinRow[];
     relance_j2_envoyee: boolean;
   } | null;
+  campaigns?: CampaignSummaryItem[];
   currentTeacherStatut: 'PERMANENT' | 'VACATAIRE';
   modules: ModuleItem[];
   stats: {
@@ -771,6 +812,8 @@ export function M0WishesPanel({
   const choicesDirtyRef = useRef(false);
 
   // Governance view state
+  const [selectedCampaignId, setSelectedCampaignId] = useState<string | null>(null);
+  const [expandedCampaignId, setExpandedCampaignId] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<GovTab>('coverage');
   const [coverageFilter, setCoverageFilter] = useState<CoverageFilter>('all');
   const [showWishes, setShowWishes] = useState(false);
@@ -850,9 +893,12 @@ export function M0WishesPanel({
   }, []);
 
   const fetchData = useCallback(
-    async (preserveDirtyChoices = false) => {
+    async (preserveDirtyChoices = false, campaignIdOverride?: string | null) => {
       try {
-        const res = await apiRequest<WishesPayload>('/wishes', { skipCache: true });
+        const targetId =
+          campaignIdOverride !== undefined ? campaignIdOverride : selectedCampaignId;
+        const qs = targetId ? `?campagne_id=${encodeURIComponent(targetId)}` : '';
+        const res = await apiRequest<WishesPayload>(`/wishes${qs}`, { skipCache: true });
         syncFromPayload(res, preserveDirtyChoices);
       } catch (err) {
         const msg = err instanceof ApiError ? err.message : t.loadError;
@@ -861,12 +907,15 @@ export function M0WishesPanel({
         setLoading(false);
       }
     },
-    [syncFromPayload, t.loadError],
+    [selectedCampaignId, syncFromPayload, t.loadError],
   );
 
   useEffect(() => {
     let active = true;
-    apiRequest<WishesPayload>('/wishes', { skipCache: true })
+    const qs = selectedCampaignId
+      ? `?campagne_id=${encodeURIComponent(selectedCampaignId)}`
+      : '';
+    apiRequest<WishesPayload>(`/wishes${qs}`, { skipCache: true })
       .then((res) => {
         if (!active) return;
         syncFromPayload(res, false);
@@ -882,7 +931,7 @@ export function M0WishesPanel({
     return () => {
       active = false;
     };
-  }, [syncFromPayload, t.loadError]);
+  }, [selectedCampaignId, syncFromPayload, t.loadError]);
 
   const runAction = async (key: string, fn: () => Promise<string>) => {
     setBusyKey(key);
@@ -1106,6 +1155,11 @@ export function M0WishesPanel({
           </div>
           <div className="flex flex-wrap items-center gap-2 min-w-0">
             <h2 className="text-[17px] font-bold tracking-tight text-[#1D1D1F]">{t.title}</h2>
+            {campaign?.titre && (
+              <span className="rounded-full bg-[#00752E]/10 px-2.5 py-0.5 text-[11px] font-bold text-[#00752E] truncate max-w-[260px]">
+                {campaign.titre}
+              </span>
+            )}
             {campaign?.semestre && (
               <span className="rounded-full bg-[#F5F5F7] px-2.5 py-0.5 text-[11px] font-bold text-[#6E6E73] font-mono">
                 {campaign.semestre}
@@ -1148,16 +1202,6 @@ export function M0WishesPanel({
               <SolidTeacherCapIcon className="w-3.5 h-3.5 text-[#00752E]" />
               {stats.submittedCount}/{stats.totalTeachers}
             </span>
-          )}
-          {isGovernance && campaign && (
-            <button
-              type="button"
-              onClick={() => apiDownloadBlob('/wishes/pdf', `charges-${campaign?.semestre ?? 'S5'}.pdf`)}
-              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-[#1D1D1F] hover:bg-black text-white text-xs font-bold transition active:scale-[0.98]"
-            >
-              <SolidDownloadIcon className="w-3.5 h-3.5" />
-              <span>{t.pdfBtn}</span>
-            </button>
           )}
         </div>
       </div>
@@ -1358,125 +1402,273 @@ export function M0WishesPanel({
       )}
 
       {isGovernance && campaign && (
-        <div className="space-y-4">
-          {/* Top Action Bar: Title + End Campaign */}
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="inline-flex items-center gap-2 rounded-full bg-white border border-black/[0.06] px-4 py-1.5 text-xs font-bold text-[#1D1D1F] shadow-[0_1px_4px_rgba(0,0,0,0.03)]">
-              <SolidBookIcon className="w-3.5 h-3.5 text-[#00752E]" />
-              <span>{t.modulesWishTitle}</span>
-              <span className="rounded-full bg-[#F5F5F7] px-2 py-0.5 text-[11px] font-mono text-[#6E6E73]">
-                {moduleWishSummary.length}
-              </span>
-            </div>
+        <div className="space-y-3">
+          {(data?.campaigns && data.campaigns.length > 0
+            ? data.campaigns
+            : [
+                {
+                  id: campaign.id,
+                  titre: campaign.titre,
+                  semestre: campaign.semestre,
+                  statut: campaign.statut,
+                  date_ouverture: campaign.date_ouverture,
+                  date_cloture: campaign.date_cloture,
+                  submittedCount: stats?.submittedCount ?? 0,
+                  totalTeachers: stats?.totalTeachers ?? 0,
+                },
+              ]
+          ).map((c, idx) => {
+            const isExpanded = expandedCampaignId === c.id;
+            const isLoaded = c.id === campaign.id;
+            const cStatusLabel =
+              c.statut === 'OUVERTE'
+                ? t.statusOpen
+                : c.statut === 'VALIDEE'
+                  ? t.statusValidated
+                  : t.statusClosed;
+            const cStatusColor =
+              c.statut === 'OUVERTE'
+                ? 'bg-emerald-50 text-[#00752E]'
+                : c.statut === 'VALIDEE'
+                  ? 'bg-sky-50 text-sky-700'
+                  : 'bg-[#F5F5F7] text-[#6E6E73]';
 
-            {isN1 && (
-              <button
-                type="button"
-                disabled={busyKey === 'close-campaign' || campaign?.statut !== 'OUVERTE'}
-                onClick={() =>
-                  runAction('close-campaign', async () => {
-                    await apiRequest('/wishes/campaign/close', { method: 'POST', body: JSON.stringify({}) });
-                    return t.campaignClosedMsg;
-                  })
-                }
-                className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-[#DC220B] hover:bg-[#B91C08] text-white text-xs font-bold disabled:opacity-40 disabled:cursor-not-allowed transition active:scale-[0.98]"
+            return (
+              <div
+                key={c.id}
+                className={`rounded-3xl border transition shadow-[0_1px_4px_rgba(0,0,0,0.03)] overflow-hidden ${
+                  isExpanded
+                    ? 'bg-white border-[#00752E]/35 ring-1 ring-[#00752E]/15'
+                    : 'bg-white border-black/[0.06] hover:border-black/[0.15]'
+                }`}
               >
-                <SolidLockIcon className="w-3.5 h-3.5" />
-                <span>{t.endCampaignBtn}</span>
-              </button>
-            )}
-          </div>
-
-          {/* 1. Module Wish Counts (one card per module, no CM/TD/TP split) */}
-          <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-            {moduleWishSummary.length === 0 ? (
-              <div className="sm:col-span-2 lg:col-span-3 rounded-3xl bg-white border border-black/[0.06] p-8 text-center text-xs font-semibold text-[#86868B]">
-                {t.emptyList}
-              </div>
-            ) : (
-              moduleWishSummary.map((mod) => (
-                <div
-                  key={mod.id}
-                  className="rounded-2xl bg-white border border-black/[0.06] px-3.5 py-3 shadow-[0_1px_4px_rgba(0,0,0,0.02)] flex items-center justify-between gap-2.5"
+                {/* Campaign Card Header (Click to expand/collapse details underneath) */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isExpanded) {
+                      setExpandedCampaignId(null);
+                    } else {
+                      setExpandedCampaignId(c.id);
+                      setSelectedCampaignId(idx === 0 ? null : c.id);
+                    }
+                  }}
+                  className="w-full text-start px-4 py-3.5 flex flex-wrap items-center justify-between gap-3 hover:bg-[#FBFBFD] transition"
                 >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className="rounded-lg bg-[#1D1D1F] text-white px-2 py-0.5 text-[11px] font-bold font-mono shrink-0">
-                      {mod.code}
-                    </span>
-                    <span className="text-xs font-bold text-[#1D1D1F] truncate">
-                      {mod.name}
-                    </span>
-                  </div>
-                  <span
-                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold tabular-nums shrink-0 ${
-                      mod.teacherCount > 0
-                        ? 'bg-emerald-50 text-[#00752E]'
-                        : 'bg-[#F5F5F7] text-[#6E6E73]'
-                    }`}
-                  >
-                    {mod.teacherCount} {t.teacherUnit}
-                  </span>
-                </div>
-              ))
-            )}
-          </div>
-
-          {/* 2. Teachers' Submitted Wishes */}
-          <div className="space-y-2.5 pt-1">
-            <div className="inline-flex items-center gap-2 rounded-full bg-white border border-black/[0.06] px-4 py-1.5 text-xs font-bold text-[#1D1D1F] shadow-[0_1px_4px_rgba(0,0,0,0.03)]">
-              <SolidTeacherCapIcon className="w-3.5 h-3.5 text-[#00752E]" />
-              <span>{t.wishesToggle}</span>
-              <span className="rounded-full bg-[#F5F5F7] px-2 py-0.5 text-[11px] font-mono text-[#6E6E73]">
-                {data?.wishes.length ?? 0}
-              </span>
-            </div>
-
-            <div className="grid gap-2.5 sm:grid-cols-2">
-              {(data?.wishes.length ?? 0) === 0 ? (
-                <div className="sm:col-span-2 rounded-3xl bg-white border border-black/[0.06] p-8 text-center text-xs font-semibold text-[#86868B]">
-                  {t.emptyList}
-                </div>
-              ) : (
-                data?.wishes.map((w) => (
-                  <div
-                    key={w.id}
-                    className="rounded-2xl bg-white border border-black/[0.06] p-3.5 shadow-[0_1px_4px_rgba(0,0,0,0.02)] space-y-2.5"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="w-7 h-7 rounded-full bg-[#00752E]/10 text-[#00752E] flex items-center justify-center shrink-0">
-                          <SolidTeacherCapIcon className="w-3.5 h-3.5" />
+                  <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+                    <div className="w-9 h-9 rounded-2xl bg-[#00752E]/10 text-[#00752E] flex items-center justify-center shrink-0">
+                      <SolidClipboardIcon className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-bold text-[#1D1D1F] truncate">
+                          {c.titre}
                         </span>
-                        <span className="text-xs font-bold text-[#1D1D1F] truncate">
-                          {w.enseignant_nom}
+                        <span className="rounded-md bg-[#F5F5F7] px-2 py-0.5 text-[11px] font-mono font-bold text-[#1D1D1F]">
+                          {c.semestre}
+                        </span>
+                        {idx === 0 && (
+                          <span className="rounded-md bg-[#00752E]/10 px-2 py-0.5 text-[10px] font-bold text-[#00752E]">
+                            {t.currentCampaignBadge}
+                          </span>
+                        )}
+                        <span className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${cStatusColor}`}>
+                          {cStatusLabel}
                         </span>
                       </div>
-                      <span className="rounded-full bg-[#F5F5F7] px-2 py-0.5 text-[10px] font-bold text-[#6E6E73]">
-                        {w.enseignant_grade}
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {w.choix.map((c) => (
-                        <span
-                          key={`${w.id}-${c.rang}-${c.module_code}`}
-                          className="inline-flex items-center gap-1 rounded-full bg-[#F5F5F7] px-2.5 py-1 text-[11px] font-semibold text-[#1D1D1F]"
-                        >
-                          <span className="font-extrabold text-[#00752E]">#{c.rang}</span>
-                          <span>{c.module_code}</span>
-                          <span className="text-[#86868B]">
-                            {(c.types && c.types.length > 0 ? c.types : [c.type]).join(' · ')}
-                          </span>
+                      <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#6E6E73]">
+                        <span className="font-mono tabular-nums">
+                          {c.date_ouverture.slice(0, 10)} → {c.date_cloture.slice(0, 10)}
                         </span>
-                      ))}
+                        <span>•</span>
+                        <span className="font-semibold tabular-nums">
+                          {c.submittedCount}/{c.totalTeachers} {t.teacherUnit}
+                        </span>
+                      </div>
                     </div>
-                    {w.remarque && (
-                      <p className="text-[11px] text-[#6E6E73] truncate">{w.remarque}</p>
-                    )}
                   </div>
-                ))
-              )}
-            </div>
-          </div>
+
+                  <span
+                    className={`w-8 h-8 rounded-full bg-[#F5F5F7] text-[#6E6E73] flex items-center justify-center shrink-0 transition-transform duration-200 ${
+                      isExpanded ? 'rotate-180 bg-[#00752E]/10 text-[#00752E]' : ''
+                    }`}
+                  >
+                    <SolidChevronDownIcon />
+                  </span>
+                </button>
+
+                {/* Dropdown Details Underneath the Campaign Card */}
+                <AnimatePresence initial={false}>
+                  {isExpanded && isLoaded && (
+                    <motion.div
+                      initial={{ opacity: 0, height: 0 }}
+                      animate={{ opacity: 1, height: 'auto' }}
+                      exit={{ opacity: 0, height: 0 }}
+                      transition={{ duration: 0.2 }}
+                      className="border-t border-black/[0.06] bg-[#FBFBFD] px-4 py-4 space-y-4 overflow-hidden"
+                    >
+                      {/* Top Action Bar: Title + End Campaign */}
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="inline-flex items-center gap-2 rounded-full bg-white border border-black/[0.06] px-4 py-1.5 text-xs font-bold text-[#1D1D1F] shadow-[0_1px_4px_rgba(0,0,0,0.03)]">
+                          <SolidBookIcon className="w-3.5 h-3.5 text-[#00752E]" />
+                          <span>{t.modulesWishTitle}</span>
+                          <span className="rounded-full bg-[#F5F5F7] px-2 py-0.5 text-[11px] font-mono text-[#6E6E73]">
+                            {moduleWishSummary.length}
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              apiDownloadBlob(
+                                `/wishes/pdf?campagne_id=${encodeURIComponent(c.id)}`,
+                                `charges-${c.semestre ?? 'S5'}.pdf`
+                              )
+                            }
+                            className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-[#1D1D1F] hover:bg-black text-white text-xs font-bold transition active:scale-[0.98]"
+                          >
+                            <SolidDownloadIcon className="w-3.5 h-3.5" />
+                            <span>{t.pdfBtn}</span>
+                          </button>
+
+                          {isN1 && (
+                            <button
+                              type="button"
+                              disabled={busyKey === 'close-campaign' || campaign.statut !== 'OUVERTE'}
+                              onClick={() =>
+                                runAction('close-campaign', async () => {
+                                  await apiRequest('/wishes/campaign/close', { method: 'POST', body: JSON.stringify({}) });
+                                  return t.campaignClosedMsg;
+                                })
+                              }
+                              className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-[#DC220B] hover:bg-[#B91C08] text-white text-xs font-bold disabled:opacity-40 disabled:cursor-not-allowed transition active:scale-[0.98]"
+                            >
+                              <SolidLockIcon className="w-3.5 h-3.5" />
+                              <span>{t.endCampaignBtn}</span>
+                            </button>
+                          )}
+
+                          {isN1 && (
+                            <button
+                              type="button"
+                              disabled={busyKey === `delete-campaign-${c.id}`}
+                              onClick={() => {
+                                if (!window.confirm(t.confirmDeleteCampaign)) return;
+                                void runAction(`delete-campaign-${c.id}`, async () => {
+                                  await apiRequest(`/wishes/campaign/${encodeURIComponent(c.id)}`, {
+                                    method: 'DELETE',
+                                  });
+                                  setExpandedCampaignId(null);
+                                  setSelectedCampaignId(null);
+                                  return t.campaignDeletedMsg;
+                                });
+                              }}
+                              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold disabled:opacity-40 transition active:scale-[0.98]"
+                            >
+                              <SolidTrashIcon className="w-3.5 h-3.5" />
+                              <span>{t.deleteCampaignBtn}</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* 1. Module Wish Counts */}
+                      <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                        {moduleWishSummary.length === 0 ? (
+                          <div className="sm:col-span-2 lg:col-span-3 rounded-3xl bg-white border border-black/[0.06] p-8 text-center text-xs font-semibold text-[#86868B]">
+                            {t.emptyList}
+                          </div>
+                        ) : (
+                          moduleWishSummary.map((mod) => (
+                            <div
+                              key={mod.id}
+                              className="rounded-2xl bg-white border border-black/[0.06] px-3.5 py-3 shadow-[0_1px_4px_rgba(0,0,0,0.02)] flex items-center justify-between gap-2.5"
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span className="rounded-lg bg-[#1D1D1F] text-white px-2 py-0.5 text-[11px] font-bold font-mono shrink-0">
+                                  {mod.code}
+                                </span>
+                                <span className="text-xs font-bold text-[#1D1D1F] truncate">
+                                  {mod.name}
+                                </span>
+                              </div>
+                              <span
+                                className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold tabular-nums shrink-0 ${
+                                  mod.teacherCount > 0
+                                    ? 'bg-emerald-50 text-[#00752E]'
+                                    : 'bg-[#F5F5F7] text-[#6E6E73]'
+                                }`}
+                              >
+                                {mod.teacherCount} {t.teacherUnit}
+                              </span>
+                            </div>
+                          ))
+                        )}
+                      </div>
+
+                      {/* 2. Teachers' Submitted Wishes */}
+                      <div className="space-y-2.5 pt-1">
+                        <div className="inline-flex items-center gap-2 rounded-full bg-white border border-black/[0.06] px-4 py-1.5 text-xs font-bold text-[#1D1D1F] shadow-[0_1px_4px_rgba(0,0,0,0.03)]">
+                          <SolidTeacherCapIcon className="w-3.5 h-3.5 text-[#00752E]" />
+                          <span>{t.wishesToggle}</span>
+                          <span className="rounded-full bg-[#F5F5F7] px-2 py-0.5 text-[11px] font-mono text-[#6E6E73]">
+                            {data?.wishes.length ?? 0}
+                          </span>
+                        </div>
+
+                        <div className="grid gap-2.5 sm:grid-cols-2">
+                          {(data?.wishes.length ?? 0) === 0 ? (
+                            <div className="sm:col-span-2 rounded-3xl bg-white border border-black/[0.06] p-8 text-center text-xs font-semibold text-[#86868B]">
+                              {t.emptyList}
+                            </div>
+                          ) : (
+                            data?.wishes.map((w) => (
+                              <div
+                                key={w.id}
+                                className="rounded-2xl bg-white border border-black/[0.06] p-3.5 shadow-[0_1px_4px_rgba(0,0,0,0.02)] space-y-2.5"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <span className="w-7 h-7 rounded-full bg-[#00752E]/10 text-[#00752E] flex items-center justify-center shrink-0">
+                                      <SolidTeacherCapIcon className="w-3.5 h-3.5" />
+                                    </span>
+                                    <span className="text-xs font-bold text-[#1D1D1F] truncate">
+                                      {w.enseignant_nom}
+                                    </span>
+                                  </div>
+                                  <span className="rounded-full bg-[#F5F5F7] px-2 py-0.5 text-[10px] font-bold text-[#6E6E73]">
+                                    {w.enseignant_grade}
+                                  </span>
+                                </div>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {w.choix.map((c) => (
+                                    <span
+                                      key={`${w.id}-${c.rang}-${c.module_code}`}
+                                      className="inline-flex items-center gap-1 rounded-full bg-[#F5F5F7] px-2.5 py-1 text-[11px] font-semibold text-[#1D1D1F]"
+                                    >
+                                      <span className="font-extrabold text-[#00752E]">#{c.rang}</span>
+                                      <span>{c.module_code}</span>
+                                      <span className="text-[#86868B]">
+                                        {(c.types && c.types.length > 0 ? c.types : [c.type]).join(' · ')}
+                                      </span>
+                                    </span>
+                                  ))}
+                                </div>
+                                {w.remarque && (
+                                  <p className="text-[11px] text-[#6E6E73] truncate">{w.remarque}</p>
+                                )}
+                              </div>
+                            ))
+                          )}
+                        </div>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+            );
+          })}
         </div>
       )}
 
@@ -1758,6 +1950,9 @@ export function M0WishesPanel({
                         }),
                       });
                       setCampaignModal(null);
+                      if (campaignModal.create_new) {
+                        setSelectedCampaignId(null);
+                      }
                       return `${t.campaignCreatedMsg} (${res.notifiedCount} ${t.notifiedUnit})`;
                     });
                   }}

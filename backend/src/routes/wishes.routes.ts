@@ -33,19 +33,54 @@ const router = Router();
 
 function resolveCampaignForUser(
   user: NonNullable<Request['user']>,
-  requestedDeptId?: string
+  requestedDeptId?: string,
+  requestedCampaignId?: string
 ): CampagneVoeux | undefined {
-  if (user.role === ROLES.N1_CHEF_DEPT && user.departement_id) {
-    return store.campagnes_voeux.find((c) => c.departement_id === user.departement_id);
+  const deptId =
+    user.role === ROLES.N1_CHEF_DEPT && user.departement_id
+      ? user.departement_id
+      : requestedDeptId || user.departement_id || store.departements[0]?.id;
+
+  if (requestedCampaignId) {
+    const byId = store.campagnes_voeux.find((c) => c.id === requestedCampaignId);
+    if (byId && (user.role !== ROLES.N1_CHEF_DEPT || !user.departement_id || byId.departement_id === user.departement_id)) {
+      return byId;
+    }
   }
-  const deptId = requestedDeptId || user.departement_id || store.departements[0]?.id;
-  if (requestedDeptId) {
-    return store.campagnes_voeux.find((c) => c.departement_id === deptId);
+
+  const deptCampaigns = store.campagnes_voeux.filter((c) => c.departement_id === deptId);
+  const openCampaign = deptCampaigns.find((c) => c.statut === 'OUVERTE');
+  if (openCampaign) return openCampaign;
+  if (deptCampaigns.length > 0) return deptCampaigns[0];
+  if (!requestedDeptId && user.role !== ROLES.N1_CHEF_DEPT) {
+    return store.campagnes_voeux[0];
   }
-  return (
-    store.campagnes_voeux.find((c) => c.departement_id === deptId) ??
-    store.campagnes_voeux[0]
-  );
+  return undefined;
+}
+
+function buildDepartmentCampaignSummaries(deptId: string, totalTeachers: number) {
+  return store.campagnes_voeux
+    .filter((c) => c.departement_id === deptId)
+    .slice()
+    .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
+    .map((c) => {
+      const submittedCount = new Set(
+        store.voeux.filter((v) => v.campagne_id === c.id).map((v) => v.enseignant_id)
+      ).size;
+      return {
+        id: c.id,
+        titre: c.titre,
+        semestre: c.semestre,
+        annee_universitaire: c.annee_universitaire,
+        statut: c.statut,
+        date_ouverture: c.date_ouverture,
+        date_cloture: c.date_cloture,
+        created_at: c.created_at,
+        updated_at: c.updated_at,
+        submittedCount,
+        totalTeachers,
+      };
+    });
 }
 
 function isCampaignClosedForSubmission(c: CampagneVoeux): boolean {
@@ -156,6 +191,10 @@ router.get(
       typeof req.query.departement_id === 'string' && req.query.departement_id.trim()
         ? req.query.departement_id.trim()
         : undefined;
+    const requestedCampaignId =
+      typeof req.query.campagne_id === 'string' && req.query.campagne_id.trim()
+        ? req.query.campagne_id.trim()
+        : undefined;
 
     const { permanents, vacataires } = getDepartmentTeachers(
       requestedDeptId ?? user.departement_id ?? store.departements[0]?.id ?? ''
@@ -166,11 +205,13 @@ router.get(
         : undefined;
     const deptForMods = requestedDeptId ?? user.departement_id ?? store.departements[0]?.id ?? '';
     const deptModules = store.modules.filter((m) => m.departement_id === deptForMods);
+    const campaigns = buildDepartmentCampaignSummaries(deptForMods, permanents.length);
 
-    const campaign = resolveCampaignForUser(user, requestedDeptId);
+    const campaign = resolveCampaignForUser(user, requestedDeptId, requestedCampaignId);
     if (!campaign) {
       return res.json({
         campaign: null,
+        campaigns,
         currentTeacherStatut: currentTeacher?.statut_enseignant ?? 'PERMANENT',
         modules: deptModules,
         stats: null,
@@ -298,6 +339,7 @@ router.get(
         date_limite: campaign.date_cloture.slice(0, 10),
         is_j2_window: isJ2Window,
       },
+      campaigns,
       currentTeacherStatut: currentTeacher?.statut_enseignant ?? 'PERMANENT',
       params,
       modules: deptModules,
@@ -388,10 +430,7 @@ router.post(
         nextStatut = body.ouverte ? 'OUVERTE' : 'CLOTUREE';
       }
 
-      let nextBesoins: BesoinMatiere[] =
-        existing?.besoins ??
-        store.campagnes_voeux.find((c) => c.departement_id === deptId)?.besoins ??
-        [];
+      let nextBesoins: BesoinMatiere[] = createNew ? [] : (existing?.besoins ?? []);
       if (Array.isArray(body.besoins)) {
         nextBesoins = body.besoins
           .filter((b): b is Record<string, unknown> => Boolean(b && typeof b === 'object'))
@@ -422,6 +461,15 @@ router.post(
 
       const nowIso = new Date().toISOString();
       if (!existing) {
+        if (createNew && nextStatut === 'OUVERTE') {
+          for (const prev of store.campagnes_voeux) {
+            if (prev.departement_id === deptId && prev.statut === 'OUVERTE') {
+              prev.statut = 'CLOTUREE';
+              prev.updated_at = nowIso;
+              await persistCampaignToSupabase(prev);
+            }
+          }
+        }
         existing = {
           id: crypto.randomUUID(),
           departement_id: deptId,
@@ -518,6 +566,55 @@ router.post(
       });
 
       return res.json({ campaign });
+    } catch (err) {
+      return next(err);
+    }
+  }
+);
+
+/**
+ * DELETE /api/wishes/campaign/:id
+ * N1_CHEF_DEPT permanently deletes a campaign and its wishes/allocations.
+ */
+router.delete(
+  '/campaign/:id',
+  authenticateJWT,
+  requireRole(ROLES.N1_CHEF_DEPT),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      await ensureStoreHydrated();
+      const id = String(req.params.id ?? '').trim();
+      const idx = store.campagnes_voeux.findIndex((c) => c.id === id);
+      if (idx === -1) {
+        return res.status(404).json({ error: 'Campagne introuvable' });
+      }
+      const target = store.campagnes_voeux[idx];
+      if (req.user!.departement_id && target.departement_id !== req.user!.departement_id) {
+        return res.status(403).json({ error: 'Accès refusé pour ce département' });
+      }
+
+      store.campagnes_voeux.splice(idx, 1);
+      store.voeux = store.voeux.filter((v) => v.campagne_id !== id);
+      store.affectations = store.affectations.filter((a) => a.campagne_id !== id);
+
+      if (isSupabaseActive() && supabaseAdmin) {
+        const delAffect = await supabaseAdmin.from('affectations').delete().eq('campagne_id', id);
+        if (delAffect.error) console.warn('[Wishes] Supabase delete affectations warning:', delAffect.error.message);
+        const delVoeux = await supabaseAdmin.from('voeux').delete().eq('campagne_id', id);
+        if (delVoeux.error) console.warn('[Wishes] Supabase delete voeux warning:', delVoeux.error.message);
+        const delCamp = await supabaseAdmin.from('campagnes_voeux').delete().eq('id', id);
+        if (delCamp.error) console.warn('[Wishes] Supabase delete campagnes_voeux warning:', delCamp.error.message);
+      }
+
+      await logAudit({
+        entiteType: 'CAMPAGNE_VOEUX',
+        entiteId: id,
+        action: 'DELETE_CAMPAIGN',
+        acteurId: req.user!.id,
+        details: { titre: target.titre, semestre: target.semestre },
+      });
+
+      return res.json({ deletedId: id });
     } catch (err) {
       return next(err);
     }
@@ -1145,7 +1242,11 @@ router.get(
     try {
       const requestedDeptId =
         typeof req.query.departement_id === 'string' ? req.query.departement_id.trim() : undefined;
-      const campaign = resolveCampaignForUser(req.user!, requestedDeptId);
+      const requestedCampaignId =
+        typeof req.query.campagne_id === 'string' && req.query.campagne_id.trim()
+          ? req.query.campagne_id.trim()
+          : undefined;
+      const campaign = resolveCampaignForUser(req.user!, requestedDeptId, requestedCampaignId);
       if (!campaign) return res.status(404).json({ error: 'Campagne introuvable' });
 
       const pdfBuffer = await generateM0ChargesPdf(campaign);

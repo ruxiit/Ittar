@@ -435,64 +435,111 @@ export async function generateM0ChargesPdf(campagne: CampagneVoeux): Promise<Buf
     doc.on('error', reject);
 
     const pageWidth = doc.page.width - 80;
-    doc.rect(40, 36, pageWidth, 64).fillAndStroke('#FBFBFD', '#E5E5EA');
+    const drawFooter = () => {
+      doc
+        .fillColor('#86868B')
+        .font('Helvetica')
+        .fontSize(7.5)
+        .text(
+          `Ittar UBMA Annaba · ${campagne.titre} (${campagne.semestre}) · Genere le ${new Date().toISOString().slice(0, 10)}`,
+          40,
+          doc.page.height - 28,
+          { width: pageWidth, align: 'center' }
+        );
+    };
+
+    // Header Card with green accent bar
+    doc.roundedRect(40, 34, pageWidth, 74, 8).fillAndStroke('#FBFBFD', '#E5E5EA');
+    doc.rect(40, 34, 5, 74).fill('#00752E');
     doc
       .fillColor('#00752E')
       .font('Helvetica-Bold')
-      .fontSize(11)
-      .text('UNIVERSITE BADJI MOKHTAR - ANNABA · PLATEFORME ITTAR', 52, 46, {
-        width: pageWidth - 24,
-        align: 'center',
+      .fontSize(9.5)
+      .text('UNIVERSITE BADJI MOKHTAR - ANNABA · PLATEFORME ITTAR', 56, 44, {
+        width: pageWidth - 28,
       });
     doc
       .fillColor('#1D1D1F')
       .font('Helvetica-Bold')
       .fontSize(13)
-      .text(`RECAPITULATIF DES CHARGES PEDAGOGIQUES (${campagne.semestre})`, 52, 63, {
-        width: pageWidth - 24,
-        align: 'center',
+      .text(`RECAPITULATIF DES CHARGES PEDAGOGIQUES (${campagne.semestre})`, 56, 60, {
+        width: pageWidth - 28,
       });
     doc
       .fillColor('#6E6E73')
       .font('Helvetica')
       .fontSize(8.5)
       .text(
-        `Departement ${dept?.nom ?? campagne.departement_id} · Besoins couverts: ${summary.totalCovered}/${summary.totalNeeded}`,
-        52,
+        `${campagne.titre} · Dept: ${dept?.nom ?? campagne.departement_id} · ${campagne.date_ouverture.slice(0, 10)} -> ${campagne.date_cloture.slice(0, 10)}`,
+        56,
         82,
-        { width: pageWidth - 24, align: 'center' }
+        { width: pageWidth - 28 }
       );
 
-    let y = 114;
+    // KPI Summary Strip
+    const kpiY = 118;
+    const kpiGap = 8;
+    const kpiW = (pageWidth - kpiGap * 2) / 3;
+    const kpis = [
+      {
+        label: 'BESOINS COUVERTS',
+        value: `${summary.totalCovered} / ${summary.totalNeeded}`,
+        color: '#00752E',
+      },
+      {
+        label: 'STATUT CAMPAGNE',
+        value: campagne.statut,
+        color: '#1D1D1F',
+      },
+      {
+        label: 'ENSEIGNANTS',
+        value: `${workloads.length} (Surcharge: ${summary.surchargeCount})`,
+        color: summary.surchargeCount > 0 ? '#DC220B' : '#00752E',
+      },
+    ];
+    kpis.forEach((kpi, idx) => {
+      const x = 40 + idx * (kpiW + kpiGap);
+      doc.roundedRect(x, kpiY, kpiW, 38, 6).fillAndStroke('#FFFFFF', '#E5E5EA');
+      doc.fillColor('#86868B').font('Helvetica-Bold').fontSize(7).text(kpi.label, x + 10, kpiY + 7);
+      doc.fillColor(kpi.color).font('Helvetica-Bold').fontSize(10.5).text(kpi.value, x + 10, kpiY + 19);
+    });
+
+    let y = 170;
+    const drawSection1Header = () => {
+      doc.roundedRect(40, y, pageWidth, 22, 4).fillAndStroke('#00752E', '#00752E');
+      doc.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(8);
+      doc.text('Enseignant', 48, y + 7);
+      doc.text('Statut / Grade', 200, y + 7);
+      doc.text('CM / TD / TP', 284, y + 7);
+      doc.text('Vol (h)', 365, y + 7);
+      doc.text('Ref (h)', 415, y + 7);
+      doc.text('Ecart', 465, y + 7);
+      y += 22;
+    };
+
     doc
       .fillColor('#00752E')
       .font('Helvetica-Bold')
       .fontSize(10)
       .text('1. VOLUME HORAIRE PAR ENSEIGNANT (RG-15 & RG-18)', 40, y);
-    y += 18;
+    y += 16;
+    drawSection1Header();
 
-    doc.rect(40, y, pageWidth, 20).fillAndStroke('#EAF6EE', '#E5E5EA');
-    doc.fillColor('#00752E').font('Helvetica-Bold').fontSize(8);
-    doc.text('Enseignant', 46, y + 6);
-    doc.text('Statut/Grade', 200, y + 6);
-    doc.text('CM / TD / TP', 280, y + 6);
-    doc.text('Vol (h)', 365, y + 6);
-    doc.text('Ref (h)', 415, y + 6);
-    doc.text('Ecart', 465, y + 6);
-    y += 20;
-
-    for (const w of workloads) {
-      if (y > doc.page.height - 90) {
+    workloads.forEach((w, idx) => {
+      if (y > doc.page.height - 85) {
+        drawFooter();
         doc.addPage();
         y = 44;
+        drawSection1Header();
       }
-      doc.rect(40, y, pageWidth, 19).fillAndStroke('#FFFFFF', '#E5E5EA');
+      const rowBg = idx % 2 === 0 ? '#FFFFFF' : '#FBFBFD';
+      doc.rect(40, y, pageWidth, 20).fillAndStroke(rowBg, '#E5E5EA');
       doc.fillColor('#1D1D1F').font('Helvetica').fontSize(8);
-      doc.text(w.enseignant_nom, 46, y + 5, { width: 150, ellipsis: true });
-      doc.text(`${w.statut_enseignant === 'VACATAIRE' ? 'VAC' : 'PERM'} · ${w.grade}`, 200, y + 5);
-      doc.text(`${w.nb_cm} / ${w.nb_td} / ${w.nb_tp}`, 280, y + 5);
-      doc.text(`${w.volume_hebdo_h}h`, 365, y + 5);
-      doc.text(`${w.charge_reference_h}h`, 415, y + 5);
+      doc.text(w.enseignant_nom, 48, y + 6, { width: 146, ellipsis: true });
+      doc.text(`${w.statut_enseignant === 'VACATAIRE' ? 'VAC' : 'PERM'} · ${w.grade}`, 200, y + 6);
+      doc.text(`${w.nb_cm} / ${w.nb_td} / ${w.nb_tp}`, 284, y + 6);
+      doc.text(`${w.volume_hebdo_h}h`, 365, y + 6);
+      doc.text(`${w.charge_reference_h}h`, 415, y + 6);
       doc
         .fillColor(
           w.statut_charge === 'SURCHARGE'
@@ -502,40 +549,56 @@ export async function generateM0ChargesPdf(campagne: CampagneVoeux): Promise<Buf
               : '#00752E'
         )
         .font('Helvetica-Bold')
-        .text(`${w.ecart_h > 0 ? '+' : ''}${w.ecart_h}h (${w.statut_charge})`, 465, y + 5, {
+        .text(`${w.ecart_h > 0 ? '+' : ''}${w.ecart_h}h (${w.statut_charge})`, 465, y + 6, {
           width: 85,
         });
-      y += 19;
-    }
+      y += 20;
+    });
 
-    y += 16;
+    y += 18;
     if (y > doc.page.height - 120) {
+      drawFooter();
       doc.addPage();
       y = 44;
     }
+
+    const drawSection2Header = () => {
+      doc.roundedRect(40, y, pageWidth, 22, 4).fillAndStroke('#1D1D1F', '#1D1D1F');
+      doc.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(8);
+      doc.text('Module / Type', 48, y + 7);
+      doc.text('Couverture', 240, y + 7);
+      doc.text('Statut', 420, y + 7);
+      y += 22;
+    };
+
     doc
       .fillColor('#00752E')
       .font('Helvetica-Bold')
       .fontSize(10)
       .text('2. COUVERTURE DES BESOINS PAR MATIERE', 40, y);
-    y += 18;
+    y += 16;
+    drawSection2Header();
 
-    for (const row of coverage) {
-      if (y > doc.page.height - 70) {
+    coverage.forEach((row, idx) => {
+      if (y > doc.page.height - 65) {
+        drawFooter();
         doc.addPage();
         y = 44;
+        drawSection2Header();
       }
-      doc.rect(40, y, pageWidth, 18).fillAndStroke('#FBFBFD', '#E5E5EA');
+      const rowBg = idx % 2 === 0 ? '#FFFFFF' : '#FBFBFD';
+      doc.rect(40, y, pageWidth, 19).fillAndStroke(rowBg, '#E5E5EA');
       doc.fillColor('#1D1D1F').font('Helvetica').fontSize(8);
-      doc.text(`${row.module_code} — ${row.type}`, 46, y + 5);
-      doc.text(`Besoin: ${row.needed} · Affecte: ${row.assigned}`, 220, y + 5);
+      doc.text(`${row.module_code} — ${row.type}`, 48, y + 5.5, { width: 185, ellipsis: true });
+      doc.text(`Besoin: ${row.needed} · Affecte: ${row.assigned}`, 240, y + 5.5);
       doc
         .fillColor(row.status === 'NON_COUVERT' ? '#DC220B' : row.status === 'SUR_COUVERTURE' ? '#D97706' : '#00752E')
         .font('Helvetica-Bold')
-        .text(row.status, 420, y + 5);
-      y += 18;
-    }
+        .text(row.status, 420, y + 5.5);
+      y += 19;
+    });
 
+    drawFooter();
     doc.end();
   });
 }
