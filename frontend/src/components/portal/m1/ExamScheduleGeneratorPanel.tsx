@@ -1,29 +1,36 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
   ArrowLeftRight,
+  BookOpen,
+  Building2,
   Calendar,
+  Check,
   CheckCircle2,
+  Clock,
   Dice5,
-  Filter,
+  GraduationCap,
   GripVertical,
+  History,
   LayoutGrid,
   List,
   Loader2,
   Lock,
+  Minus,
   Plus,
-  RefreshCw,
-  Save,
-  Settings2,
+  ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
-  Trash2,
+  UserCheck,
+  Users,
+  X,
 } from 'lucide-react';
 import { ApiError, apiRequest } from '@/lib/api';
 import { useLanguage } from '@/i18n/LanguageProvider';
 import type { Lang } from '@/i18n/dictionaries';
-import { StatusBadge } from '@/components/ui/StatusBadge';
 
 export type ExamSpacingPattern =
   | 'DAY_BY_DAY'
@@ -157,217 +164,356 @@ const PATTERNS: readonly ExamSpacingPattern[] = [
 const COPY: Record<
   Lang,
   {
-    title: string;
-    subtitle: string;
-    startDateLabel: string;
-    includeSatLabel: string;
-    keepContiguousLabel: string;
-    maxPerDayLabel: string;
-    blockRestLabel: string;
-    timeSlotsLabel: string;
-    addSlotBtn: string;
+    emdTitle: string;
+    myExams: string;
+    noPublished: string;
+    generate: string;
+    save: string;
+    settings: string;
+    saved: string;
+    generalTab: string;
+    roomsTab: string;
+    profsTab: string;
+    includeSat: string;
+    keepContiguous: string;
+    maxPerDay: string;
+    blockRest: string;
+    timeSlots: string;
     newSlotPlaceholder: string;
-    modeLabel: string;
-    probabilisticLabel: string;
-    weightsHint: string;
-    facultyOverridesToggle: string;
-    classesLabel: string;
-    professorsLabel: string;
-    amphitheatresLabel: string;
-    unavailPlaceholder: string;
-    defaultAmphiLabel: string;
-    studentsCountLabel: string;
-    seatsLabel: string;
-    generateBtn: string;
-    regenerateBtn: string;
-    saveBtn: string;
-    generating: string;
-    saving: string;
+    probabilistic: string;
+    classes: string;
+    amphitheatres: string;
+    defaultAmphi: string;
+    seats: string;
+    students: string;
+    fridayClosed: string;
+    fridayShort: string;
+    all: string;
+    grid: string;
+    list: string;
+    adjustTitle: string;
+    quickSwap: string;
+    manualMove: string;
+    apply: string;
+    cancel: string;
     savedSuccess: string;
-    zeroConflictBadge: string;
-    fridayClosedBadge: string;
-    qualityLabel: string;
-    defaultAmphiHitLabel: string;
-    filterClass: string;
-    filterProf: string;
-    filterAmphi: string;
-    allItems: string;
-    fridayBannerTitle: string;
-    fridayBannerDesc: string;
-    adjustBtn: string;
-    swapWithLabel: string;
-    applyAdjustBtn: string;
-    cancelBtn: string;
     validSwapMsg: string;
     diagnosticsTitle: string;
-    savedListTitle: string;
-    loadSavedBtn: string;
+    emptyScheduleHint: string;
     patterns: Record<ExamSpacingPattern, string>;
   }
 > = {
   ar: {
-    title: 'مولد رزنامة الامتحانات الجامعية التلقائي (EMD)',
-    subtitle: 'جدولة ذكية خالية من التعارضات تحترم العطلة الأسبوعية يوم الجمعة، سعة المدرجات، وتوافر الأساتذة.',
-    startDateLabel: 'تاريخ بداية الامتحانات',
-    includeSatLabel: 'إدراج يوم السبت (السبت - الخميس)',
-    keepContiguousLabel: 'الحفاظ على استمرارية الكتل (تجنب تقسيمها بالجمعة)',
-    maxPerDayLabel: 'أقصى امتحانات للفوج يومياً',
-    blockRestLabel: 'أيام الراحة بين الكتل',
-    timeSlotsLabel: 'الفترات الزمنية اليومية',
-    addSlotBtn: 'إضافة فترة',
+    emdTitle: 'جدول الامتحانات (EMD)',
+    myExams: 'امتحاناتي',
+    noPublished: 'لا توجد رزنامة منشورة بعد',
+    generate: 'توليد',
+    save: 'حفظ',
+    settings: 'الإعدادات',
+    saved: 'المحفوظة',
+    generalTab: 'عام',
+    roomsTab: 'الأفواج والقاعات',
+    profsTab: 'الأساتذة',
+    includeSat: 'إدراج السبت',
+    keepContiguous: 'ترابط الكتل',
+    maxPerDay: 'امتحانات / يوم',
+    blockRest: 'أيام الراحة',
+    timeSlots: 'الفترات الزمنية',
     newSlotPlaceholder: '15:30-17:00',
-    modeLabel: 'نمط التباعد الزمني',
-    probabilisticLabel: 'الوضع الاحتمالي الموزون (PROBABILISTIC)',
-    weightsHint: 'يتم تطبيع الأوزان تلقائياً إلى 100% لتقييم عدة مقترحات واختيار الأفضل.',
-    facultyOverridesToggle: 'تخصيص بيانات الأفواج والأساتذة والمدرجات',
-    classesLabel: 'الأفواج / الشعب',
-    professorsLabel: 'الأساتذة (تواريخ عدم التوفر)',
-    amphitheatresLabel: 'المدرجات / القاعات',
-    unavailPlaceholder: 'YYYY-MM-DD, ...',
-    defaultAmphiLabel: 'المدرج الافتراضي',
-    studentsCountLabel: 'طلبة',
-    seatsLabel: 'مقعد',
-    generateBtn: 'توليد معاينة',
-    regenerateBtn: 'توليد بديل آخر',
-    saveBtn: 'اعتماد وحفظ الرزنامة',
-    generating: 'جاري حل القيود وتوليد الرزنامة...',
-    saving: 'جاري الحفظ...',
-    savedSuccess: 'تم حفظ رزنامة الامتحانات بنجاح بدون أي تعارض.',
-    zeroConflictBadge: '0 تعارضات',
-    fridayClosedBadge: 'الجمعة مغلق (0 امتحانات)',
-    qualityLabel: 'جودة التوزيع',
-    defaultAmphiHitLabel: 'تطابق المدرج الافتراضي',
-    filterClass: 'تصفية حسب الفوج',
-    filterProf: 'تصفية حسب الأستاذ',
-    filterAmphi: 'تصفية حسب المدرج',
-    allItems: 'الكل',
-    fridayBannerTitle: 'الجمعة — يوم عطلة رسمية (مغلق)',
-    fridayBannerDesc: 'يُمنع برمجة أي امتحان يوم الجمعة وفق القواعد الأكاديمية.',
-    adjustBtn: 'تعديل / تبديل',
-    swapWithLabel: 'تبديل مع امتحان آخر (اختياري)',
-    applyAdjustBtn: 'التحقق وتطبيق التعديل',
-    cancelBtn: 'إلغاء',
-    validSwapMsg: 'تم التحقق من خلو التعديل من التعارضات وتطبيقه بنجاح.',
-    diagnosticsTitle: 'تشخيص تعذر الجدولة (تحليل الاختناقات)',
-    savedListTitle: 'الرزنامات المحفوظة',
-    loadSavedBtn: 'عرض',
+    probabilistic: 'موزون ذكي',
+    classes: 'الأفواج',
+    amphitheatres: 'المدرجات',
+    defaultAmphi: 'المدرج',
+    seats: 'مقعد',
+    students: 'طالب',
+    fridayClosed: 'الجمعة مغلق',
+    fridayShort: 'مغلق',
+    all: 'الكل',
+    grid: 'شبكة',
+    list: 'قائمة',
+    adjustTitle: 'تعديل / تبديل',
+    quickSwap: 'تبديل سريع مع',
+    manualMove: 'نقل يدوي',
+    apply: 'تطبيق',
+    cancel: 'إلغاء',
+    savedSuccess: 'تم حفظ الرزنامة بنجاح',
+    validSwapMsg: 'تم التحديث بدون تعارض',
+    diagnosticsTitle: 'تعارضات تمنع الجدولة',
+    emptyScheduleHint: 'اضغط «توليد» لإنشاء جدول الامتحانات',
     patterns: {
-      DAY_BY_DAY: 'يوم بيوم (متتالي)',
-      EVERY_TWO_DAYS: 'يوم بعد يوم (يوم راحة)',
-      EVERY_THREE_DAYS: 'كل ثلاثة أيام (يومان راحة)',
-      TWO_DAY_BLOCKS: 'كتل يومين متتاليين + راحة',
-      THREE_DAY_BLOCKS: 'كتل ثلاثة أيام متتالية + راحة',
+      DAY_BY_DAY: 'يوم بيوم',
+      EVERY_TWO_DAYS: 'يوم بعد يوم',
+      EVERY_THREE_DAYS: 'كل 3 أيام',
+      TWO_DAY_BLOCKS: 'كتل يومين',
+      THREE_DAY_BLOCKS: 'كتل 3 أيام',
     },
   },
   fr: {
-    title: 'Générateur Automatique des Plannings d’Examens (EMD)',
-    subtitle: 'Solveur CSP sans conflit respectant le vendredi férié, les capacités des amphithéâtres et les indisponibilités.',
-    startDateLabel: 'Date de début',
-    includeSatLabel: 'Inclure le samedi (Sam – Jeu)',
-    keepContiguousLabel: 'Garder les blocs contigus (sans coupure vendredi)',
-    maxPerDayLabel: 'Max examens / classe / jour',
-    blockRestLabel: 'Jours de repos entre blocs',
-    timeSlotsLabel: 'Créneaux horaires quotidiens',
-    addSlotBtn: 'Ajouter créneau',
+    emdTitle: 'Examens (EMD)',
+    myExams: 'Mes examens',
+    noPublished: 'Aucun planning publié',
+    generate: 'Générer',
+    save: 'Enregistrer',
+    settings: 'Réglages',
+    saved: 'Historique',
+    generalTab: 'Général',
+    roomsTab: 'Classes & Amphis',
+    profsTab: 'Enseignants',
+    includeSat: 'Inclure samedi',
+    keepContiguous: 'Blocs contigus',
+    maxPerDay: 'Max / jour',
+    blockRest: 'Jours repos',
+    timeSlots: 'Créneaux',
     newSlotPlaceholder: '15:30-17:00',
-    modeLabel: 'Modèle d’espacement des dates',
-    probabilisticLabel: 'Mode probabiliste pondéré (PROBABILISTIC)',
-    weightsHint: 'Les pourcentages s’ajustent automatiquement sur 100 % pour évaluer plusieurs candidats.',
-    facultyOverridesToggle: 'Configurer classes, indisponibilités profs & amphis',
-    classesLabel: 'Classes / Cohortes',
-    professorsLabel: 'Enseignants (indisponibilités)',
-    amphitheatresLabel: 'Amphithéâtres / Salles',
-    unavailPlaceholder: 'YYYY-MM-DD, ...',
-    defaultAmphiLabel: 'Amphi par défaut',
-    studentsCountLabel: 'étudiants',
-    seatsLabel: 'places',
-    generateBtn: 'Générer l’aperçu',
-    regenerateBtn: 'Générer une alternative',
-    saveBtn: 'Valider et enregistrer',
-    generating: 'Résolution CSP en cours...',
-    saving: 'Enregistrement...',
-    savedSuccess: 'Planning d’examens validé et enregistré avec succès.',
-    zeroConflictBadge: '0 conflit',
-    fridayClosedBadge: 'Vendredi fermé (0 examen)',
-    qualityLabel: 'Score qualité',
-    defaultAmphiHitLabel: 'Amphis par défaut respectés',
-    filterClass: 'Filtrer par classe',
-    filterProf: 'Filtrer par enseignant',
-    filterAmphi: 'Filtrer par amphi',
-    allItems: 'Tous',
-    fridayBannerTitle: 'Vendredi — Jour fermé / Bloqué',
-    fridayBannerDesc: 'Aucun examen ne peut être programmé le vendredi.',
-    adjustBtn: 'Ajuster / Échanger',
-    swapWithLabel: 'Échanger avec un autre examen (optionnel)',
-    applyAdjustBtn: 'Valider l’ajustement',
-    cancelBtn: 'Annuler',
-    validSwapMsg: 'Ajustement vérifié sans conflit et appliqué.',
-    diagnosticsTitle: 'Diagnostic des contraintes bloquantes',
-    savedListTitle: 'Plannings enregistrés',
-    loadSavedBtn: 'Charger',
+    probabilistic: 'Pondéré',
+    classes: 'Classes',
+    amphitheatres: 'Amphis',
+    defaultAmphi: 'Amphi',
+    seats: 'places',
+    students: 'étud.',
+    fridayClosed: 'Vendredi fermé',
+    fridayShort: 'Fermé',
+    all: 'Tous',
+    grid: 'Grille',
+    list: 'Liste',
+    adjustTitle: 'Modifier / Échanger',
+    quickSwap: 'Échange rapide',
+    manualMove: 'Déplacement manuel',
+    apply: 'Appliquer',
+    cancel: 'Annuler',
+    savedSuccess: 'Planning enregistré',
+    validSwapMsg: 'Mis à jour sans conflit',
+    diagnosticsTitle: 'Contraintes bloquantes',
+    emptyScheduleHint: 'Appuyez sur « Générer » pour créer le planning',
     patterns: {
-      DAY_BY_DAY: 'Jour par jour (consécutifs)',
-      EVERY_TWO_DAYS: 'Tous les 2 jours (1 jour repos)',
-      EVERY_THREE_DAYS: 'Tous les 3 jours (2 jours repos)',
-      TWO_DAY_BLOCKS: 'Blocs de 2 jours + repos',
-      THREE_DAY_BLOCKS: 'Blocs de 3 jours + repos',
+      DAY_BY_DAY: 'Jour / jour',
+      EVERY_TWO_DAYS: '1 jour / 2',
+      EVERY_THREE_DAYS: '1 jour / 3',
+      TWO_DAY_BLOCKS: 'Blocs 2j',
+      THREE_DAY_BLOCKS: 'Blocs 3j',
     },
   },
   en: {
-    title: 'Automated University Exam Schedule Generator',
-    subtitle: 'Constraint-satisfaction (CSP) solver enforcing Friday closure, room capacities, and zero professor/cohort/amphi collisions.',
-    startDateLabel: 'Exam Start Date',
-    includeSatLabel: 'Include Saturday (Sat – Thu)',
-    keepContiguousLabel: 'Keep multi-day blocks contiguous across Fridays',
-    maxPerDayLabel: 'Max exams / class / day',
-    blockRestLabel: 'Rest days between blocks',
-    timeSlotsLabel: 'Daily Exam Time Slots',
-    addSlotBtn: 'Add slot',
+    emdTitle: 'Exams (EMD)',
+    myExams: 'My Exams',
+    noPublished: 'No exam schedule published yet',
+    generate: 'Generate',
+    save: 'Save',
+    settings: 'Settings',
+    saved: 'Saved',
+    generalTab: 'General',
+    roomsTab: 'Classes & Rooms',
+    profsTab: 'Professors',
+    includeSat: 'Include Saturday',
+    keepContiguous: 'Contiguous blocks',
+    maxPerDay: 'Max / day',
+    blockRest: 'Rest days',
+    timeSlots: 'Time Slots',
     newSlotPlaceholder: '15:30-17:00',
-    modeLabel: 'Date-Spacing Pattern',
-    probabilisticLabel: 'Probabilistic Weighted Mode (PROBABILISTIC)',
-    weightsHint: 'Sliders auto-normalize to 100% and evaluate multiple seeded runs to pick the highest-scoring timetable.',
-    facultyOverridesToggle: 'Adjust Classes, Professor & Amphi Constraints',
-    classesLabel: 'Classes / Cohorts',
-    professorsLabel: 'Professors (Unavailable Dates)',
-    amphitheatresLabel: 'Amphitheatres / Rooms',
-    unavailPlaceholder: 'YYYY-MM-DD, ...',
-    defaultAmphiLabel: 'Default Amphi',
-    studentsCountLabel: 'students',
-    seatsLabel: 'seats',
-    generateBtn: 'Generate Preview',
-    regenerateBtn: 'Regenerate Alternative',
-    saveBtn: 'Save Schedule',
-    generating: 'Running CSP solver...',
-    saving: 'Saving...',
-    savedSuccess: 'Exam schedule validated and persisted cleanly.',
-    zeroConflictBadge: 'Zero Conflicts',
-    fridayClosedBadge: 'Friday Closed (0 Exams)',
-    qualityLabel: 'Quality Score',
-    defaultAmphiHitLabel: 'Default Amphi Usage',
-    filterClass: 'Filter by Class',
-    filterProf: 'Filter by Professor',
-    filterAmphi: 'Filter by Amphitheatre',
-    allItems: 'All',
-    fridayBannerTitle: 'Friday — Closed / Blocked',
-    fridayBannerDesc: 'Zero exams are permitted on Friday.',
-    adjustBtn: 'Adjust / Swap',
-    swapWithLabel: 'Swap with another exam (optional)',
-    applyAdjustBtn: 'Validate & Apply',
-    cancelBtn: 'Cancel',
-    validSwapMsg: 'Adjustment validated conflict-free and applied.',
-    diagnosticsTitle: 'Scheduling Conflict Diagnostics',
-    savedListTitle: 'Saved Exam Schedules',
-    loadSavedBtn: 'Load',
+    probabilistic: 'Weighted',
+    classes: 'Classes',
+    amphitheatres: 'Rooms',
+    defaultAmphi: 'Default Room',
+    seats: 'seats',
+    students: 'students',
+    fridayClosed: 'Friday Closed',
+    fridayShort: 'Closed',
+    all: 'All',
+    grid: 'Grid',
+    list: 'List',
+    adjustTitle: 'Adjust / Swap',
+    quickSwap: 'Quick Swap',
+    manualMove: 'Manual Move',
+    apply: 'Apply',
+    cancel: 'Cancel',
+    savedSuccess: 'Schedule saved',
+    validSwapMsg: 'Updated conflict-free',
+    diagnosticsTitle: 'Blocking Constraints',
+    emptyScheduleHint: 'Tap Generate to build the exam schedule',
     patterns: {
-      DAY_BY_DAY: 'Day by Day (Consecutive)',
-      EVERY_TWO_DAYS: 'Every Two Days (1 Rest Day)',
-      EVERY_THREE_DAYS: 'Every Three Days (2 Rest Days)',
-      TWO_DAY_BLOCKS: 'Two-Day Blocks + Rest',
-      THREE_DAY_BLOCKS: 'Three-Day Blocks + Rest',
+      DAY_BY_DAY: 'Daily',
+      EVERY_TWO_DAYS: 'Every 2 days',
+      EVERY_THREE_DAYS: 'Every 3 days',
+      TWO_DAY_BLOCKS: '2-day blocks',
+      THREE_DAY_BLOCKS: '3-day blocks',
     },
   },
 };
+
+function localizeDayName(rawDay: string | undefined, lang: Lang): string {
+  if (!rawDay) return '';
+  const key = rawDay.trim().toUpperCase();
+  const map: Record<string, Record<Lang, string>> = {
+    DIMANCHE: { ar: 'الأحد', fr: 'Dimanche', en: 'Sunday' },
+    LUNDI: { ar: 'الإثنين', fr: 'Lundi', en: 'Monday' },
+    MARDI: { ar: 'الثلاثاء', fr: 'Mardi', en: 'Tuesday' },
+    MERCREDI: { ar: 'الأربعاء', fr: 'Mercredi', en: 'Wednesday' },
+    JEUDI: { ar: 'الخميس', fr: 'Jeudi', en: 'Thursday' },
+    VENDREDI: { ar: 'الجمعة', fr: 'Vendredi', en: 'Friday' },
+    SAMEDI: { ar: 'السبت', fr: 'Samedi', en: 'Saturday' },
+  };
+  return map[key]?.[lang] ?? rawDay;
+}
+
+function localizeExamMessage(raw: string, lang: Lang): string {
+  if (!raw) return raw;
+  if (raw.includes(' | ')) {
+    return raw
+      .split(' | ')
+      .map((part) => localizeExamMessage(part.trim(), lang))
+      .join(' · ');
+  }
+  if (lang === 'en') return raw;
+
+  let m: RegExpMatchArray | null;
+
+  // 1. Class conflict
+  m = raw.match(/^Class conflict for (.+?) on (\S+) (\S+) between (\S+) and (\S+)\.?$/);
+  if (m) {
+    return lang === 'ar'
+      ? `تعارض فوج لـ ${m[1]} يوم ${m[2]} (${m[3]}) بين ${m[4]} و ${m[5]}.`
+      : `Conflit de cohorte pour ${m[1]} le ${m[2]} (${m[3]}) entre ${m[4]} et ${m[5]}.`;
+  }
+
+  // 2. Daily exam cap exceeded
+  m = raw.match(/^Daily exam cap exceeded for (.+?) on (\S+) \((\d+) > max (\d+)\)\.?$/);
+  if (m) {
+    return lang === 'ar'
+      ? `تم تجاوز الحد اليومي للامتحانات للفوج ${m[1]} يوم ${m[2]} (${m[3]} > الحد الأقصى ${m[4]}).`
+      : `Plafond quotidien d’examens dépassé pour ${m[1]} le ${m[2]} (${m[3]} > max ${m[4]}).`;
+  }
+
+  // 3. Professor conflict
+  m = raw.match(/^Professor conflict for (.+?) on (\S+) (\S+) between (\S+) and (\S+)\.?$/);
+  if (m) {
+    return lang === 'ar'
+      ? `تعارض أستاذ: ${m[1]} لديه امتحانان يوم ${m[2]} (${m[3]}) بين ${m[4]} و ${m[5]}.`
+      : `Conflit d’enseignant pour ${m[1]} le ${m[2]} (${m[3]}) entre ${m[4]} et ${m[5]}.`;
+  }
+
+  // 4. Amphitheatre conflict
+  m = raw.match(/^Amphitheatre conflict in (.+?) on (\S+) (\S+) between (\S+) and (\S+)\.?$/);
+  if (m) {
+    return lang === 'ar'
+      ? `تعارض مدرج في ${m[1]} يوم ${m[2]} (${m[3]}) بين ${m[4]} و ${m[5]}.`
+      : `Conflit d’amphithéâtre dans ${m[1]} le ${m[2]} (${m[3]}) entre ${m[4]} et ${m[5]}.`;
+  }
+
+  // 5. Friday rule violated
+  m = raw.match(/^Friday rule violated: exam (\S+) cannot be scheduled on Friday \((\S+)\)\.?$/);
+  if (m) {
+    return lang === 'ar'
+      ? `مخالفة عطلة الجمعة: لا يمكن برمجة امتحان ${m[1]} يوم الجمعة (${m[2]}).`
+      : `Règle du vendredi : l’examen ${m[1]} ne peut pas être programmé le vendredi (${m[2]}).`;
+  }
+
+  // 6. Professor unavailable
+  m = raw.match(/^Professor (.+?) is unavailable on (\S+) \((\S+)\)\.?$/);
+  if (m) {
+    return lang === 'ar'
+      ? `الأستاذ ${m[1]} غير متاح يوم ${m[2]} (${m[3]}).`
+      : `L’enseignant ${m[1]} est indisponible le ${m[2]} (${m[3]}).`;
+  }
+
+  // 7. Amphitheatre unavailable
+  m = raw.match(/^Amphitheatre (.+?) is unavailable on (\S+) \((\S+)\)\.?$/);
+  if (m) {
+    return lang === 'ar'
+      ? `المدرج ${m[1]} غير متاح يوم ${m[2]} (${m[3]}).`
+      : `L’amphithéâtre ${m[1]} est indisponible le ${m[2]} (${m[3]}).`;
+  }
+
+  // 8. Capacity exceeded
+  m = raw.match(/^Capacity exceeded: (.+?) \((\d+) seats\) < (.+?) \((\d+) students\) for (\S+)\.?$/);
+  if (m) {
+    return lang === 'ar'
+      ? `تجاوز السعة: ${m[1]} (${m[2]} مقعد) أصغر من ${m[3]} (${m[4]} طالب) للمقياس ${m[5]}.`
+      : `Capacité dépassée : ${m[1]} (${m[2]} places) < ${m[3]} (${m[4]} étudiants) pour ${m[5]}.`;
+  }
+
+  // 9. Diagnostics & solver errors
+  if (/^Unable to schedule all exams due to impossible constraints/i.test(raw) ||
+      /^No conflict-free exam schedule found within constraint space/i.test(raw) ||
+      /^Unable to produce a valid exam schedule/i.test(raw)) {
+    return lang === 'ar'
+      ? 'تعذر توليد جدول امتحانات خالٍ من التعارضات ضمن القيود المحددة.'
+      : 'Impossible de générer un planning d’examens sans conflit avec les contraintes actuelles.';
+  }
+  if (/^Schedule contains conflicts and cannot be saved/i.test(raw)) {
+    return lang === 'ar'
+      ? 'الجدول يحتوي على تعارضات ولا يمكن حفظه.'
+      : 'Le planning contient des conflits et ne peut pas être enregistré.';
+  }
+  if (/^Exam schedule entries cannot be empty/i.test(raw)) {
+    return lang === 'ar'
+      ? 'لا يمكن حفظ جدول امتحانات فارغ.'
+      : 'Le planning des examens ne peut pas être vide.';
+  }
+  if (/^Failed to load exam context$/i.test(raw)) {
+    return lang === 'ar' ? 'تعذر تحميل بيانات الامتحانات.' : 'Échec du chargement des données d’examens.';
+  }
+  if (/^Failed to generate exam schedule$/i.test(raw)) {
+    return lang === 'ar' ? 'تعذر توليد جدول الامتحانات.' : 'Échec de la génération du planning.';
+  }
+  if (/^Save failed$/i.test(raw)) {
+    return lang === 'ar' ? 'تعذر حفظ الرزنامة.' : 'Échec de l’enregistrement.';
+  }
+  if (/^Conflict detected$/i.test(raw)) {
+    return lang === 'ar' ? 'تم اكتشاف تعارض في الجدول.' : 'Conflit détecté dans le planning.';
+  }
+
+  // Diagnostic reasons
+  m = raw.match(/^Class (.+?) has (\d+) exams but only (\d+) slot-day capacity \((\d+) days × max (\d+)\/day\)\.?$/);
+  if (m) {
+    return lang === 'ar'
+      ? `الفوج ${m[1]} لديه ${m[2]} امتحانات مقابل سعة ${m[3]} فقط (${m[4]} أيام × ${m[5]}/يوم).`
+      : `La cohorte ${m[1]} a ${m[2]} examens pour seulement ${m[3]} créneaux (${m[4]} j × ${m[5]}/j).`;
+  }
+  m = raw.match(/^No amphitheatre has sufficient capacity \(>= (\d+) students\) for class (.+?) \(largest room: (\d+) seats\)\.?$/);
+  if (m) {
+    return lang === 'ar'
+      ? `لا يوجد مدرج بسعة كافية (>= ${m[1]} طالب) للفوج ${m[2]} (أكبر مدرج: ${m[3]} مقعد).`
+      : `Aucun amphithéâtre n’a une capacité suffisante (>= ${m[1]} étudiants) pour ${m[2]} (max : ${m[3]} places).`;
+  }
+  m = raw.match(/^Required amphitheatre (.+?) has capacity (\d+) < (\d+) students for class (.+?)\.?$/);
+  if (m) {
+    return lang === 'ar'
+      ? `المدرج المطلوب ${m[1]} سعته ${m[2]} أصغر من عدد طلبة ${m[4]} (${m[3]}).`
+      : `L’amphithéâtre requis ${m[1]} (${m[2]} places) est insuffisant pour ${m[4]} (${m[3]} étudiants).`;
+  }
+  m = raw.match(/^No valid non-Friday exam dates available for class (.+?)\.?$/);
+  if (m) {
+    return lang === 'ar'
+      ? `لا توجد تواريخ امتحان صالحة (غير الجمعة) للفوج ${m[1]}.`
+      : `Aucune date d’examen valide (hors vendredi) disponible pour ${m[1]}.`;
+  }
+  m = raw.match(/^Professor (.+?) or compatible amphitheatres are unavailable across all candidate exam dates for (.+?)\.?$/);
+  if (m) {
+    return lang === 'ar'
+      ? `الأستاذ ${m[1]} أو المدرجات المناسبة غير متاحين في جميع التواريخ المقترحة لـ ${m[2]}.`
+      : `L’enseignant ${m[1]} ou les amphis compatibles sont indisponibles sur toutes les dates pour ${m[2]}.`;
+  }
+  m = raw.match(/^Professor (.+?) is assigned (\d+) exams across only (\d+) available \(date, timeSlot\) combinations\.?$/);
+  if (m) {
+    return lang === 'ar'
+      ? `الأستاذ ${m[1]} مسند له ${m[2]} امتحانات مقابل ${m[3]} فترات متاحة فقط.`
+      : `L’enseignant ${m[1]} a ${m[2]} examens pour seulement ${m[3]} créneaux disponibles.`;
+  }
+  m = raw.match(/^Combinatorial bottleneck: (\d+) exams cannot be packed into the available \((\d+) amphitheatre\(s\) × (\d+) slot\(s\)\/day\) non-overlapping capacity without conflict\.?$/);
+  if (m) {
+    return lang === 'ar'
+      ? `ضغط السعة: ${m[1]} امتحان لا يمكن توزيعها على (${m[2]} مدرجات × ${m[3]} فترات/يوم) دون تعارض.`
+      : `Saturation combinatoire : ${m[1]} examens impossibles à répartir sur (${m[2]} amphis × ${m[3]} créneaux/j) sans conflit.`;
+  }
+  m = raw.match(/^No valid \(date, timeSlot, amphitheatre\) placement exists for module (\S+)\.?$/);
+  if (m) {
+    return lang === 'ar'
+      ? `لا يوجد أي موضع صالح للمقياس ${m[1]}.`
+      : `Aucun placement valide disponible pour le module ${m[1]}.`;
+  }
+
+  return raw;
+}
 
 function isFridayIso(isoDate: string): boolean {
   const ms = Date.parse(`${isoDate.slice(0, 10)}T00:00:00Z`);
@@ -405,11 +551,14 @@ export function ExamScheduleGeneratorPanel({
   const { lang } = useLanguage();
   const c = COPY[lang];
   const isTeacher = userRole === 'A2_ENSEIGNANT';
-  const isStudent = userRole === 'A1_ETUDIANT';
 
   const [ctx, setCtx] = useState<ExamContextResponse | null>(null);
   const [loading, setLoading] = useState(true);
-  const [showFacultyOverrides, setShowFacultyOverrides] = useState(false);
+
+  // Clean Apple Sheet Modals
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<'general' | 'rooms' | 'profs'>('general');
+  const [savedOpen, setSavedOpen] = useState(false);
 
   // Editable faculty constraints
   const [professors, setProfessors] = useState<ExamProfessorOption[]>([]);
@@ -440,7 +589,7 @@ export function ExamScheduleGeneratorPanel({
   });
   const [seed, setSeed] = useState(101);
 
-  // Preview & feedback state
+  // Preview & feedback
   const [generating, setGenerating] = useState(false);
   const [saving, setSaving] = useState(false);
   const [preview, setPreview] = useState<GenerateExamResponse | null>(null);
@@ -455,7 +604,7 @@ export function ExamScheduleGeneratorPanel({
   const [filterAmphiId, setFilterAmphiId] = useState('ALL');
   const [onlyMyExams, setOnlyMyExams] = useState(false);
 
-  // Table layout & HTML5 Grab-and-Move drag state
+  // Layout & Drag State
   const [displayMode, setDisplayMode] = useState<'grid' | 'cards'>('grid');
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dropCellKey, setDropCellKey] = useState<string | null>(null);
@@ -466,7 +615,12 @@ export function ExamScheduleGeneratorPanel({
   const [editDate, setEditDate] = useState('');
   const [editSlot, setEditSlot] = useState('');
   const [editAmphiId, setEditAmphiId] = useState('');
-  const [swapTargetId, setSwapTargetId] = useState('');
+
+  useEffect(() => {
+    if (!banner || banner.variant !== 'success') return;
+    const t = window.setTimeout(() => setBanner(null), 3000);
+    return () => window.clearTimeout(t);
+  }, [banner]);
 
   useEffect(() => {
     let active = true;
@@ -541,7 +695,6 @@ export function ExamScheduleGeneratorPanel({
     };
   }, [readOnly]);
 
-  /** Adjusts one pattern weight and proportionally normalizes remaining sliders to sum to 100. */
   function updatePatternWeight(target: ExamSpacingPattern, nextVal: number) {
     const clamped = Math.max(0, Math.min(100, Math.round(nextVal)));
     setWeights((prev) => {
@@ -625,7 +778,7 @@ export function ExamScheduleGeneratorPanel({
       const res = await apiRequest<{ schedule: SavedExamSchedule }>('/schedules/save', {
         method: 'POST',
         body: JSON.stringify({
-          title: `EMD ${startDate} (${schedulingMode})`,
+          title: `EMD ${startDate}`,
           startDate,
           includeSaturday,
           maxExamsPerClassPerDay,
@@ -718,7 +871,7 @@ export function ExamScheduleGeneratorPanel({
   async function handleDragMoveExam(sourceId: string, targetDate: string, targetSlot: string) {
     if (readOnly || !preview?.entries) return;
     if (isFridayIso(targetDate)) {
-      setBanner({ variant: 'error', message: `${targetDate} — ${c.fridayBannerDesc}` });
+      setBanner({ variant: 'error', message: `${targetDate} — ${c.fridayClosed}` });
       return;
     }
     const source = preview.entries.find((e) => e.id === sourceId);
@@ -769,11 +922,6 @@ export function ExamScheduleGeneratorPanel({
 
   async function handleApplyManualAdjust() {
     if (!editingEntry || !preview?.entries) return;
-    if (swapTargetId) {
-      await handleDragSwapExams(editingEntry.id, swapTargetId);
-      return;
-    }
-
     const targetRoom = amphitheatres.find((a) => a.id === editAmphiId);
     const parsedMs = Date.parse(`${editDate}T00:00:00Z`);
     const dayNames = ['DIMANCHE', 'LUNDI', 'MARDI', 'MERCREDI', 'JEUDI', 'VENDREDI', 'SAMEDI'];
@@ -817,7 +965,6 @@ export function ExamScheduleGeneratorPanel({
     return Array.from(set).sort();
   }, [timeSlots, filteredEntries]);
 
-  // Group entries by date AND inject Friday closed banners within span
   const timelineDays = useMemo(() => {
     const entries = filteredEntries;
     if (entries.length === 0) return [];
@@ -836,511 +983,342 @@ export function ExamScheduleGeneratorPanel({
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center rounded-3xl border border-[#E5E5EA] bg-white p-10 text-xs text-[#6E6E73]">
-        <Loader2 className="me-2 h-4 w-4 animate-spin text-[#00752E]" />
-        <span>{c.generating}</span>
+      <div className="flex items-center justify-center rounded-3xl border border-[#E5E5EA] bg-white p-14">
+        <Loader2 className="h-6 w-6 animate-spin text-[#00752E]" />
       </div>
     );
   }
 
   return (
     <div className="space-y-4">
-      {banner && (
-        <div
-          role="alert"
-          className={`flex items-start gap-2 rounded-2xl border px-4 py-2.5 text-xs font-medium ${
-            banner.variant === 'error'
-              ? 'border-[#DC220B]/30 bg-[#FDECEB] text-[#AC1300]'
-              : 'border-[#00752E]/25 bg-[#EAF6EE] text-[#005C24]'
-          }`}
-        >
-          {banner.variant === 'error' ? (
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-          ) : (
-            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
-          )}
-          <span>{banner.message}</span>
-        </div>
-      )}
-
-      {/* Configuration Card (hidden for read-only A1/A2 viewers) */}
-      {readOnly ? (
-        <section className="rounded-3xl border border-[#E5E5EA] bg-[#FBFBFD] p-5 space-y-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-start gap-2.5">
-              <Calendar className="mt-0.5 h-5 w-5 text-[#00752E]" />
-              <div>
-                <h3 className="text-base font-bold text-[#1D1D1F]">
-                  {lang === 'ar'
-                    ? 'رزنامة الامتحانات الرسمية (EMD)'
-                    : lang === 'fr'
-                      ? 'Calendrier officiel des examens (EMD)'
-                      : 'Official Exam Timetable (EMD)'}
-                </h3>
-                <p className="text-xs text-[#6E6E73]">
-                  {isStudent
-                    ? lang === 'ar'
-                      ? 'رزنامة امتحانات فوجك وشعبتك — يوم الجمعة مغلق رسمياً.'
-                      : lang === 'fr'
-                        ? 'Planning des examens de votre section — le vendredi est fermé.'
-                        : 'Your cohort exam schedule — Friday is closed.'
-                    : lang === 'ar'
-                      ? 'جدول الامتحانات والمدرجات — يمكنك تصفية امتحاناتك.'
-                      : lang === 'fr'
-                        ? 'Planning des examens et amphithéâtres — filtrez vos examens.'
-                        : 'Exam schedule and amphitheatres — filter your assigned exams.'}
-                </p>
-              </div>
+      {/* Apple Toast */}
+      <AnimatePresence>
+        {banner && (
+          <motion.div
+            initial={{ opacity: 0, y: -10, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -10, scale: 0.96 }}
+            className={`sticky top-3 z-40 flex items-center justify-between gap-2 rounded-2xl border px-4 py-2.5 text-xs font-semibold shadow-sm backdrop-blur-md ${
+              banner.variant === 'error'
+                ? 'border-[#DC220B]/25 bg-[#FDECEB]/95 text-[#AC1300]'
+                : 'border-[#00752E]/20 bg-[#EAF6EE]/95 text-[#005C24]'
+            }`}
+          >
+            <div className="flex items-center gap-2">
+              {banner.variant === 'error' ? (
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+              ) : (
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+              )}
+              <span>{localizeExamMessage(banner.message, lang)}</span>
             </div>
-            {isTeacher && (
-              <button
-                type="button"
-                onClick={() => setOnlyMyExams((v) => !v)}
-                className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition cursor-pointer ${
-                  onlyMyExams
-                    ? 'bg-[#00752E] text-white'
-                    : 'border border-[#E5E5EA] bg-white text-[#1D1D1F] hover:bg-[#EAF6EE]'
-                }`}
-              >
-                {lang === 'ar'
-                  ? 'امتحاناتي فقط'
-                  : lang === 'fr'
-                    ? 'Mes examens uniquement'
-                    : 'My Exams Only'}
-              </button>
-            )}
-          </div>
-          {!preview?.ok && (
-            <div className="rounded-2xl border border-[#E5E5EA] bg-white p-4 text-center text-xs text-[#6E6E73]">
-              {lang === 'ar'
-                ? 'لم يتم نشر رزنامة امتحانات بعد.'
-                : lang === 'fr'
-                  ? "Aucun planning d'examens n'a encore été publié."
-                  : 'No exam timetable has been published yet.'}
-            </div>
-          )}
-        </section>
-      ) : (
-        <section className="rounded-3xl border border-[#E5E5EA] bg-[#FBFBFD] p-5 space-y-4">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="flex items-start gap-2.5">
-              <Calendar className="mt-0.5 h-5 w-5 text-[#00752E]" />
-              <div>
-                <h3 className="text-base font-bold text-[#1D1D1F]">{c.title}</h3>
-                <p className="text-xs text-[#6E6E73]">{c.subtitle}</p>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setShowFacultyOverrides((v) => !v)}
-              className="inline-flex items-center gap-1.5 rounded-full border border-[#E5E5EA] bg-white px-3 py-1.5 text-xs font-semibold text-[#1D1D1F] cursor-pointer"
-            >
-              <Settings2 className="h-3.5 w-3.5" />
-              <span>{c.facultyOverridesToggle}</span>
+            <button type="button" onClick={() => setBanner(null)} className="opacity-70 hover:opacity-100">
+              <X className="h-3.5 w-3.5" />
             </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Top Apple Control Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-3xl border border-[#E5E5EA] bg-white p-3 sm:px-4">
+        {readOnly ? (
+          <div className="flex items-center gap-2">
+            <Calendar className="h-4 w-4 text-[#00752E]" />
+            <span className="text-sm font-bold text-[#1D1D1F]">{c.emdTitle}</span>
           </div>
+        ) : (
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Start Date Pill */}
+            <label className="inline-flex items-center gap-1.5 rounded-full border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-1.5 text-xs font-semibold text-[#1D1D1F]">
+              <Calendar className="h-3.5 w-3.5 text-[#00752E]" />
+              <input
+                type="date"
+                value={startDate}
+                onChange={(e) => setStartDate(e.target.value)}
+                className="bg-transparent font-mono text-xs outline-none"
+              />
+            </label>
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 text-xs">
-          <label className="space-y-1">
-            <span className="font-semibold text-[#6E6E73]">{c.startDateLabel}</span>
-            <input
-              type="date"
-              value={startDate}
-              onChange={(e) => setStartDate(e.target.value)}
-              className="w-full rounded-xl border border-[#E5E5EA] bg-white px-3 py-1.5 font-mono"
-            />
-          </label>
-
-          <label className="space-y-1">
-            <span className="font-semibold text-[#6E6E73]">{c.modeLabel}</span>
+            {/* Spacing Pattern Pill */}
             <select
               value={schedulingMode}
               onChange={(e) => setSchedulingMode(e.target.value as ExamSchedulingMode)}
-              className="w-full rounded-xl border border-[#E5E5EA] bg-white px-3 py-1.5 font-semibold"
+              className="rounded-full border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-1.5 text-xs font-semibold text-[#1D1D1F] outline-none transition hover:border-[#00752E]/40"
             >
               {PATTERNS.map((p) => (
                 <option key={p} value={p}>
                   {c.patterns[p]}
                 </option>
               ))}
-              <option value="PROBABILISTIC">{c.probabilisticLabel}</option>
+              <option value="PROBABILISTIC">{c.probabilistic}</option>
             </select>
-          </label>
 
-          <label className="space-y-1">
-            <span className="font-semibold text-[#6E6E73]">{c.maxPerDayLabel}</span>
-            <input
-              type="number"
-              min={1}
-              max={3}
-              value={maxExamsPerClassPerDay}
-              onChange={(e) => setMaxExamsPerClassPerDay(Math.max(1, Number(e.target.value) || 1))}
-              className="w-full rounded-xl border border-[#E5E5EA] bg-white px-3 py-1.5 font-mono"
-            />
-          </label>
+            {/* Settings Sheet Trigger */}
+            <motion.button
+              whileTap={{ scale: 0.94 }}
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              title={c.settings}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-1.5 text-xs font-semibold text-[#1D1D1F] transition hover:bg-[#EAF6EE] hover:text-[#00752E]"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              <span>{c.settings}</span>
+            </motion.button>
 
-          <label className="space-y-1">
-            <span className="font-semibold text-[#6E6E73]">{c.blockRestLabel}</span>
-            <input
-              type="number"
-              min={1}
-              max={4}
-              value={blockRestDays}
-              onChange={(e) => setBlockRestDays(Math.max(1, Number(e.target.value) || 1))}
-              className="w-full rounded-xl border border-[#E5E5EA] bg-white px-3 py-1.5 font-mono"
-            />
-          </label>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-4 text-xs">
-          <label className="inline-flex items-center gap-2 font-medium text-[#1D1D1F] cursor-pointer">
-            <input
-              type="checkbox"
-              checked={includeSaturday}
-              onChange={(e) => setIncludeSaturday(e.target.checked)}
-            />
-            <span>{c.includeSatLabel}</span>
-          </label>
-          <label className="inline-flex items-center gap-2 font-medium text-[#1D1D1F] cursor-pointer">
-            <input
-              type="checkbox"
-              checked={keepBlocksContiguous}
-              onChange={(e) => setKeepBlocksContiguous(e.target.checked)}
-            />
-            <span>{c.keepContiguousLabel}</span>
-          </label>
-        </div>
-
-        {/* Daily Time Slots Editor */}
-        <div className="space-y-1.5 text-xs">
-          <div className="font-semibold text-[#6E6E73]">{c.timeSlotsLabel}</div>
-          <div className="flex flex-wrap items-center gap-2">
-            {timeSlots.map((slot, idx) => (
-              <span
-                key={`${slot}-${idx}`}
-                className="inline-flex items-center gap-1.5 rounded-full border border-[#E5E5EA] bg-white px-3 py-1 font-mono font-semibold"
-              >
-                <span>{slot}</span>
-                {timeSlots.length > 1 && (
-                  <button
-                    type="button"
-                    onClick={() => setTimeSlots((prev) => prev.filter((_, i) => i !== idx))}
-                    className="text-[#DC220B] hover:opacity-75 cursor-pointer"
-                  >
-                    <Trash2 className="h-3 w-3" />
-                  </button>
-                )}
-              </span>
-            ))}
-            <div className="inline-flex items-center gap-1">
-              <input
-                type="text"
-                value={newSlotInput}
-                onChange={(e) => setNewSlotInput(e.target.value)}
-                placeholder={c.newSlotPlaceholder}
-                className="w-28 rounded-full border border-[#E5E5EA] bg-white px-3 py-1 font-mono text-xs"
-              />
-              <button
+            {/* Saved Schedules Trigger */}
+            {savedSchedules.length > 0 && (
+              <motion.button
+                whileTap={{ scale: 0.94 }}
                 type="button"
-                onClick={() => {
-                  const clean = newSlotInput.trim().replace(/[–—]/g, '-');
-                  if (clean && !timeSlots.includes(clean)) {
-                    setTimeSlots((prev) => [...prev, clean]);
-                    setNewSlotInput('');
-                  }
-                }}
-                className="inline-flex items-center gap-1 rounded-full border border-[#E5E5EA] bg-white px-2.5 py-1 text-xs font-semibold hover:bg-[#EAF6EE] cursor-pointer"
+                onClick={() => setSavedOpen((v) => !v)}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
+                  savedOpen
+                    ? 'border-[#00752E] bg-[#EAF6EE] text-[#00752E]'
+                    : 'border-[#E5E5EA] bg-[#F5F5F7] text-[#1D1D1F] hover:bg-white'
+                }`}
               >
-                <Plus className="h-3 w-3" />
-                <span>{c.addSlotBtn}</span>
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* Probabilistic Pattern Sliders (auto-normalizing to 100%) */}
-        {schedulingMode === 'PROBABILISTIC' && (
-          <div className="rounded-2xl border border-[#0284C7]/25 bg-white p-4 space-y-3 text-xs">
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-bold text-[#0369A1]">{c.probabilisticLabel}</span>
-              <span className="text-[11px] text-[#6E6E73]">{c.weightsHint}</span>
-            </div>
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
-              {PATTERNS.map((p) => (
-                <div key={p} className="rounded-xl border border-[#E5E5EA] bg-[#FBFBFD] p-2.5 space-y-1">
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="font-semibold text-[#1D1D1F]">{c.patterns[p]}</span>
-                    <span className="font-mono font-bold text-[#00752E]">{weights[p]}%</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={weights[p]}
-                    onChange={(e) => updatePatternWeight(p, Number(e.target.value))}
-                    className="w-full accent-[#00752E]"
-                  />
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* Faculty Overrides Drawer */}
-        {showFacultyOverrides && (
-          <div className="grid grid-cols-1 gap-3 rounded-2xl border border-[#E5E5EA] bg-white p-4 lg:grid-cols-3 text-xs">
-            <div className="space-y-2">
-              <div className="font-bold text-[#1D1D1F]">{c.classesLabel}</div>
-              <div className="max-h-48 space-y-1.5 overflow-y-auto pe-1">
-                {classes.map((cls) => (
-                  <div key={cls.id} className="rounded-xl border border-[#E5E5EA] p-2 space-y-1">
-                    <div className="font-semibold">{cls.name}</div>
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="number"
-                        min={1}
-                        value={cls.studentCount}
-                        onChange={(e) =>
-                          setClasses((prev) =>
-                            prev.map((x) =>
-                              x.id === cls.id
-                                ? { ...x, studentCount: Math.max(1, Number(e.target.value) || 1) }
-                                : x
-                            )
-                          )
-                        }
-                        className="w-20 rounded border border-[#E5E5EA] px-2 py-0.5 font-mono"
-                      />
-                      <span className="text-[#6E6E73]">{c.studentsCountLabel}</span>
-                    </div>
-                    <select
-                      aria-label={c.defaultAmphiLabel}
-                      value={cls.defaultAmphiId ?? ''}
-                      onChange={(e) =>
-                        setClasses((prev) =>
-                          prev.map((x) =>
-                            x.id === cls.id ? { ...x, defaultAmphiId: e.target.value || null } : x
-                          )
-                        )
-                      }
-                      className="w-full rounded border border-[#E5E5EA] px-2 py-0.5"
-                    >
-                      <option value="">{c.defaultAmphiLabel}: —</option>
-                      {amphitheatres.map((a) => (
-                        <option key={a.id} value={a.id}>
-                          {a.id} ({a.capacity})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              <div className="font-bold text-[#1D1D1F]">{c.professorsLabel}</div>
-              <div className="max-h-48 space-y-1.5 overflow-y-auto pe-1">
-                {professors.map((prof) => (
-                  <div key={prof.id} className="rounded-xl border border-[#E5E5EA] p-2 space-y-1">
-                    <div className="font-semibold">{prof.name}</div>
-                    <input
-                      type="text"
-                      value={(prof.unavailableDates ?? []).join(', ')}
-                      onChange={(e) => {
-                        const list = e.target.value
-                          .split(',')
-                          .map((s) => s.trim())
-                          .filter(Boolean);
-                        setProfessors((prev) =>
-                          prev.map((x) => (x.id === prof.id ? { ...x, unavailableDates: list } : x))
-                        );
-                      }}
-                      placeholder={c.unavailPlaceholder}
-                      className="w-full rounded border border-[#E5E5EA] px-2 py-0.5 font-mono"
-                    />
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              <div className="font-bold text-[#1D1D1F]">{c.amphitheatresLabel}</div>
-              <div className="max-h-48 space-y-1.5 overflow-y-auto pe-1">
-                {amphitheatres.map((room) => (
-                  <div key={room.id} className="rounded-xl border border-[#E5E5EA] p-2 space-y-1">
-                    <div className="flex items-center justify-between">
-                      <span className="font-mono font-bold">{room.id}</span>
-                      <span className="text-[#6E6E73]">
-                        {room.capacity} {c.seatsLabel}
-                      </span>
-                    </div>
-                    <input
-                      type="text"
-                      value={(room.unavailableDates ?? []).join(', ')}
-                      onChange={(e) => {
-                        const list = e.target.value
-                          .split(',')
-                          .map((s) => s.trim())
-                          .filter(Boolean);
-                        setAmphitheatres((prev) =>
-                          prev.map((x) => (x.id === room.id ? { ...x, unavailableDates: list } : x))
-                        );
-                      }}
-                      placeholder={c.unavailPlaceholder}
-                      className="w-full rounded border border-[#E5E5EA] px-2 py-0.5 font-mono"
-                    />
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Action Buttons */}
-        <div className="flex flex-wrap items-center gap-2.5 pt-1">
-          <button
-            type="button"
-            disabled={generating}
-            onClick={() => void runGenerate()}
-            className="inline-flex items-center gap-1.5 rounded-full bg-[#00752E] px-4 py-2 text-xs font-semibold text-white hover:bg-[#005C24] disabled:opacity-50 cursor-pointer"
-          >
-            {generating ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Sparkles className="h-3.5 w-3.5" />
+                <History className="h-3.5 w-3.5" />
+                <span className="font-mono">{savedSchedules.length}</span>
+              </motion.button>
             )}
-            <span>{generating ? c.generating : c.generateBtn}</span>
-          </button>
+          </div>
+        )}
 
-          <button
-            type="button"
-            disabled={generating}
-            onClick={() => {
-              const altSeed = (seed + Math.floor(Math.random() * 9000) + 17) >>> 0;
-              setSeed(altSeed);
-              void runGenerate(altSeed);
-            }}
-            className="inline-flex items-center gap-1.5 rounded-full border border-[#E5E5EA] bg-white px-4 py-2 text-xs font-semibold text-[#1D1D1F] hover:bg-[#F5F5F7] disabled:opacity-50 cursor-pointer"
-          >
-            <Dice5 className="h-3.5 w-3.5" />
-            <span>{c.regenerateBtn}</span>
-          </button>
-
-          {preview?.ok && (preview.entries?.length ?? 0) > 0 && (
+        {/* Right Actions */}
+        <div className="flex flex-wrap items-center gap-2">
+          {readOnly && isTeacher && (
             <button
               type="button"
-              disabled={saving}
-              onClick={() => void handleSave()}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[#0284C7] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0369A1] disabled:opacity-50 cursor-pointer"
+              onClick={() => setOnlyMyExams((v) => !v)}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition ${
+                onlyMyExams
+                  ? 'bg-[#00752E] text-white'
+                  : 'border border-[#E5E5EA] bg-[#F5F5F7] text-[#1D1D1F]'
+              }`}
             >
-              {saving ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Save className="h-3.5 w-3.5" />
-              )}
-              <span>{saving ? c.saving : c.saveBtn}</span>
+              <UserCheck className="h-3.5 w-3.5" />
+              <span>{c.myExams}</span>
             </button>
           )}
-        </div>
-      </section>
-      )}
 
-      {/* Impossible Constraints Diagnostics */}
+          {/* Grid / List Segmented Pill */}
+          {preview?.ok && (
+            <div className="relative inline-flex rounded-full bg-[#F5F5F7] p-0.5">
+              {(
+                [
+                  { id: 'grid', label: c.grid, Icon: LayoutGrid },
+                  { id: 'cards', label: c.list, Icon: List },
+                ] as const
+              ).map(({ id, label, Icon }) => {
+                const active = displayMode === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setDisplayMode(id)}
+                    className={`relative z-10 inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold transition ${
+                      active ? 'text-[#1D1D1F]' : 'text-[#6E6E73]'
+                    }`}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="exam-view-pill"
+                        transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                        className="absolute inset-0 -z-10 rounded-full bg-white shadow-2xs"
+                      />
+                    )}
+                    <Icon className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">{label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {!readOnly && (
+            <>
+              <motion.button
+                whileTap={{ scale: 0.94 }}
+                type="button"
+                disabled={generating}
+                onClick={() => void runGenerate()}
+                className="inline-flex items-center gap-1.5 rounded-full bg-[#00752E] px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-[#005C24] disabled:opacity-50"
+              >
+                {generating ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="h-3.5 w-3.5" />
+                )}
+                <span>{c.generate}</span>
+              </motion.button>
+
+              <motion.button
+                whileTap={{ scale: 0.92 }}
+                type="button"
+                disabled={generating}
+                onClick={() => {
+                  const altSeed = (seed + Math.floor(Math.random() * 9000) + 17) >>> 0;
+                  setSeed(altSeed);
+                  void runGenerate(altSeed);
+                }}
+                aria-label="Shuffle"
+                className="flex h-8 w-8 items-center justify-center rounded-full border border-[#E5E5EA] bg-[#F5F5F7] text-[#1D1D1F] transition hover:bg-white disabled:opacity-50"
+              >
+                <Dice5 className="h-3.5 w-3.5" />
+              </motion.button>
+
+              {preview?.ok && (preview.entries?.length ?? 0) > 0 && (
+                <motion.button
+                  whileTap={{ scale: 0.94 }}
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void handleSave()}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#0284C7] px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-[#0369A1] disabled:opacity-50"
+                >
+                  {saving ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Check className="h-3.5 w-3.5" />
+                  )}
+                  <span>{c.save}</span>
+                </motion.button>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* Saved Schedules Strip (collapsible) */}
+      <AnimatePresence>
+        {savedOpen && savedSchedules.length > 0 && (
+          <motion.div
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: 'auto' }}
+            exit={{ opacity: 0, height: 0 }}
+            className="overflow-hidden"
+          >
+            <div className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-[#E5E5EA] bg-white p-3">
+              {savedSchedules.map((sch) => (
+                <button
+                  key={sch.id}
+                  type="button"
+                  onClick={() => {
+                    setPreview({
+                      ok: true,
+                      seed: sch.seed,
+                      qualityScore: sch.qualityScore,
+                      schedulingMode: sch.schedulingMode,
+                      entries: sch.entries,
+                    });
+                    setSavedOpen(false);
+                  }}
+                  className="inline-flex items-center gap-2 rounded-full border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-1 text-xs font-semibold text-[#1D1D1F] transition hover:border-[#00752E] hover:bg-[#EAF6EE]"
+                >
+                  <span>{sch.title}</span>
+                  <span className="font-mono text-[10px] font-bold text-[#00752E]">
+                    {sch.qualityScore}%
+                  </span>
+                </button>
+              ))}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Diagnostics */}
       {diagnostics.length > 0 && (
-        <section className="rounded-3xl border border-[#DC220B]/30 bg-[#FDECEB] p-4 space-y-2">
-          <h4 className="text-xs font-bold text-[#AC1300]">{c.diagnosticsTitle}</h4>
-          <div className="space-y-1.5">
+        <div className="space-y-1.5 rounded-3xl border border-[#DC220B]/25 bg-[#FDECEB] p-4">
+          <div className="flex items-center gap-1.5 text-xs font-bold text-[#AC1300]">
+            <AlertTriangle className="h-4 w-4" />
+            <span>{c.diagnosticsTitle}</span>
+          </div>
+          <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
             {diagnostics.map((d, i) => (
-              <div key={`${d.moduleId}-${i}`} className="rounded-xl bg-white p-2.5 text-xs text-[#1D1D1F]">
+              <div key={`${d.moduleId}-${i}`} className="rounded-xl bg-white px-3 py-2 text-xs">
                 <span className="font-mono font-bold text-[#DC220B]">{d.moduleCode}</span>{' '}
-                <span>({d.className} · {d.professorName}): </span>
-                <span className="font-medium">{d.reason}</span>
+                <span className="text-[#6E6E73]">({d.className})</span> ·{' '}
+                {localizeExamMessage(d.reason, lang)}
               </div>
             ))}
           </div>
-        </section>
+        </div>
       )}
 
-      {/* Preview Schedule Results & Filters */}
+      {/* Empty State */}
+      {!preview?.ok && (
+        <div className="flex flex-col items-center justify-center gap-2 rounded-3xl border border-[#E5E5EA] bg-white p-12 text-center">
+          <Calendar className="h-8 w-8 text-[#00752E]/50" />
+          <p className="text-xs font-semibold text-[#6E6E73]">
+            {readOnly ? c.noPublished : c.emptyScheduleHint}
+          </p>
+        </div>
+      )}
+
+      {/* Main Timetable Workspace */}
       {preview?.ok && (
-        <section className="rounded-3xl border border-[#E5E5EA] bg-white p-5 space-y-4">
+        <section className="space-y-3 rounded-3xl border border-[#E5E5EA] bg-white p-4">
+          {/* Minimal Status + Filters Strip */}
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <StatusBadge variant="green">{c.zeroConflictBadge}</StatusBadge>
-              <StatusBadge variant="green">{c.fridayClosedBadge}</StatusBadge>
-              <span className="inline-flex items-center rounded-full border border-[#0284C7]/25 bg-[#E0F2FE] px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#0369A1]">
-                {c.qualityLabel}: {preview.qualityScore}/100
+            <div className="flex items-center gap-1.5">
+              <span className="inline-flex items-center gap-1 rounded-full bg-[#EAF6EE] px-2.5 py-1 font-mono text-[11px] font-bold text-[#00752E]">
+                <ShieldCheck className="h-3.5 w-3.5" />
+                <span>0</span>
               </span>
+              {typeof preview.qualityScore === 'number' && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#E0F2FE] px-2.5 py-1 font-mono text-[11px] font-bold text-[#0369A1]">
+                  <Sparkles className="h-3 w-3" />
+                  <span>{preview.qualityScore}%</span>
+                </span>
+              )}
               {preview.metrics && (
-                <span className="text-xs font-mono text-[#6E6E73]">
-                  {c.defaultAmphiHitLabel}: {preview.metrics.defaultAmphiMatches}/{preview.metrics.totalExams}
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#F5F5F7] px-2.5 py-1 font-mono text-[11px] font-semibold text-[#6E6E73]">
+                  <Building2 className="h-3 w-3" />
+                  <span>
+                    {preview.metrics.defaultAmphiMatches}/{preview.metrics.totalExams}
+                  </span>
                 </span>
               )}
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              {/* Grid vs Cards View Toggle */}
-              <div className="inline-flex items-center rounded-full border border-[#E5E5EA] bg-[#F5F5F7] p-0.5">
-                <button
-                  type="button"
-                  onClick={() => setDisplayMode('grid')}
-                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-semibold cursor-pointer ${
-                    displayMode === 'grid'
-                      ? 'bg-white text-[#1D1D1F] shadow-xs'
-                      : 'text-[#6E6E73] hover:text-[#1D1D1F]'
-                  }`}
-                >
-                  <LayoutGrid className="h-3 w-3" />
-                  <span>{lang === 'ar' ? 'جدول' : lang === 'fr' ? 'Tableau' : 'Grid'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDisplayMode('cards')}
-                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-semibold cursor-pointer ${
-                    displayMode === 'cards'
-                      ? 'bg-white text-[#1D1D1F] shadow-xs'
-                      : 'text-[#6E6E73] hover:text-[#1D1D1F]'
-                  }`}
-                >
-                  <List className="h-3 w-3" />
-                  <span>{lang === 'ar' ? 'بطاقات' : lang === 'fr' ? 'Liste' : 'List'}</span>
-                </button>
-              </div>
-              <Filter className="h-3.5 w-3.5 text-[#6E6E73]" />
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
               <select
-                aria-label={c.filterClass}
                 value={filterClassId}
                 onChange={(e) => setFilterClassId(e.target.value)}
-                className="rounded-full border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-1 font-semibold"
+                className="rounded-full border border-[#E5E5EA] bg-[#F5F5F7] px-2.5 py-1 text-xs font-semibold outline-none"
               >
-                <option value="ALL">{c.filterClass}: {c.allItems}</option>
+                <option value="ALL">
+                  {c.classes}: {c.all}
+                </option>
                 {classes.map((cls) => (
                   <option key={cls.id} value={cls.id}>
                     {cls.name}
                   </option>
                 ))}
               </select>
+
               <select
-                aria-label={c.filterProf}
                 value={filterProfId}
                 onChange={(e) => setFilterProfId(e.target.value)}
-                className="rounded-full border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-1 font-semibold"
+                className="rounded-full border border-[#E5E5EA] bg-[#F5F5F7] px-2.5 py-1 text-xs font-semibold outline-none"
               >
-                <option value="ALL">{c.filterProf}: {c.allItems}</option>
+                <option value="ALL">
+                  {c.profsTab}: {c.all}
+                </option>
                 {professors.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
                   </option>
                 ))}
               </select>
+
               <select
-                aria-label={c.filterAmphi}
                 value={filterAmphiId}
                 onChange={(e) => setFilterAmphiId(e.target.value)}
-                className="rounded-full border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-1 font-semibold"
+                className="rounded-full border border-[#E5E5EA] bg-[#F5F5F7] px-2.5 py-1 text-xs font-semibold outline-none"
               >
-                <option value="ALL">{c.filterAmphi}: {c.allItems}</option>
+                <option value="ALL">
+                  {c.amphitheatres}: {c.all}
+                </option>
                 {amphitheatres.map((a) => (
                   <option key={a.id} value={a.id}>
                     {a.id}
@@ -1350,400 +1328,840 @@ export function ExamScheduleGeneratorPanel({
             </div>
           </div>
 
-          {!readOnly && displayMode === 'grid' && (
-            <div className="rounded-xl border border-[#00752E]/20 bg-[#EAF6EE]/60 px-3 py-2 text-[11px] font-medium text-[#005C24]">
-              {lang === 'ar'
-                ? 'اسحب وأفلت أي امتحان في خلية أخرى للنقل أو فوق امتحان آخر للتبديل مع التحقق الفوري من التعارضات.'
-                : lang === 'fr'
-                  ? 'Glissez-déposez un examen vers une autre case pour le déplacer, ou sur un autre examen pour l’échanger (validation anti-conflit immédiate).'
-                  : 'Grab and drag any exam card to another slot to move it, or drop onto another exam card to swap with live conflict validation.'}
-            </div>
-          )}
-
-          {displayMode === 'grid' ? (
-            <div className="overflow-x-auto rounded-2xl border border-[#E5E5EA] bg-white">
-              <table className="w-full min-w-[760px] border-collapse text-xs">
-                <thead>
-                  <tr className="border-b border-[#E5E5EA] bg-[#F5F5F7]">
-                    <th className="sticky start-0 z-10 w-28 border-e border-[#E5E5EA] bg-[#F5F5F7] px-3 py-2.5 text-start font-mono text-[11px] font-bold text-[#6E6E73]">
-                      {lang === 'ar' ? 'الفترة' : lang === 'fr' ? 'Créneau' : 'Time Slot'}
-                    </th>
-                    {timelineDays.map((day) => (
-                      <th
-                        key={day.date}
-                        className={`min-w-[165px] border-e border-[#E5E5EA] px-3 py-2.5 text-start last:border-e-0 ${
-                          day.isFriday ? 'bg-[#FDECEB]/80 text-[#AC1300]' : 'text-[#1D1D1F]'
-                        }`}
-                      >
-                        <div className="font-mono text-[11px] font-bold">{day.date}</div>
-                        <div className="text-[10px] font-semibold opacity-80">
-                          {day.isFriday
-                            ? c.fridayBannerTitle
-                            : day.items[0]?.jourSemaine ?? ''}
-                        </div>
+          {/* Swipeable Timetable View (Grid <-> List) */}
+          <motion.div
+            key={displayMode}
+            initial={{ opacity: 0, y: 4 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.16 }}
+            onPanEnd={(_e, info) => {
+              if (Math.abs(info.offset.x) > 90 && Math.abs(info.offset.y) < 40) {
+                setDisplayMode((prev) => (prev === 'grid' ? 'cards' : 'grid'));
+              }
+            }}
+          >
+            {displayMode === 'grid' ? (
+              <div className="overflow-x-auto rounded-2xl border border-[#E5E5EA]">
+                <table className="w-full min-w-[720px] border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-[#E5E5EA] bg-[#F5F5F7]">
+                      <th className="sticky start-0 z-10 w-24 border-e border-[#E5E5EA] bg-[#F5F5F7] px-3 py-2.5 text-start font-mono text-[11px] font-bold text-[#6E6E73]">
+                        <Clock className="h-3.5 w-3.5" />
                       </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#F0F0F5]">
-                  {gridTimeSlots.map((slot) => (
-                    <tr key={slot}>
-                      <td className="sticky start-0 z-10 border-e border-[#E5E5EA] bg-[#FBFBFD] px-3 py-3 align-top font-mono text-[11px] font-bold text-[#1D1D1F]">
-                        {slot}
-                      </td>
-                      {timelineDays.map((day) => {
-                        const cellKey = `${day.date}|${slot}`;
-                        const cellItems = day.isFriday
-                          ? []
-                          : day.items.filter((e) => e.timeSlot === slot);
-                        const isCellDropTarget = !day.isFriday && dropCellKey === cellKey;
+                      {timelineDays.map((day) => (
+                        <th
+                          key={day.date}
+                          className={`min-w-[155px] border-e border-[#E5E5EA] px-3 py-2 text-start last:border-e-0 ${
+                            day.isFriday ? 'bg-[#FDECEB]/60 text-[#AC1300]' : 'text-[#1D1D1F]'
+                          }`}
+                        >
+                          <div className="font-mono text-[11px] font-bold">{day.date.slice(5)}</div>
+                          <div className="text-[10px] font-medium opacity-75">
+                            {day.isFriday
+                              ? c.fridayClosed
+                              : localizeDayName(day.items[0]?.jourSemaine, lang)}
+                          </div>
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#F0F0F5]">
+                    {gridTimeSlots.map((slot) => (
+                      <tr key={slot}>
+                        <td className="sticky start-0 z-10 border-e border-[#E5E5EA] bg-[#FBFBFD] px-3 py-3 align-top font-mono text-[11px] font-bold text-[#1D1D1F]">
+                          {slot}
+                        </td>
+                        {timelineDays.map((day) => {
+                          const cellKey = `${day.date}|${slot}`;
+                          const cellItems = day.isFriday
+                            ? []
+                            : day.items.filter((e) => e.timeSlot === slot);
+                          const isCellDropTarget = !day.isFriday && dropCellKey === cellKey;
 
-                        if (day.isFriday) {
+                          if (day.isFriday) {
+                            return (
+                              <td
+                                key={cellKey}
+                                onDragOver={(e) => {
+                                  if (!readOnly && draggingId) e.preventDefault();
+                                }}
+                                onDrop={(e) => {
+                                  if (!readOnly) {
+                                    e.preventDefault();
+                                    setDraggingId(null);
+                                    setDropCellKey(null);
+                                    setDropCardId(null);
+                                    setBanner({
+                                      variant: 'error',
+                                      message: `${day.date} — ${c.fridayClosed}`,
+                                    });
+                                  }
+                                }}
+                                className="border-e border-[#E5E5EA] bg-[#FDECEB]/25 px-2 py-3 text-center align-middle last:border-e-0"
+                              >
+                                <span className="inline-flex items-center gap-1 font-mono text-[10px] font-semibold text-[#AC1300]">
+                                  <Lock className="h-3 w-3" />
+                                  <span>{c.fridayShort}</span>
+                                </span>
+                              </td>
+                            );
+                          }
+
                           return (
                             <td
                               key={cellKey}
                               onDragOver={(e) => {
-                                if (!readOnly && draggingId) e.preventDefault();
+                                if (readOnly || !draggingId) return;
+                                e.preventDefault();
+                                e.dataTransfer.dropEffect = 'move';
+                                if (dropCellKey !== cellKey) setDropCellKey(cellKey);
+                                if (dropCardId !== null) setDropCardId(null);
                               }}
-                              onDrop={(e) => {
-                                if (!readOnly) {
-                                  e.preventDefault();
-                                  setDraggingId(null);
+                              onDragLeave={(e) => {
+                                if (
+                                  !e.currentTarget.contains(e.relatedTarget as Node | null) &&
+                                  dropCellKey === cellKey
+                                ) {
                                   setDropCellKey(null);
-                                  setDropCardId(null);
-                                  setBanner({
-                                    variant: 'error',
-                                    message: `${day.date} — ${c.fridayBannerDesc}`,
-                                  });
                                 }
                               }}
-                              className="border-e border-[#E5E5EA] bg-[#FDECEB]/35 px-2.5 py-3 text-center align-middle last:border-e-0"
+                              onDrop={(e) => {
+                                if (readOnly) return;
+                                e.preventDefault();
+                                const sourceId = draggingId || e.dataTransfer.getData('text/plain');
+                                setDraggingId(null);
+                                setDropCellKey(null);
+                                setDropCardId(null);
+                                if (sourceId) {
+                                  void handleDragMoveExam(sourceId, day.date, slot);
+                                }
+                              }}
+                              className={`border-e border-[#E5E5EA] p-2 align-top last:border-e-0 transition-colors ${
+                                isCellDropTarget ? 'bg-[#EAF6EE] ring-2 ring-inset ring-[#00752E]/50' : ''
+                              }`}
                             >
-                              <span className="inline-flex items-center gap-1 font-mono text-[10px] font-semibold text-[#AC1300]">
-                                <Lock className="h-3 w-3" />
-                                <span>{lang === 'ar' ? 'مغلق' : 'Fermé'}</span>
-                              </span>
+                              <div className="min-h-[54px] space-y-1.5">
+                                {cellItems.map((item) => {
+                                  const isDragging = draggingId === item.id;
+                                  const isSwapTarget =
+                                    Boolean(draggingId) &&
+                                    draggingId !== item.id &&
+                                    dropCardId === item.id;
+                                  return (
+                                    <div
+                                      key={item.id}
+                                      draggable={!readOnly}
+                                      onDragStart={(e) => {
+                                        if (readOnly) return;
+                                        setDraggingId(item.id);
+                                        e.dataTransfer.effectAllowed = 'move';
+                                        e.dataTransfer.setData('text/plain', item.id);
+                                      }}
+                                      onDragEnd={() => {
+                                        setDraggingId(null);
+                                        setDropCellKey(null);
+                                        setDropCardId(null);
+                                      }}
+                                      onDragOver={(e) => {
+                                        if (readOnly || !draggingId || draggingId === item.id) return;
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        e.dataTransfer.dropEffect = 'move';
+                                        if (dropCardId !== item.id) setDropCardId(item.id);
+                                        if (dropCellKey !== null) setDropCellKey(null);
+                                      }}
+                                      onDragLeave={(e) => {
+                                        if (
+                                          !e.currentTarget.contains(e.relatedTarget as Node | null) &&
+                                          dropCardId === item.id
+                                        ) {
+                                          setDropCardId(null);
+                                        }
+                                      }}
+                                      onDrop={(e) => {
+                                        if (readOnly) return;
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        const sourceId =
+                                          draggingId || e.dataTransfer.getData('text/plain');
+                                        setDraggingId(null);
+                                        setDropCellKey(null);
+                                        setDropCardId(null);
+                                        if (sourceId && sourceId !== item.id) {
+                                          void handleDragSwapExams(sourceId, item.id);
+                                        }
+                                      }}
+                                      onClick={() => {
+                                        if (readOnly) return;
+                                        setEditingEntry(item);
+                                        setEditDate(item.date);
+                                        setEditSlot(item.timeSlot);
+                                        setEditAmphiId(item.amphiId);
+                                      }}
+                                      className={`rounded-2xl border p-2 transition-all ${
+                                        readOnly
+                                          ? 'border-[#E5E5EA] bg-[#FBFBFD]'
+                                          : 'cursor-grab border-[#E5E5EA] bg-[#FBFBFD] hover:border-[#00752E]/40 hover:bg-[#EAF6EE]/50 active:cursor-grabbing'
+                                      } ${
+                                        isDragging
+                                          ? 'scale-[0.97] opacity-40'
+                                          : isSwapTarget
+                                            ? 'border-[#0284C7] bg-[#EFF6FF] ring-2 ring-[#0284C7]/50'
+                                            : ''
+                                      }`}
+                                    >
+                                      <div className="flex items-center justify-between gap-1">
+                                        <span className="inline-flex items-center gap-1 font-mono text-[10px] font-bold text-[#00752E]">
+                                          {!readOnly && (
+                                            <GripVertical className="h-3 w-3 shrink-0 opacity-40" />
+                                          )}
+                                          <span>{item.moduleCode}</span>
+                                        </span>
+                                        <span className="rounded-full bg-white px-1.5 py-0.2 font-mono text-[9px] font-bold text-[#0284C7]">
+                                          {item.amphiId}
+                                        </span>
+                                      </div>
+                                      <div className="mt-0.5 truncate text-[11px] font-bold text-[#1D1D1F]">
+                                        {item.moduleName}
+                                      </div>
+                                      <div className="mt-0.5 flex items-center justify-between gap-1 text-[10px] text-[#6E6E73]">
+                                        <span className="truncate">{item.className}</span>
+                                        <span className="truncate">{item.professorName}</span>
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
                             </td>
                           );
-                        }
-
-                        return (
-                          <td
-                            key={cellKey}
-                            onDragOver={(e) => {
-                              if (readOnly || !draggingId) return;
-                              e.preventDefault();
-                              e.dataTransfer.dropEffect = 'move';
-                              if (dropCellKey !== cellKey) setDropCellKey(cellKey);
-                              if (dropCardId !== null) setDropCardId(null);
+                        })}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {timelineDays.map((day) =>
+                  day.isFriday ? (
+                    <div
+                      key={day.date}
+                      className="flex items-center gap-2 rounded-2xl bg-[#FDECEB]/60 px-4 py-2 text-xs font-semibold text-[#AC1300]"
+                    >
+                      <Lock className="h-3.5 w-3.5" />
+                      <span className="font-mono">{day.date}</span>
+                      <span>· {c.fridayClosed}</span>
+                    </div>
+                  ) : (
+                    <div
+                      key={day.date}
+                      className="space-y-2 rounded-2xl bg-[#F5F5F7]/70 p-3"
+                    >
+                      <div className="flex items-center justify-between text-xs font-bold text-[#1D1D1F]">
+                        <span className="font-mono">
+                          {day.date} · {localizeDayName(day.items[0]?.jourSemaine, lang)}
+                        </span>
+                        <span className="rounded-full bg-white px-2 py-0.5 font-mono text-[10px] text-[#6E6E73]">
+                          {day.items.length}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 gap-2 md:grid-cols-2 lg:grid-cols-3">
+                        {day.items.map((item) => (
+                          <div
+                            key={item.id}
+                            draggable={!readOnly}
+                            onDragStart={(e) => {
+                              if (readOnly) return;
+                              setDraggingId(item.id);
+                              e.dataTransfer.effectAllowed = 'move';
+                              e.dataTransfer.setData('text/plain', item.id);
                             }}
-                            onDragLeave={(e) => {
-                              if (
-                                !e.currentTarget.contains(e.relatedTarget as Node | null) &&
-                                dropCellKey === cellKey
-                              ) {
-                                setDropCellKey(null);
-                              }
+                            onDragEnd={() => {
+                              setDraggingId(null);
+                              setDropCardId(null);
+                            }}
+                            onDragOver={(e) => {
+                              if (readOnly || !draggingId || draggingId === item.id) return;
+                              e.preventDefault();
+                              if (dropCardId !== item.id) setDropCardId(item.id);
                             }}
                             onDrop={(e) => {
                               if (readOnly) return;
                               e.preventDefault();
                               const sourceId = draggingId || e.dataTransfer.getData('text/plain');
                               setDraggingId(null);
-                              setDropCellKey(null);
                               setDropCardId(null);
-                              if (sourceId) {
-                                void handleDragMoveExam(sourceId, day.date, slot);
+                              if (sourceId && sourceId !== item.id) {
+                                void handleDragSwapExams(sourceId, item.id);
                               }
                             }}
-                            className={`border-e border-[#E5E5EA] p-2 align-top last:border-e-0 transition-colors ${
-                              isCellDropTarget ? 'bg-[#EAF6EE] ring-2 ring-inset ring-[#00752E]/50' : ''
+                            onClick={() => {
+                              if (readOnly) return;
+                              setEditingEntry(item);
+                              setEditDate(item.date);
+                              setEditSlot(item.timeSlot);
+                              setEditAmphiId(item.amphiId);
+                            }}
+                            className={`flex items-center justify-between gap-2 rounded-2xl border border-[#E5E5EA] bg-white p-3 text-xs transition ${
+                              !readOnly ? 'cursor-pointer hover:border-[#00752E]/40' : ''
+                            } ${
+                              dropCardId === item.id ? 'border-[#0284C7] ring-2 ring-[#0284C7]/40' : ''
                             }`}
                           >
-                            <div className="space-y-1.5 min-h-[58px]">
-                              {cellItems.map((item) => {
-                                const isDragging = draggingId === item.id;
-                                const isSwapTarget =
-                                  Boolean(draggingId) &&
-                                  draggingId !== item.id &&
-                                  dropCardId === item.id;
-                                return (
-                                  <div
-                                    key={item.id}
-                                    draggable={!readOnly}
-                                    onDragStart={(e) => {
-                                      if (readOnly) return;
-                                      setDraggingId(item.id);
-                                      e.dataTransfer.effectAllowed = 'move';
-                                      e.dataTransfer.setData('text/plain', item.id);
-                                    }}
-                                    onDragEnd={() => {
-                                      setDraggingId(null);
-                                      setDropCellKey(null);
-                                      setDropCardId(null);
-                                    }}
-                                    onDragOver={(e) => {
-                                      if (readOnly || !draggingId || draggingId === item.id) return;
-                                      e.preventDefault();
-                                      e.stopPropagation();
-                                      e.dataTransfer.dropEffect = 'move';
-                                      if (dropCardId !== item.id) setDropCardId(item.id);
-                                      if (dropCellKey !== null) setDropCellKey(null);
-                                    }}
-                                    onDragLeave={(e) => {
-                                      if (
-                                        !e.currentTarget.contains(e.relatedTarget as Node | null) &&
-                                        dropCardId === item.id
-                                      ) {
-                                        setDropCardId(null);
-                                      }
-                                    }}
-                                    onDrop={(e) => {
-                                      if (readOnly) return;
-                                      e.preventDefault();
-                                      e.stopPropagation();
-                                      const sourceId =
-                                        draggingId || e.dataTransfer.getData('text/plain');
-                                      setDraggingId(null);
-                                      setDropCellKey(null);
-                                      setDropCardId(null);
-                                      if (sourceId && sourceId !== item.id) {
-                                        void handleDragSwapExams(sourceId, item.id);
-                                      }
-                                    }}
-                                    onClick={() => {
-                                      if (readOnly) return;
-                                      setEditingEntry(item);
-                                      setEditDate(item.date);
-                                      setEditSlot(item.timeSlot);
-                                      setEditAmphiId(item.amphiId);
-                                      setSwapTargetId('');
-                                    }}
-                                    className={`rounded-xl border p-2 transition-all ${
-                                      readOnly
-                                        ? 'border-[#E5E5EA] bg-[#FBFBFD]'
-                                        : 'cursor-grab active:cursor-grabbing border-[#00752E]/25 bg-[#F0F9F3] hover:shadow-xs'
-                                    } ${
-                                      isDragging
-                                        ? 'opacity-40 scale-[0.97]'
-                                        : isSwapTarget
-                                          ? 'border-[#0284C7] bg-[#EFF6FF] ring-2 ring-[#0284C7]/60'
-                                          : ''
-                                    }`}
-                                  >
-                                    <div className="flex items-center justify-between gap-1">
-                                      <span className="inline-flex items-center gap-1 font-mono text-[10px] font-bold text-[#00752E]">
-                                        {!readOnly && (
-                                          <GripVertical className="h-3 w-3 shrink-0 text-[#6E6E73]" />
-                                        )}
-                                        <span>{item.moduleCode}</span>
-                                      </span>
-                                      <span className="font-mono text-[10px] font-bold text-[#0284C7]">
-                                        {item.amphiId}
-                                      </span>
-                                    </div>
-                                    <div className="mt-0.5 truncate text-[11px] font-bold text-[#1D1D1F]">
-                                      {item.moduleName}
-                                    </div>
-                                    <div className="mt-0.5 flex items-center justify-between gap-1 text-[10px] text-[#6E6E73]">
-                                      <span className="truncate">{item.className}</span>
-                                      <span className="truncate">{item.professorName}</span>
-                                    </div>
-                                  </div>
-                                );
-                              })}
+                            <div className="min-w-0 space-y-0.5">
+                              <div className="flex items-center gap-1.5">
+                                <span className="rounded-full bg-[#EAF6EE] px-2 py-0.5 font-mono text-[10px] font-bold text-[#00752E]">
+                                  {item.timeSlot}
+                                </span>
+                                <span className="font-mono text-[10px] font-bold text-[#0284C7]">
+                                  {item.amphiId}
+                                </span>
+                              </div>
+                              <div className="truncate font-bold text-[#1D1D1F]">
+                                {item.moduleCode} · {item.moduleName}
+                              </div>
+                              <div className="truncate text-[11px] text-[#6E6E73]">
+                                {item.className} · {item.professorName}
+                              </div>
                             </div>
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-          <div className="space-y-3">
-            {timelineDays.map((day) =>
-              day.isFriday ? (
-                <div
-                  key={day.date}
-                  className="flex items-center justify-between gap-2 rounded-2xl border border-dashed border-[#DC220B]/35 bg-[#FDECEB]/60 px-4 py-2.5 text-xs text-[#AC1300]"
-                >
-                  <div className="flex items-center gap-2 font-bold">
-                    <Lock className="h-3.5 w-3.5" />
-                    <span className="font-mono">{day.date}</span>
-                    <span>— {c.fridayBannerTitle}</span>
-                  </div>
-                  <span className="text-[11px]">{c.fridayBannerDesc}</span>
-                </div>
-              ) : (
-                <div key={day.date} className="rounded-2xl border border-[#E5E5EA] bg-[#FBFBFD] p-3.5 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="font-mono text-xs font-bold text-[#1D1D1F]">
-                      {day.date} · {day.items[0]?.jourSemaine}
-                    </span>
-                    <span className="font-mono text-[11px] text-[#6E6E73]">
-                      {day.items.length} exam(s)
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-1 gap-2 md:grid-cols-2 lg:grid-cols-3">
-                    {day.items.map((item) => (
-                      <div
-                        key={item.id}
-                        draggable={!readOnly}
-                        onDragStart={(e) => {
-                          if (readOnly) return;
-                          setDraggingId(item.id);
-                          e.dataTransfer.effectAllowed = 'move';
-                          e.dataTransfer.setData('text/plain', item.id);
-                        }}
-                        onDragEnd={() => {
-                          setDraggingId(null);
-                          setDropCardId(null);
-                        }}
-                        onDragOver={(e) => {
-                          if (readOnly || !draggingId || draggingId === item.id) return;
-                          e.preventDefault();
-                          if (dropCardId !== item.id) setDropCardId(item.id);
-                        }}
-                        onDrop={(e) => {
-                          if (readOnly) return;
-                          e.preventDefault();
-                          const sourceId = draggingId || e.dataTransfer.getData('text/plain');
-                          setDraggingId(null);
-                          setDropCardId(null);
-                          if (sourceId && sourceId !== item.id) {
-                            void handleDragSwapExams(sourceId, item.id);
-                          }
-                        }}
-                        className={`flex flex-col justify-between gap-2 rounded-xl border border-[#E5E5EA] bg-white p-3 text-xs ${
-                          !readOnly ? 'cursor-grab active:cursor-grabbing' : ''
-                        } ${
-                          dropCardId === item.id ? 'border-[#0284C7] ring-2 ring-[#0284C7]/50' : ''
+                            {!readOnly && (
+                              <ArrowLeftRight className="h-3.5 w-3.5 shrink-0 text-[#8E8E93]" />
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )
+                )}
+              </div>
+            )}
+          </motion.div>
+        </section>
+      )}
+
+      {/* Apple Settings Sheet Modal */}
+      <AnimatePresence>
+        {settingsOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex items-end justify-center bg-black/25 p-3 backdrop-blur-xs sm:items-center"
+            onClick={() => setSettingsOpen(false)}
+          >
+            <motion.div
+              initial={{ opacity: 0, y: 24, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 24, scale: 0.98 }}
+              onClick={(e) => e.stopPropagation()}
+              className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border border-[#E5E5EA] bg-white shadow-2xl"
+            >
+              {/* Sheet Header + Segmented Tabs */}
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E5E5EA] p-4">
+                <div className="relative inline-flex rounded-full bg-[#F5F5F7] p-0.5">
+                  {(
+                    [
+                      { id: 'general', label: c.generalTab, Icon: SlidersHorizontal },
+                      { id: 'rooms', label: c.roomsTab, Icon: Building2 },
+                      { id: 'profs', label: c.profsTab, Icon: Users },
+                    ] as const
+                  ).map(({ id, label, Icon }) => {
+                    const active = settingsTab === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => setSettingsTab(id)}
+                        className={`relative z-10 inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition ${
+                          active ? 'text-[#1D1D1F]' : 'text-[#6E6E73]'
                         }`}
                       >
-                        <div className="space-y-1">
-                          <div className="flex items-center justify-between gap-1">
-                            <span className="rounded-md bg-[#EAF6EE] px-2 py-0.5 font-mono text-[11px] font-bold text-[#00752E]">
-                              {item.timeSlot}
-                            </span>
-                            <span className="font-mono text-[11px] font-bold text-[#0284C7]">
-                              {item.amphiId} ({item.studentCount}/{item.amphiCapacity})
-                            </span>
-                          </div>
-                          <div className="font-bold text-[#1D1D1F]">
-                            {item.moduleCode} — {item.moduleName}
-                          </div>
-                          <div className="text-[#6E6E73]">
-                            {item.className} · {item.professorName}
-                          </div>
-                        </div>
-                        <div className="flex items-center justify-between border-t border-[#F0F0F5] pt-2">
-                          <span className="font-mono text-[10px] text-[#8E8E93]">
-                            {item.patternApplied}
+                        {active && (
+                          <motion.span
+                            layoutId="exam-settings-pill"
+                            transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                            className="absolute inset-0 -z-10 rounded-full bg-white shadow-2xs"
+                          />
+                        )}
+                        <Icon className={`h-3.5 w-3.5 ${active ? 'text-[#00752E]' : ''}`} />
+                        <span>{label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setSettingsOpen(false)}
+                  className="rounded-full bg-[#F5F5F7] p-1.5 text-[#6E6E73] hover:text-[#1D1D1F]"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              {/* Sheet Body */}
+              <div className="flex-1 space-y-4 overflow-y-auto p-4 text-xs">
+                {settingsTab === 'general' && (
+                  <>
+                    {/* iOS Switches */}
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <div className="flex items-center justify-between rounded-2xl bg-[#F5F5F7] px-3.5 py-2.5">
+                        <span className="font-semibold text-[#1D1D1F]">{c.includeSat}</span>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={includeSaturday}
+                          onClick={() => setIncludeSaturday((v) => !v)}
+                          className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                            includeSaturday ? 'bg-[#00752E]' : 'bg-[#D1D1D6]'
+                          }`}
+                        >
+                          <span
+                            className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
+                              includeSaturday
+                                ? 'translate-x-4 rtl:-translate-x-4'
+                                : 'translate-x-0.5 rtl:-translate-x-0.5'
+                            }`}
+                          />
+                        </button>
+                      </div>
+
+                      <div className="flex items-center justify-between rounded-2xl bg-[#F5F5F7] px-3.5 py-2.5">
+                        <span className="font-semibold text-[#1D1D1F]">{c.keepContiguous}</span>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={keepBlocksContiguous}
+                          onClick={() => setKeepBlocksContiguous((v) => !v)}
+                          className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                            keepBlocksContiguous ? 'bg-[#00752E]' : 'bg-[#D1D1D6]'
+                          }`}
+                        >
+                          <span
+                            className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
+                              keepBlocksContiguous
+                                ? 'translate-x-4 rtl:-translate-x-4'
+                                : 'translate-x-0.5 rtl:-translate-x-0.5'
+                            }`}
+                          />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Apple Steppers */}
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <div className="flex items-center justify-between rounded-2xl bg-[#F5F5F7] px-3.5 py-2">
+                        <span className="font-semibold text-[#1D1D1F]">{c.maxPerDay}</span>
+                        <div className="inline-flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setMaxExamsPerClassPerDay((v) => Math.max(1, v - 1))
+                            }
+                            className="flex h-6 w-6 items-center justify-center rounded-full bg-white text-[#1D1D1F] shadow-2xs"
+                          >
+                            <Minus className="h-3 w-3" />
+                          </button>
+                          <span className="w-4 text-center font-mono font-bold text-[#00752E]">
+                            {maxExamsPerClassPerDay}
                           </span>
-                          {!readOnly && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingEntry(item);
-                                setEditDate(item.date);
-                                setEditSlot(item.timeSlot);
-                                setEditAmphiId(item.amphiId);
-                                setSwapTargetId('');
-                              }}
-                              className="inline-flex items-center gap-1 rounded-full border border-[#E5E5EA] bg-[#F5F5F7] px-2.5 py-0.5 text-[11px] font-semibold hover:bg-[#EAF6EE] cursor-pointer"
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setMaxExamsPerClassPerDay((v) => Math.min(3, v + 1))
+                            }
+                            className="flex h-6 w-6 items-center justify-center rounded-full bg-white text-[#1D1D1F] shadow-2xs"
+                          >
+                            <Plus className="h-3 w-3" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between rounded-2xl bg-[#F5F5F7] px-3.5 py-2">
+                        <span className="font-semibold text-[#1D1D1F]">{c.blockRest}</span>
+                        <div className="inline-flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setBlockRestDays((v) => Math.max(1, v - 1))}
+                            className="flex h-6 w-6 items-center justify-center rounded-full bg-white text-[#1D1D1F] shadow-2xs"
+                          >
+                            <Minus className="h-3 w-3" />
+                          </button>
+                          <span className="w-4 text-center font-mono font-bold text-[#00752E]">
+                            {blockRestDays}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setBlockRestDays((v) => Math.min(4, v + 1))}
+                            className="flex h-6 w-6 items-center justify-center rounded-full bg-white text-[#1D1D1F] shadow-2xs"
+                          >
+                            <Plus className="h-3 w-3" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Time Slots Pills */}
+                    <div className="space-y-2 rounded-2xl bg-[#F5F5F7] p-3">
+                      <div className="flex items-center gap-1.5 font-bold text-[#1D1D1F]">
+                        <Clock className="h-3.5 w-3.5 text-[#00752E]" />
+                        <span>{c.timeSlots}</span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {timeSlots.map((slot, idx) => (
+                          <span
+                            key={`${slot}-${idx}`}
+                            className="inline-flex items-center gap-1.5 rounded-full border border-[#E5E5EA] bg-white px-2.5 py-1 font-mono font-semibold"
+                          >
+                            <span>{slot}</span>
+                            {timeSlots.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setTimeSlots((prev) => prev.filter((_, i) => i !== idx))
+                                }
+                                className="rounded-full p-0.5 text-[#8E8E93] hover:bg-[#FDECEB] hover:text-[#DC220B]"
+                              >
+                                <X className="h-3 w-3" />
+                              </button>
+                            )}
+                          </span>
+                        ))}
+
+                        <div className="inline-flex items-center gap-1">
+                          <input
+                            type="text"
+                            value={newSlotInput}
+                            onChange={(e) => setNewSlotInput(e.target.value)}
+                            placeholder={c.newSlotPlaceholder}
+                            className="w-24 rounded-full border border-[#E5E5EA] bg-white px-2.5 py-1 font-mono text-[11px] outline-none focus:border-[#00752E]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const clean = newSlotInput.trim().replace(/[–—]/g, '-');
+                              if (clean && !timeSlots.includes(clean)) {
+                                setTimeSlots((prev) => [...prev, clean]);
+                                setNewSlotInput('');
+                              }
+                            }}
+                            className="flex h-7 w-7 items-center justify-center rounded-full bg-[#00752E] text-white"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Probabilistic Weights */}
+                    {schedulingMode === 'PROBABILISTIC' && (
+                      <div className="space-y-2 rounded-2xl bg-[#F0F7FF] p-3">
+                        <div className="font-bold text-[#0369A1]">{c.probabilistic}</div>
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                          {PATTERNS.map((p) => (
+                            <div
+                              key={p}
+                              className="space-y-1 rounded-xl bg-white p-2.5"
                             >
-                              <ArrowLeftRight className="h-3 w-3" />
-                              <span>{c.adjustBtn}</span>
-                            </button>
-                          )}
+                              <div className="flex items-center justify-between">
+                                <span className="font-semibold text-[#1D1D1F]">
+                                  {c.patterns[p]}
+                                </span>
+                                <span className="font-mono font-bold text-[#00752E]">
+                                  {weights[p]}%
+                                </span>
+                              </div>
+                              <input
+                                type="range"
+                                min={0}
+                                max={100}
+                                value={weights[p]}
+                                onChange={(e) => updatePatternWeight(p, Number(e.target.value))}
+                                className="w-full accent-[#00752E]"
+                              />
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </>
+                )}
+
+                {settingsTab === 'rooms' && (
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    {/* Classes */}
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-1.5 font-bold text-[#1D1D1F]">
+                        <GraduationCap className="h-3.5 w-3.5 text-[#00752E]" />
+                        <span>{c.classes}</span>
+                      </div>
+                      <div className="space-y-1.5">
+                        {classes.map((cls) => (
+                          <div
+                            key={cls.id}
+                            className="space-y-1.5 rounded-2xl bg-[#F5F5F7] p-2.5"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-bold text-[#1D1D1F]">{cls.name}</span>
+                              <div className="inline-flex items-center gap-1 rounded-full bg-white px-2 py-0.5">
+                                <input
+                                  type="number"
+                                  min={1}
+                                  value={cls.studentCount}
+                                  onChange={(e) =>
+                                    setClasses((prev) =>
+                                      prev.map((x) =>
+                                        x.id === cls.id
+                                          ? {
+                                              ...x,
+                                              studentCount: Math.max(
+                                                1,
+                                                Number(e.target.value) || 1
+                                              ),
+                                            }
+                                          : x
+                                      )
+                                    )
+                                  }
+                                  className="w-10 bg-transparent text-center font-mono font-bold outline-none"
+                                />
+                                <span className="text-[10px] text-[#6E6E73]">{c.students}</span>
+                              </div>
+                            </div>
+                            <select
+                              value={cls.defaultAmphiId ?? ''}
+                              onChange={(e) =>
+                                setClasses((prev) =>
+                                  prev.map((x) =>
+                                    x.id === cls.id
+                                      ? { ...x, defaultAmphiId: e.target.value || null }
+                                      : x
+                                  )
+                                )
+                              }
+                              className="w-full rounded-xl border border-[#E5E5EA] bg-white px-2.5 py-1 text-[11px] font-semibold"
+                            >
+                              <option value="">{c.defaultAmphi}: —</option>
+                              {amphitheatres.map((a) => (
+                                <option key={a.id} value={a.id}>
+                                  {a.id} ({a.capacity})
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Amphitheatres */}
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-1.5 font-bold text-[#1D1D1F]">
+                        <Building2 className="h-3.5 w-3.5 text-[#00752E]" />
+                        <span>{c.amphitheatres}</span>
+                      </div>
+                      <div className="space-y-1.5">
+                        {amphitheatres.map((room) => (
+                          <div
+                            key={room.id}
+                            className="space-y-1.5 rounded-2xl bg-[#F5F5F7] p-2.5"
+                          >
+                            <div className="flex items-center justify-between">
+                              <span className="font-mono font-bold text-[#1D1D1F]">{room.id}</span>
+                              <span className="rounded-full bg-white px-2 py-0.5 font-mono text-[10px] text-[#6E6E73]">
+                                {room.capacity} {c.seats}
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1">
+                              {(room.unavailableDates ?? []).map((dt) => (
+                                <span
+                                  key={dt}
+                                  className="inline-flex items-center gap-1 rounded-full bg-white px-2 py-0.5 font-mono text-[10px]"
+                                >
+                                  <span>{dt}</span>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setAmphitheatres((prev) =>
+                                        prev.map((x) =>
+                                          x.id === room.id
+                                            ? {
+                                                ...x,
+                                                unavailableDates: (x.unavailableDates ?? []).filter(
+                                                  (d) => d !== dt
+                                                ),
+                                              }
+                                            : x
+                                        )
+                                      )
+                                    }
+                                    className="text-[#DC220B]"
+                                  >
+                                    <X className="h-2.5 w-2.5" />
+                                  </button>
+                                </span>
+                              ))}
+                              <input
+                                type="date"
+                                onChange={(e) => {
+                                  const dt = e.target.value;
+                                  if (!dt) return;
+                                  setAmphitheatres((prev) =>
+                                    prev.map((x) =>
+                                      x.id === room.id && !(x.unavailableDates ?? []).includes(dt)
+                                        ? {
+                                            ...x,
+                                            unavailableDates: [...(x.unavailableDates ?? []), dt],
+                                          }
+                                        : x
+                                    )
+                                  );
+                                  e.target.value = '';
+                                }}
+                                className="rounded-full border border-[#E5E5EA] bg-white px-2 py-0.5 font-mono text-[10px]"
+                              />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {settingsTab === 'profs' && (
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {professors.map((prof) => (
+                      <div key={prof.id} className="space-y-1.5 rounded-2xl bg-[#F5F5F7] p-3">
+                        <div className="font-bold text-[#1D1D1F]">{prof.name}</div>
+                        <div className="flex flex-wrap items-center gap-1">
+                          {(prof.unavailableDates ?? []).map((dt) => (
+                            <span
+                              key={dt}
+                              className="inline-flex items-center gap-1 rounded-full bg-white px-2 py-0.5 font-mono text-[10px]"
+                            >
+                              <span>{dt}</span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setProfessors((prev) =>
+                                    prev.map((x) =>
+                                      x.id === prof.id
+                                        ? {
+                                            ...x,
+                                            unavailableDates: (x.unavailableDates ?? []).filter(
+                                              (d) => d !== dt
+                                            ),
+                                          }
+                                        : x
+                                    )
+                                  )
+                                }
+                                className="text-[#DC220B]"
+                              >
+                                <X className="h-2.5 w-2.5" />
+                              </button>
+                            </span>
+                          ))}
+                          <input
+                            type="date"
+                            onChange={(e) => {
+                              const dt = e.target.value;
+                              if (!dt) return;
+                              setProfessors((prev) =>
+                                prev.map((x) =>
+                                  x.id === prof.id && !(x.unavailableDates ?? []).includes(dt)
+                                    ? {
+                                        ...x,
+                                        unavailableDates: [...(x.unavailableDates ?? []), dt],
+                                      }
+                                    : x
+                                )
+                              );
+                              e.target.value = '';
+                            }}
+                            className="rounded-full border border-[#E5E5EA] bg-white px-2 py-0.5 font-mono text-[10px]"
+                          />
                         </div>
                       </div>
                     ))}
                   </div>
+                )}
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Apple Adjust / Quick Swap Modal Sheet */}
+      <AnimatePresence>
+        {editingEntry && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex items-end justify-center bg-black/25 p-3 backdrop-blur-xs sm:items-center"
+            onClick={() => setEditingEntry(null)}
+          >
+            <motion.div
+              initial={{ opacity: 0, y: 24, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 24, scale: 0.98 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md space-y-3 rounded-3xl border border-[#E5E5EA] bg-white p-5 text-xs shadow-2xl"
+            >
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2 font-bold text-[#1D1D1F]">
+                  <BookOpen className="h-4 w-4 text-[#00752E]" />
+                  <span>
+                    {editingEntry.moduleCode} · {editingEntry.className}
+                  </span>
                 </div>
-              )
-            )}
-          </div>
-          )}
-        </section>
-      )}
+                <button
+                  type="button"
+                  onClick={() => setEditingEntry(null)}
+                  className="rounded-full bg-[#F5F5F7] p-1 text-[#6E6E73]"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
 
-      {/* Saved Schedules List */}
-      {savedSchedules.length > 0 && (
-        <section className="rounded-3xl border border-[#E5E5EA] bg-white p-4 space-y-2">
-          <div className="flex items-center gap-2 text-xs font-bold text-[#1D1D1F]">
-            <RefreshCw className="h-3.5 w-3.5 text-[#00752E]" />
-            <span>{c.savedListTitle}</span>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {savedSchedules.map((sch) => (
-              <button
-                key={sch.id}
-                type="button"
-                onClick={() =>
-                  setPreview({
-                    ok: true,
-                    seed: sch.seed,
-                    qualityScore: sch.qualityScore,
-                    schedulingMode: sch.schedulingMode,
-                    entries: sch.entries,
-                  })
-                }
-                className="inline-flex items-center gap-2 rounded-full border border-[#E5E5EA] bg-[#FBFBFD] px-3 py-1.5 text-xs hover:bg-[#EAF6EE] cursor-pointer"
-              >
-                <span className="font-bold">{sch.title}</span>
-                <span className="font-mono text-[#00752E]">{sch.qualityScore}/100</span>
-                <span className="text-[#0284C7]">{c.loadSavedBtn}</span>
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
+              {/* 1-Tap Quick Swap Chips */}
+              <div className="space-y-1.5 rounded-2xl bg-[#F5F5F7] p-3">
+                <div className="flex items-center gap-1.5 font-bold text-[#1D1D1F]">
+                  <ArrowLeftRight className="h-3.5 w-3.5 text-[#00752E]" />
+                  <span>{c.quickSwap}</span>
+                </div>
+                <div className="flex max-h-32 flex-wrap gap-1.5 overflow-y-auto">
+                  {(preview?.entries ?? [])
+                    .filter((x) => x.id !== editingEntry.id)
+                    .map((x) => (
+                      <button
+                        key={x.id}
+                        type="button"
+                        onClick={() => void handleDragSwapExams(editingEntry.id, x.id)}
+                        className="inline-flex items-center gap-1 rounded-full border border-[#E5E5EA] bg-white px-2.5 py-1 text-[11px] font-semibold transition hover:border-[#00752E] hover:bg-[#EAF6EE]"
+                      >
+                        <span className="font-mono text-[#00752E]">{x.moduleCode}</span>
+                        <span className="text-[#6E6E73]">{x.date.slice(5)}</span>
+                        <span className="font-mono text-[#0284C7]">{x.timeSlot}</span>
+                      </button>
+                    ))}
+                </div>
+              </div>
 
-      {/* Manual Adjust / Swap Modal */}
-      {editingEntry && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4 backdrop-blur-[2px]">
-          <div className="w-full max-w-md rounded-3xl border border-[#E5E5EA] bg-white p-5 shadow-2xl space-y-3 text-xs">
-            <h4 className="text-sm font-bold text-[#1D1D1F]">
-              {c.adjustBtn}: {editingEntry.moduleCode} ({editingEntry.className})
-            </h4>
-            <label className="block space-y-1">
-              <span className="font-semibold text-[#6E6E73]">{c.swapWithLabel}</span>
-              <select
-                value={swapTargetId}
-                onChange={(e) => setSwapTargetId(e.target.value)}
-                className="w-full rounded-xl border border-[#E5E5EA] px-3 py-1.5"
-              >
-                <option value="">—</option>
-                {(preview?.entries ?? [])
-                  .filter((x) => x.id !== editingEntry.id)
-                  .map((x) => (
-                    <option key={x.id} value={x.id}>
-                      {x.moduleCode} ({x.className}) · {x.date} {x.timeSlot} · {x.amphiId}
-                    </option>
-                  ))}
-              </select>
-            </label>
-
-            {!swapTargetId && (
-              <>
-                <label className="block space-y-1">
-                  <span className="font-semibold text-[#6E6E73]">Date</span>
+              {/* Manual Move Controls */}
+              <div className="space-y-2 rounded-2xl bg-[#F5F5F7] p-3">
+                <div className="font-bold text-[#1D1D1F]">{c.manualMove}</div>
+                <div className="grid grid-cols-2 gap-2">
                   <input
                     type="date"
                     value={editDate}
                     onChange={(e) => setEditDate(e.target.value)}
-                    className="w-full rounded-xl border border-[#E5E5EA] px-3 py-1.5 font-mono"
+                    className="rounded-xl border border-[#E5E5EA] bg-white px-2.5 py-1.5 font-mono"
                   />
-                </label>
-                <label className="block space-y-1">
-                  <span className="font-semibold text-[#6E6E73]">{c.timeSlotsLabel}</span>
                   <select
                     value={editSlot}
                     onChange={(e) => setEditSlot(e.target.value)}
-                    className="w-full rounded-xl border border-[#E5E5EA] px-3 py-1.5 font-mono"
+                    className="rounded-xl border border-[#E5E5EA] bg-white px-2.5 py-1.5 font-mono"
                   >
                     {timeSlots.map((sl) => (
                       <option key={sl} value={sl}>
@@ -1751,43 +2169,40 @@ export function ExamScheduleGeneratorPanel({
                       </option>
                     ))}
                   </select>
-                </label>
-                <label className="block space-y-1">
-                  <span className="font-semibold text-[#6E6E73]">{c.amphitheatresLabel}</span>
                   <select
                     value={editAmphiId}
                     onChange={(e) => setEditAmphiId(e.target.value)}
-                    className="w-full rounded-xl border border-[#E5E5EA] px-3 py-1.5 font-mono"
+                    className="col-span-2 rounded-xl border border-[#E5E5EA] bg-white px-2.5 py-1.5 font-mono"
                   >
                     {amphitheatres.map((a) => (
                       <option key={a.id} value={a.id}>
-                        {a.id} ({a.capacity} {c.seatsLabel})
+                        {a.id} ({a.capacity} {c.seats})
                       </option>
                     ))}
                   </select>
-                </label>
-              </>
-            )}
+                </div>
+              </div>
 
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setEditingEntry(null)}
-                className="rounded-full bg-[#F5F5F7] px-4 py-1.5 font-semibold text-[#6E6E73] cursor-pointer"
-              >
-                {c.cancelBtn}
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleApplyManualAdjust()}
-                className="rounded-full bg-[#00752E] px-4 py-1.5 font-semibold text-white cursor-pointer"
-              >
-                {c.applyAdjustBtn}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingEntry(null)}
+                  className="rounded-full bg-[#F5F5F7] px-4 py-1.5 font-semibold text-[#6E6E73]"
+                >
+                  {c.cancel}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleApplyManualAdjust()}
+                  className="rounded-full bg-[#00752E] px-4 py-1.5 font-semibold text-white"
+                >
+                  {c.apply}
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

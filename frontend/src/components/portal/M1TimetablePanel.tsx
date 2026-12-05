@@ -47,7 +47,6 @@ import { RattrapageQueue } from './m1/RattrapageQueue';
 import { RoomStatusModal } from './m1/RoomStatusModal';
 import { TeacherAbsenceAlertsCard } from './m1/TeacherAbsenceAlertsCard';
 import { SemesterOverview } from './m1/SemesterOverview';
-import { AcademicStructurePanel } from './m1/AcademicStructurePanel';
 import { RattrapageApproveModal } from './m1/RattrapageApproveModal';
 import { GenerateTimetableModal } from './m1/GenerateTimetableModal';
 import { ExamScheduleGeneratorPanel } from './m1/ExamScheduleGeneratorPanel';
@@ -71,6 +70,7 @@ export interface M1TimetablePanelProps {
   userGroupIds?: string[];
   delegatedPermissions?: string[];
   r13Offline: boolean;
+  initialEdtId?: string | null;
   onDataChanged?: () => void;
   onOpenAttendance?: (seanceId: string) => void;
 }
@@ -91,6 +91,7 @@ export function M1TimetablePanel({
   userId,
   delegatedPermissions = [],
   r13Offline,
+  initialEdtId,
   onDataChanged,
   onOpenAttendance,
 }: M1TimetablePanelProps) {
@@ -123,7 +124,7 @@ export function M1TimetablePanel({
 
   const [edts, setEdts] = useState<EdtItem[]>([]);
   const [meta, setMeta] = useState<EdtMetaResponse | null>(null);
-  const [selectedEdtId, setSelectedEdtId] = useState<string>('');
+  const [selectedEdtId, setSelectedEdtId] = useState<string>(() => initialEdtId ?? '');
   const [allSeances, setAllSeances] = useState<SeanceItem[]>([]);
   const [demandes, setDemandes] = useState<DemandeRattrapageItem[]>([]);
   const [teacherAbsences, setTeacherAbsences] = useState<TeacherAbsenceAlertItem[]>([]);
@@ -132,7 +133,7 @@ export function M1TimetablePanel({
   const [loading, setLoading] = useState(true);
   const [refreshTick, setRefreshTick] = useState(0);
   const [showEvening, setShowEvening] = useState(false);
-  const [viewMode, setViewMode] = useState<'week' | 'semester' | 'structure' | 'exams'>('week');
+  const [viewMode, setViewMode] = useState<'week' | 'semester' | 'exams'>('week');
   const [activeSemesterWeek, setActiveSemesterWeek] = useState<{
     index: number;
     start: string;
@@ -1035,19 +1036,6 @@ export function M1TimetablePanel({
               >
                 {labels.semesterView}
               </button>
-              {isN1 && (
-                <button
-                  type="button"
-                  onClick={() => setViewMode('structure')}
-                  className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
-                    viewMode === 'structure'
-                      ? 'bg-white text-[#1D1D1F] shadow-sm'
-                      : 'text-[#6E6E73] hover:text-[#1D1D1F]'
-                  }`}
-                >
-                  {labels.structureView}
-                </button>
-              )}
               {canViewExams && (
                 <button
                   type="button"
@@ -1209,25 +1197,6 @@ export function M1TimetablePanel({
                   triggerRefresh();
                   onDataChanged?.();
                 }}
-              />
-            );
-          }
-
-          if (viewMode === 'structure' && isN1) {
-            return (
-              <AcademicStructurePanel
-                labels={labels}
-                edts={edts}
-                onRefreshAll={() => {
-                  triggerRefresh();
-                  onDataChanged?.();
-                }}
-                onOpenEdt={(edtId) => {
-                  setSelectedEdtId(edtId);
-                  setViewMode('week');
-                }}
-                onSuccess={(msg) => setBanner({ variant: 'success', message: msg })}
-                onError={showError}
               />
             );
           }

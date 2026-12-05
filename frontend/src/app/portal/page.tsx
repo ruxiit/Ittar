@@ -30,6 +30,7 @@ import { RoleSidebar, ROLE_SIDEBAR_CONFIG } from '@/components/portal/RoleSideba
 import { AdminLogPanel } from '@/components/portal/AdminLogPanel';
 import { DelegationPanel } from '@/components/portal/DelegationPanel';
 import { M1TimetablePanel } from '@/components/portal/M1TimetablePanel';
+import { AcademicStructurePanel } from '@/components/portal/m1/AcademicStructurePanel';
 import { M2AttendancePanel } from '@/components/portal/M2AttendancePanel';
 import { M3ResourcesPanel } from '@/components/portal/M3ResourcesPanel';
 import { ProgresReadOnlyPanel } from '@/components/portal/ProgresReadOnlyPanel';
@@ -74,6 +75,7 @@ function PortalWorkspace() {
   const [authUser, setAuthUser] = useState<AuthSessionUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [selectedTab, setSelectedTab] = useState<PortalTabId>('timetable');
+  const [pendingEdtId, setPendingEdtId] = useState<string | null>(null);
   const [pendingQrScan, setPendingQrScan] = useState<{ seanceId: string; token: string } | null>(
     null
   );
@@ -262,7 +264,10 @@ function PortalWorkspace() {
       <RoleSidebar
         user={authUser}
         activeTab={activeTab}
-        onSelectTab={setSelectedTab}
+        onSelectTab={(tab) => {
+          setPendingEdtId(null);
+          setSelectedTab(tab);
+        }}
         onLogout={handleLogout}
         mobileOpen={mobileDrawerOpen}
         onCloseMobile={() => setMobileDrawerOpen(false)}
@@ -392,7 +397,18 @@ function PortalWorkspace() {
                 userGroupIds={authUser.group_ids}
                 delegatedPermissions={authUser.delegated_permissions}
                 r13Offline={chaos.r13Offline}
+                initialEdtId={pendingEdtId}
                 onDataChanged={handleDataChanged}
+              />
+            )}
+
+            {activeTab === 'structure' && authUser.role === 'N1_CHEF_DEPT' && (
+              <AcademicStructurePanel
+                onDataChanged={handleDataChanged}
+                onOpenEdt={(edtId) => {
+                  setPendingEdtId(edtId);
+                  setSelectedTab('timetable');
+                }}
               />
             )}
 

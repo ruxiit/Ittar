@@ -16,6 +16,7 @@ export type AccessLevel = 'full' | 'read' | 'none';
 
 export type RbacModule =
   | 'timetable'
+  | 'structure'
   | 'wishes'
   | 'dashboards'
   | 'attendance'
@@ -29,6 +30,7 @@ export type RbacModule =
 export const RBAC_MATRIX: Record<CanonicalRole, Record<RbacModule, AccessLevel>> = {
   A1_ETUDIANT: {
     timetable: 'full',
+    structure: 'none',
     wishes: 'none',
     dashboards: 'read',
     attendance: 'read',
@@ -41,6 +43,7 @@ export const RBAC_MATRIX: Record<CanonicalRole, Record<RbacModule, AccessLevel>>
   },
   A2_ENSEIGNANT: {
     timetable: 'full',
+    structure: 'none',
     wishes: 'full',
     dashboards: 'none',
     attendance: 'full',
@@ -53,6 +56,7 @@ export const RBAC_MATRIX: Record<CanonicalRole, Record<RbacModule, AccessLevel>>
   },
   A3_ATS: {
     timetable: 'read',
+    structure: 'none',
     wishes: 'none',
     dashboards: 'none',
     attendance: 'none',
@@ -66,6 +70,7 @@ export const RBAC_MATRIX: Record<CanonicalRole, Record<RbacModule, AccessLevel>>
   // R2 (Adjoint chargé de la pédagogie) starts with ZERO permissions; tabs & writes unlock dynamically from N2 grants.
   R2_ADJOINT: {
     timetable: 'none',
+    structure: 'none',
     wishes: 'none',
     dashboards: 'none',
     attendance: 'none',
@@ -78,6 +83,7 @@ export const RBAC_MATRIX: Record<CanonicalRole, Record<RbacModule, AccessLevel>>
   },
   N1_CHEF_DEPT: {
     timetable: 'full',
+    structure: 'full',
     wishes: 'full',
     dashboards: 'full',
     attendance: 'full',
@@ -90,6 +96,7 @@ export const RBAC_MATRIX: Record<CanonicalRole, Record<RbacModule, AccessLevel>>
   },
   N2_DOYEN: {
     timetable: 'read',
+    structure: 'none',
     wishes: 'read',
     dashboards: 'full',
     attendance: 'read',
@@ -103,6 +110,7 @@ export const RBAC_MATRIX: Record<CanonicalRole, Record<RbacModule, AccessLevel>>
   // N3 Rectorat: University Calendar (C-01), Global Dashboard (TB-06), AND Admin Audit Log (N2 & N3 only).
   N3_RECTORAT: {
     timetable: 'none',
+    structure: 'none',
     wishes: 'none',
     dashboards: 'full',
     attendance: 'none',
@@ -216,6 +224,7 @@ export const ROLE_PERMISSIONS: Record<CanonicalRole, RolePermissions> = {
 
 const DEFAULT_TAB_ORDER: PortalTabId[] = [
   'wishes',
+  'structure',
   'timetable',
   'attendance',
   'dashboards',
@@ -276,6 +285,8 @@ function moduleTabAccess(
   switch (tab) {
     case 'timetable':
       return RBAC_MATRIX[role].timetable;
+    case 'structure':
+      return RBAC_MATRIX[role].structure;
     case 'attendance':
       return RBAC_MATRIX[role].attendance;
     case 'dashboards':

@@ -14,6 +14,7 @@ import {
   FileKey2,
   GraduationCap,
   KeyRound,
+  Layers,
   Lock,
   LogOut,
   QrCode,
@@ -101,6 +102,10 @@ export const ROLE_SIDEBAR_CONFIG: Record<CanonicalRole, RoleTheme> = {
       timetable: {
         label: { ar: 'استوديو الجداول', fr: 'Studio Emploi du temps', en: 'Timetable Studio' },
         desc: { ar: 'سحب وإفلات وتعارضات R13', fr: 'Glisser-déposer & R13', en: 'Drag & drop & R13' },
+      },
+      structure: {
+        label: { ar: 'الهيكلة البيداغوجية', fr: 'Structure Pédagogique', en: 'Academic Structure' },
+        desc: { ar: 'السداسيات، المقاييس والرتب', fr: 'Semestres, modules & rangs', en: 'Semesters, modules & ranks' },
       },
       attendance: {
         label: { ar: 'الحضور والتبريرات', fr: 'Présences & Justifs', en: 'Attendance & Review' },
@@ -442,6 +447,7 @@ function FilledAuditIcon({ className }: { className?: string }) {
 
 const TAB_ICON_MAP: Record<PortalTabId, React.ComponentType<{ className?: string }>> = {
   timetable: CalendarCheck2,
+  structure: Layers,
   attendance: QrCode,
   resources: FileKey2,
   progres: Lock,
@@ -456,6 +462,7 @@ const TAB_ICON_MAP: Record<PortalTabId, React.ComponentType<{ className?: string
 
 const TAB_FILLED_ICON_MAP: Record<PortalTabId, React.ComponentType<{ className?: string }>> = {
   timetable: FilledTimetableIcon,
+  structure: Layers,
   attendance: FilledQrIcon,
   resources: FilledResourcesIcon,
   progres: FilledLockIcon,
