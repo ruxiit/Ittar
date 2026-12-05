@@ -907,10 +907,16 @@ router.post(
             s.code.trim().toUpperCase() === secCode
         );
         if (!section) {
+          const secTakenElsewhere = ctx.sections.some(
+            (s) => s.code.trim().toUpperCase() === secCode
+          );
+          const uniqueSecCode = secTakenElsewhere
+            ? `${secCode}-${semestre.code}`.slice(0, 50)
+            : secCode;
           section = {
             id: crypto.randomUUID(),
             departement_id: semestre.departement_id,
-            code: secCode,
+            code: uniqueSecCode,
             nom:
               typeof req.body?.section_nom === 'string' && req.body.section_nom.trim()
                 ? req.body.section_nom.trim()
@@ -923,7 +929,7 @@ router.post(
             created_at: now,
           };
           if (isSupabaseActive() && supabaseAdmin) {
-            await supabaseAdmin.from('sections').insert({
+            const { error: secErr } = await supabaseAdmin.from('sections').insert({
               id: section.id,
               departement_id: section.departement_id,
               code: section.code,
@@ -932,6 +938,7 @@ router.post(
               niveau: section.niveau,
               annee_universitaire: section.annee_universitaire,
             });
+            if (secErr) return res.status(500).json({ error: secErr.message });
           } else {
             store.sections.push(section);
           }
@@ -967,18 +974,24 @@ router.post(
           );
           const cap = Math.max(grpStudents.length, 25);
           if (!group) {
+            const grpTakenElsewhere = ctx.groupes.some(
+              (g) => g.section_id !== section!.id && g.code.trim().toUpperCase() === grpCode
+            );
+            const uniqueGrpCode = grpTakenElsewhere
+              ? `${section.code}-${grpCode}`.slice(0, 50)
+              : grpCode;
             group = {
               id: crypto.randomUUID(),
               departement_id: semestre.departement_id,
               section_id: section.id,
-              code: grpCode,
+              code: uniqueGrpCode,
               nom: `${grpCode} (${filiere})`,
               niveau,
               annee_universitaire: semestre.annee_universitaire,
               effectif_max: cap,
             };
             if (isSupabaseActive() && supabaseAdmin) {
-              await supabaseAdmin.from('groupes').insert({
+              const { error: grpErr } = await supabaseAdmin.from('groupes').insert({
                 id: group.id,
                 departement_id: group.departement_id,
                 section_id: group.section_id,
@@ -988,6 +1001,7 @@ router.post(
                 annee_universitaire: group.annee_universitaire,
                 effectif_max: group.effectif_max,
               });
+              if (grpErr) return res.status(500).json({ error: grpErr.message });
             } else {
               store.groupes.push(group);
             }
@@ -999,22 +1013,61 @@ router.post(
           resultingGroups.push(group);
 
           // Link group to semester modules (module_groupes) so students appear in rosters
+          const mgInserts: Array<{
+            id: string;
+            module_id: string;
+            groupe_id: string;
+            enseignant_id: string | null;
+          }> = [];
           for (const modId of semModuleIds) {
             const mod = ctx.maps.modules.get(modId);
             const hasMg = store.module_groupes.some(
               (mg) => mg.module_id === modId && mg.groupe_id === group!.id
             );
-            if (!hasMg && !isSupabaseActive()) {
-              store.module_groupes.push({
+            if (!hasMg) {
+              const mgRow = {
                 id: crypto.randomUUID(),
                 module_id: modId,
                 groupe_id: group.id,
                 enseignant_id: mod?.enseignant_id ?? null,
-              });
+              };
+              if (!isSupabaseActive()) {
+                store.module_groupes.push(mgRow);
+              } else {
+                mgInserts.push(mgRow);
+              }
             }
           }
+          if (isSupabaseActive() && supabaseAdmin && mgInserts.length > 0) {
+            await supabaseAdmin
+              .from('module_groupes')
+              .upsert(mgInserts, { onConflict: 'module_id,groupe_id' });
+          }
 
-          // Import students into group
+          // Import students into group (batch-safe for both Supabase and in-memory mode)
+          const existingMatricules = new Set(
+            ctx.utilisateurs
+              .map((u) => (u.matricule ?? '').trim().toUpperCase())
+              .filter(Boolean)
+          );
+          const usersToUpsert: Array<{
+            id: string;
+            email: string;
+            mot_de_passe_hash: string;
+            prenom: string;
+            nom: string;
+            role: typeof ROLES.A1_ETUDIANT;
+            matricule: string;
+            departement_id: string;
+            faculte_id: string | null;
+            actif: boolean;
+          }> = [];
+          const enrollmentsToUpsert: Array<{
+            etudiant_id: string;
+            groupe_id: string;
+            annee_universitaire: string;
+          }> = [];
+
           for (const st of grpStudents) {
             const emailSlug = `${slugifyAscii(secCode)}.${slugifyAscii(grpCode)}.${slugifyAscii(st.nom)}.${slugifyAscii(st.prenom)}.${st.num}@etu.ubma.dz`;
             let existingUser = ctx.utilisateurs.find(
@@ -1022,6 +1075,12 @@ router.post(
             );
             if (!existingUser) {
               const studentId = crypto.randomUUID();
+              let matricule = `ETU-${secCode}-${grpCode}-${String(st.num).padStart(3, '0')}`;
+              if (existingMatricules.has(matricule.toUpperCase())) {
+                matricule = `${matricule}-${studentId.slice(0, 4).toUpperCase()}`;
+              }
+              existingMatricules.add(matricule.toUpperCase());
+
               existingUser = {
                 id: studentId,
                 email: emailSlug,
@@ -1031,24 +1090,23 @@ router.post(
                 nom: st.nom,
                 nom_complet: st.nom_complet,
                 role: ROLES.A1_ETUDIANT,
-                matricule: `ETU-${secCode}-${grpCode}-${String(st.num).padStart(3, '0')}`,
+                matricule,
                 departement_id: semestre.departement_id,
                 faculte_id: dept?.faculte_id ?? null,
                 actif: true,
               };
-              if (isSupabaseActive() && supabaseAdmin) {
-                await supabaseAdmin.from('utilisateurs').insert({
+              if (isSupabaseActive()) {
+                // Note: omit generated columns (password_hash, nom_complet) for PostgreSQL compatibility
+                usersToUpsert.push({
                   id: existingUser.id,
                   email: existingUser.email,
-                  password_hash: existingUser.password_hash,
-                  mot_de_passe_hash: existingUser.mot_de_passe_hash,
-                  prenom: existingUser.prenom,
-                  nom: existingUser.nom,
-                  nom_complet: existingUser.nom_complet,
-                  role: existingUser.role,
-                  matricule: existingUser.matricule,
-                  departement_id: existingUser.departement_id,
-                  faculte_id: existingUser.faculte_id,
+                  mot_de_passe_hash: existingUser.mot_de_passe_hash ?? existingPasswordHash,
+                  prenom: existingUser.prenom ?? (st.prenom || st.nom),
+                  nom: existingUser.nom ?? st.nom,
+                  role: ROLES.A1_ETUDIANT,
+                  matricule: existingUser.matricule ?? matricule,
+                  departement_id: semestre.departement_id,
+                  faculte_id: dept?.faculte_id ?? null,
                   actif: true,
                 });
               } else {
@@ -1058,18 +1116,12 @@ router.post(
               ctx.maps.utilisateurs.set(existingUser.id, existingUser);
             }
 
-            if (isSupabaseActive() && supabaseAdmin) {
-              const { error: egErr } = await supabaseAdmin.from('etudiant_groupes').upsert(
-                {
-                  id: crypto.randomUUID(),
-                  etudiant_id: existingUser.id,
-                  groupe_id: group.id,
-                  annee_universitaire: semestre.annee_universitaire,
-                },
-                { onConflict: 'etudiant_id,groupe_id' }
-              );
-              if (!egErr) importedStudentsCount += 1;
-              else skippedDuplicatesCount += 1;
+            if (isSupabaseActive()) {
+              enrollmentsToUpsert.push({
+                etudiant_id: existingUser.id,
+                groupe_id: group.id,
+                annee_universitaire: semestre.annee_universitaire,
+              });
             } else {
               const alreadyInGroup = store.etudiant_groupes.some(
                 (eg) => eg.etudiant_id === existingUser!.id && eg.groupe_id === group!.id
@@ -1087,6 +1139,26 @@ router.post(
               }
             }
           }
+
+          if (isSupabaseActive() && supabaseAdmin) {
+            if (usersToUpsert.length > 0) {
+              const { error: uUpsertErr } = await supabaseAdmin
+                .from('utilisateurs')
+                .upsert(usersToUpsert, { onConflict: 'email' });
+              if (uUpsertErr) {
+                return res.status(500).json({ error: uUpsertErr.message });
+              }
+            }
+            if (enrollmentsToUpsert.length > 0) {
+              const { error: egErr } = await supabaseAdmin
+                .from('inscriptions_etudiants')
+                .upsert(enrollmentsToUpsert, { onConflict: 'etudiant_id,groupe_id' });
+              if (egErr) {
+                return res.status(500).json({ error: egErr.message });
+              }
+              importedStudentsCount += enrollmentsToUpsert.length;
+            }
+          }
         }
       }
 
@@ -1095,6 +1167,8 @@ router.post(
           'table:sections',
           'table:groupes',
           'table:semestre_sections',
+          'table:module_groupes',
+          'table:inscriptions_etudiants',
           'table:utilisateurs'
         );
       }

@@ -39,7 +39,11 @@ import {
 import { invalidateCache } from '../services/data-cache.service.js';
 import { checkRoomAvailability } from '../services/r13.service.js';
 import { updateRoomStatusAndHandleMaintenance } from '../services/room-status.service.js';
-import { generateConflictFreeTimetable } from '../services/timetable-generator.service.js';
+import {
+  buildGeneratorPreview,
+  generateConflictFreeTimetable,
+} from '../services/timetable-generator.service.js';
+import { getDeptParams } from '../services/wishes.service.js';
 import {
   enrichSeanceRecord,
   loadCachedOccurrences,
@@ -57,15 +61,58 @@ import {
   isEdtLocked,
 } from '../services/timetable-scope.service.js';
 import type {
+  AttributionSalle,
   AuditLog,
   EmploiDuTemps,
   Notification,
+  ParametreDepartement,
   SalleStatut,
   Seance,
   SeanceOccurrence,
+  VoeuEnseignant,
 } from '../types/domain.js';
 
 const router = Router();
+
+async function loadLivePlanningInputs(deptId: string): Promise<{
+  voeux: VoeuEnseignant[];
+  attributionsSalles: AttributionSalle[];
+  deptParams: ParametreDepartement;
+}> {
+  if (isSupabaseActive() && supabaseAdmin) {
+    try {
+      const [voeuxRes, attrRes, paramRes] = await Promise.all([
+        supabaseAdmin.from('voeux').select('*'),
+        supabaseAdmin.from('attributions_salles').select('*'),
+        supabaseAdmin
+          .from('parametres_departement')
+          .select('*')
+          .eq('departement_id', deptId)
+          .maybeSingle(),
+      ]);
+      const voeux =
+        !voeuxRes.error && Array.isArray(voeuxRes.data) && voeuxRes.data.length > 0
+          ? (voeuxRes.data as VoeuEnseignant[])
+          : store.voeux;
+      const attributionsSalles =
+        !attrRes.error && Array.isArray(attrRes.data) && attrRes.data.length > 0
+          ? (attrRes.data as AttributionSalle[])
+          : store.attributions_salles;
+      const deptParams =
+        !paramRes.error && paramRes.data
+          ? (paramRes.data as ParametreDepartement)
+          : getDeptParams(deptId);
+      return { voeux, attributionsSalles, deptParams };
+    } catch {
+      // Fallback safely to in-memory store
+    }
+  }
+  return {
+    voeux: store.voeux,
+    attributionsSalles: store.attributions_salles,
+    deptParams: getDeptParams(deptId),
+  };
+}
 
 function escapeIcsText(value: string): string {
   return value
@@ -138,7 +185,7 @@ function resolveSeanceTimes(seance: Seance): { start: string; end: string } {
 }
 
 function buildRevisionCode(baseCode: string, existingCodes: Set<string>): string {
-  const stem = baseCode.replace(/-(?:REV-?\d+|V\d+)$/i, '').trim() || 'EDT';
+  const stem = baseCode.replace(/-(?:REV-?\d+|V\d+|[A-Z0-9]{4})$/i, '').trim() || 'EDT';
   for (let ver = 2; ver <= 99; ver += 1) {
     const suffix = `-V${ver}`;
     const trimmedStem = stem.slice(0, 50 - suffix.length);
@@ -149,6 +196,28 @@ function buildRevisionCode(baseCode: string, existingCodes: Set<string>): string
   }
   const fallbackSuffix = `-${Date.now().toString(36).slice(-5).toUpperCase()}`;
   return `${stem.slice(0, 50 - fallbackSuffix.length)}${fallbackSuffix}`;
+}
+
+async function fetchLiveEdtsOrFallback(fallbackEdts: EmploiDuTemps[]): Promise<EmploiDuTemps[]> {
+  if (isSupabaseActive() && supabaseAdmin) {
+    const { data, error } = await supabaseAdmin
+      .from('emplois_du_temps')
+      .select('*')
+      .order('created_at', { ascending: false });
+    if (!error && Array.isArray(data)) {
+      return data as EmploiDuTemps[];
+    }
+  }
+  return fallbackEdts;
+}
+
+function buildUniqueEdtCode(baseCode: string, existingEdts: EmploiDuTemps[]): string {
+  const existingCodes = new Set(existingEdts.map((e) => (e.code ?? '').trim().toLowerCase()));
+  const cleanBase = baseCode.trim().slice(0, 50) || `EDT-${Date.now().toString(36).slice(-4).toUpperCase()}`;
+  if (!existingCodes.has(cleanBase.toLowerCase())) {
+    return cleanBase;
+  }
+  return buildRevisionCode(cleanBase, existingCodes);
 }
 
 /**
@@ -466,6 +535,56 @@ router.patch(
         notifiedTeachersCount: result.notifiedTeachersCount,
         notifiedStudentsCount: result.notifiedStudentsCount,
       });
+    } catch (err) {
+      return next(err);
+    }
+  }
+);
+
+/**
+ * GET /api/edt/generator-preview?semestre_id=...&module_ids=id1,id2
+ * Returns teachers' submitted wishes, per-module wish demand, scarce modules, and unsubmitted teachers before generation.
+ */
+router.get(
+  '/generator-preview',
+  authenticateJWT,
+  requireRole(ROLES.N1_CHEF_DEPT),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const semestreId =
+        typeof req.query.semestre_id === 'string' && req.query.semestre_id.trim()
+          ? req.query.semestre_id.trim()
+          : '';
+      if (!semestreId) {
+        return res.status(400).json({ error: 'Paramètre requis : semestre_id' });
+      }
+
+      const ctx = await loadTimetableContext();
+      const semestre = ctx.semestres.find((s) => s.id === semestreId);
+      if (!semestre) {
+        return res.status(404).json({ error: `Semestre '${semestreId}' introuvable` });
+      }
+      if (req.user?.departement_id && semestre.departement_id !== req.user.departement_id) {
+        return res.status(403).json({ error: 'Accès refusé : semestre d’un autre département' });
+      }
+
+      const rawModuleIds =
+        typeof req.query.module_ids === 'string' && req.query.module_ids.trim()
+          ? req.query.module_ids
+              .split(',')
+              .map((s) => s.trim())
+              .filter(Boolean)
+          : undefined;
+
+      const { voeux } = await loadLivePlanningInputs(semestre.departement_id);
+      const preview = buildGeneratorPreview({
+        ctx,
+        semestre,
+        moduleIds: rawModuleIds,
+        voeux,
+      });
+
+      return res.json(preview);
     } catch (err) {
       return next(err);
     }
@@ -963,12 +1082,13 @@ router.post(
         }
 
         const createRevision = body.create_revision === true;
+        const liveEdts = await fetchLiveEdtsOrFallback(ctx.edts);
         let targetEdt: EmploiDuTemps | null = existingEdt;
         let isNewEdt = false;
         let replacesEdtId: string | null = existingEdt?.replaces_edt_id ?? null;
 
         if (!targetEdt) {
-          const matchingDraft = ctx.edts.find(
+          const matchingDraft = liveEdts.find(
             (e) =>
               e.statut === 'BROUILLON' &&
               e.section_id === section.id &&
@@ -981,7 +1101,7 @@ router.post(
           if (matchingDraft) {
             targetEdt = matchingDraft;
           } else {
-            const matchingPublished = ctx.edts.find(
+            const matchingPublished = liveEdts.find(
               (e) =>
                 e.statut === 'PUBLIE' &&
                 e.section_id === section.id &&
@@ -1003,17 +1123,12 @@ router.post(
 
             isNewEdt = true;
             const now = new Date().toISOString();
-            const existingCodes = new Set(ctx.edts.map((e) => (e.code ?? '').toLowerCase()));
             const requestedCode =
               typeof body.code === 'string' && body.code.trim() ? body.code.trim() : '';
-            let code = requestedCode || `EDT-${semestre.code}-${section.code}`;
-            if (existingCodes.has(code.toLowerCase())) {
-              let suffix = 2;
-              while (existingCodes.has(`${code}-V${suffix}`.toLowerCase())) {
-                suffix += 1;
-              }
-              code = `${code}-V${suffix}`;
-            }
+            const code = buildUniqueEdtCode(
+              requestedCode || `EDT-${semestre.code}-${section.code}`,
+              liveEdts
+            );
 
             targetEdt = {
               id: crypto.randomUUID(),
@@ -1038,12 +1153,19 @@ router.post(
           }
         }
 
+        const liveInputs = await loadLivePlanningInputs(
+          req.user?.departement_id ?? semestre.departement_id ?? section.departement_id
+        );
+
         const generated = generateConflictFreeTimetable({
           ctx,
           semestre,
           section,
           targetEdt,
           moduleIds,
+          voeux: liveInputs.voeux,
+          attributionsSalles: liveInputs.attributionsSalles,
+          deptParams: liveInputs.deptParams,
           options: {
             allowEvening: body.allow_evening !== false,
             prioritizeWishes: body.prioritize_wishes !== false,
@@ -1054,24 +1176,46 @@ router.post(
         const now = new Date().toISOString();
         if (isSupabaseActive() && supabaseAdmin) {
           if (isNewEdt) {
-            const { error: edtErr } = await supabaseAdmin.from('emplois_du_temps').insert({
-              id: targetEdt.id,
-              code: targetEdt.code,
-              semestre_id: targetEdt.semestre_id,
-              semestre: targetEdt.semestre,
-              periode: targetEdt.periode,
-              annee_universitaire: targetEdt.annee_universitaire,
-              departement_id: targetEdt.departement_id,
-              section_id: targetEdt.section_id,
-              cree_par: targetEdt.cree_par,
-              replaces_edt_id: targetEdt.replaces_edt_id ?? null,
-              statut: 'BROUILLON',
-              date_debut: targetEdt.date_debut,
-              date_fin: targetEdt.date_fin,
-              date_publication: null,
-            });
-            if (edtErr) {
-              return res.status(500).json({ error: edtErr.message });
+            let insertedEdt = false;
+            let lastEdtErr: { code?: string; message: string } | null = null;
+            for (let attempt = 0; attempt < 4; attempt += 1) {
+              const candidateCode =
+                attempt === 0
+                  ? targetEdt.code ?? `EDT-${semestre.code}-${section.code}`
+                  : `${(targetEdt.code ?? 'EDT').slice(0, 44)}-${crypto.randomUUID().slice(0, 4).toUpperCase()}`;
+              const { error: edtErr } = await supabaseAdmin.from('emplois_du_temps').insert({
+                id: targetEdt.id,
+                code: candidateCode,
+                semestre_id: targetEdt.semestre_id,
+                semestre: targetEdt.semestre,
+                periode: targetEdt.periode,
+                annee_universitaire: targetEdt.annee_universitaire,
+                departement_id: targetEdt.departement_id,
+                section_id: targetEdt.section_id,
+                cree_par: targetEdt.cree_par,
+                replaces_edt_id: targetEdt.replaces_edt_id ?? null,
+                statut: 'BROUILLON',
+                date_debut: targetEdt.date_debut,
+                date_fin: targetEdt.date_fin,
+                date_publication: null,
+              });
+              if (!edtErr) {
+                targetEdt.code = candidateCode;
+                insertedEdt = true;
+                break;
+              }
+              lastEdtErr = edtErr;
+              if (
+                edtErr.code !== '23505' ||
+                !edtErr.message.includes('emplois_du_temps_code_key')
+              ) {
+                break;
+              }
+            }
+            if (!insertedEdt) {
+              return res.status(lastEdtErr?.code === '23505' ? 409 : 500).json({
+                error: lastEdtErr?.message ?? 'Erreur création emploi du temps',
+              });
             }
           } else {
             const { error: delErr } = await supabaseAdmin
@@ -1112,7 +1256,18 @@ router.post(
               return res.status(500).json({ error: insErr.message });
             }
           }
-          invalidateCache('table:emplois_du_temps', 'table:seances', 'table:seance_occurrences');
+          await supabaseAdmin
+            .from('semestre_sections')
+            .upsert(
+              { semestre_id: semestre.id, section_id: section.id },
+              { onConflict: 'semestre_id,section_id' }
+            );
+          invalidateCache(
+            'table:emplois_du_temps',
+            'table:seances',
+            'table:seance_occurrences',
+            'table:semestre_sections'
+          );
         } else {
           if (isNewEdt) {
             store.emplois_du_temps.push(targetEdt);
@@ -1162,6 +1317,7 @@ router.post(
           stats: generated.stats,
           unplaced: generated.unplaced,
           teacherSummaries: generated.teacherSummaries,
+          moduleSummaries: generated.moduleSummaries,
         });
       });
     } catch (err) {
@@ -1282,7 +1438,8 @@ router.post(
           (s) => getSeanceEdtId(s) === id && s.statut !== 'ANNULEE' && !s.archivee
         );
 
-        const existingDraft = ctx.edts.find(
+        const liveEdts = await fetchLiveEdtsOrFallback(ctx.edts);
+        const existingDraft = liveEdts.find(
           (e) =>
             e.statut === 'BROUILLON' &&
             (e.replaces_edt_id === id ||
@@ -1306,8 +1463,7 @@ router.post(
           });
         }
 
-        const existingCodes = new Set(ctx.edts.map((e) => (e.code ?? '').toLowerCase()));
-        const newCode = buildRevisionCode(edt.code ?? `EDT-${id.slice(0, 6)}`, existingCodes);
+        let newCode = buildUniqueEdtCode(edt.code ?? `EDT-${id.slice(0, 6)}`, liveEdts);
         const now = new Date().toISOString();
         const newEdtId = crypto.randomUUID();
 
@@ -1338,28 +1494,53 @@ router.post(
         }));
 
         if (isSupabaseActive() && supabaseAdmin) {
-          const { data: edtData, error: edtErr } = await supabaseAdmin
-            .from('emplois_du_temps')
-            .insert({
-              id: newEdtId,
-              code: newCode,
-              semestre: edt.semestre ?? 'S5',
-              periode: edt.periode ?? 'AUTOMNE',
-              annee_universitaire: edt.annee_universitaire ?? ANNEE_UNIVERSITAIRE,
-              departement_id: edt.departement_id,
-              section_id: edt.section_id,
-              cree_par: req.user?.id ?? null,
-              replaces_edt_id: id,
-              statut: 'BROUILLON',
-              date_debut: edt.date_debut ?? SEMESTER_START_DATE,
-              date_fin: edt.date_fin ?? SEMESTER_END_DATE,
-              date_publication: null,
-            })
-            .select('*')
-            .single();
+          let edtData: unknown = null;
+          let edtErr: { code?: string; message: string } | null = null;
+          for (let attempt = 0; attempt < 4; attempt += 1) {
+            const candidateCode =
+              attempt === 0
+                ? newCode
+                : `${newCode.slice(0, 44)}-${crypto.randomUUID().slice(0, 4).toUpperCase()}`;
+            const resIns = await supabaseAdmin
+              .from('emplois_du_temps')
+              .insert({
+                id: newEdtId,
+                code: candidateCode,
+                semestre_id: edt.semestre_id ?? null,
+                semestre: edt.semestre ?? 'S5',
+                periode: edt.periode ?? 'AUTOMNE',
+                annee_universitaire: edt.annee_universitaire ?? ANNEE_UNIVERSITAIRE,
+                departement_id: edt.departement_id,
+                section_id: edt.section_id,
+                cree_par: req.user?.id ?? null,
+                replaces_edt_id: id,
+                statut: 'BROUILLON',
+                date_debut: edt.date_debut ?? SEMESTER_START_DATE,
+                date_fin: edt.date_fin ?? SEMESTER_END_DATE,
+                date_publication: null,
+              })
+              .select('*')
+              .single();
+            if (!resIns.error && resIns.data) {
+              newCode = candidateCode;
+              edtData = resIns.data;
+              edtErr = null;
+              break;
+            }
+            edtErr = resIns.error;
+            if (
+              !edtErr ||
+              edtErr.code !== '23505' ||
+              !edtErr.message.includes('emplois_du_temps_code_key')
+            ) {
+              break;
+            }
+          }
 
           if (edtErr || !edtData) {
-            return res.status(500).json({ error: edtErr?.message ?? 'Erreur création brouillon' });
+            return res.status(edtErr?.code === '23505' ? 409 : 500).json({
+              error: edtErr?.message ?? 'Erreur création brouillon',
+            });
           }
 
           if (clonedSeances.length > 0) {

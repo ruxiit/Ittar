@@ -249,6 +249,25 @@ export interface M1Labels {
   generateModulesCountLabel: string;
   generateOrUploadPdfHint: string;
   generateCreateRevisionLabel: string;
+  generateViewWishesBtn: string;
+  generateHideWishesBtn: string;
+  generateTeachersWithWishesChip: string;
+  generateTeachersNoWishChip: string;
+  generateScarceModuleBadge: string;
+  generateContentionModuleBadge: string;
+  generateFallbackStat: string;
+  generateSatisfiedTeachersStat: string;
+  generatePreferredSlotsStat: string;
+  generateModuleCoverageTab: string;
+  generateWishedColLabel: string;
+  generateAssignedColLabel: string;
+  generateNoWishSubmittedLabel: string;
+  generateOutcomeLabels: Record<string, string>;
+  generateMatchLabels: Record<string, string>;
+  generateDropPdfShort: string;
+  generateWishesToggleShort: string;
+  generateEveningToggleShort: string;
+  generateRevisionToggleShort: string;
 }
 
 export const M1_LABELS: Record<Lang, M1Labels> = {
@@ -519,6 +538,38 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
     generateModulesCountLabel: 'المقاييس المبرمجة',
     generateOrUploadPdfHint: 'اختر قسماً موجوداً أو ارفع ملف PDF لاستخراجه فوراً',
     generateCreateRevisionLabel: 'إنشاء نسخة مسودة للتعديل إذا كان الجدول منشوراً',
+    generateViewWishesBtn: 'عرض رغبات الأساتذة',
+    generateHideWishesBtn: 'إخفاء رغبات الأساتذة',
+    generateTeachersWithWishesChip: 'أستاذ قدّم رغباته',
+    generateTeachersNoWishChip: 'بدون رغبات',
+    generateScarceModuleBadge: 'نقص رغبات/أساتذة',
+    generateContentionModuleBadge: 'تزاحم رغبات',
+    generateFallbackStat: 'تعيين اضطراري',
+    generateSatisfiedTeachersStat: 'أساتذة تحققت رغباتهم',
+    generatePreferredSlotsStat: 'أوقات مفضلة محترمة',
+    generateModuleCoverageTab: 'تغطية المقاييس والرغبات',
+    generateWishedColLabel: 'رغبته المقدّمة',
+    generateAssignedColLabel: 'ما أُسند له',
+    generateNoWishSubmittedLabel: 'لم يقدّم رغبات',
+    generateOutcomeLabels: {
+      WISH_HONORED: 'رغبة محققة',
+      PARTIAL_WISH: 'رغبة جزئية',
+      SCARCE_FALLBACK: 'تعيين لنقص الأساتذة',
+      NO_WISH_ASSIGNED: 'أُسند بدون رغبة',
+      IDLE_CONTENTION: 'تزاحم (0 حصة)',
+      IDLE_NO_WISH: 'بدون رغبة (0 حصة)',
+    },
+    generateMatchLabels: {
+      RANK_1: 'رغبة #1',
+      RANK_2_PLUS: 'رغبة #2/3',
+      SAME_MODULE_OTHER_TYPE: 'نفس المقياس',
+      FALLBACK_SCARCE: 'تعيين اضطراري',
+      NO_WISH: 'بدون رغبة',
+    },
+    generateDropPdfShort: 'اسحب ملف PDF هنا أو اضغط للرفع',
+    generateWishesToggleShort: 'أولوية الرغبات',
+    generateEveningToggleShort: 'حصص مسائية',
+    generateRevisionToggleShort: 'نسخة مسودة جديدة',
   },
   fr: {
     titleChef: 'Emploi du temps',
@@ -786,6 +837,38 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
     generateModulesCountLabel: 'Modules inclus',
     generateOrUploadPdfHint: 'Sélectionnez une section ou importez directement son PDF',
     generateCreateRevisionLabel: 'Créer un brouillon de révision si un EDT est déjà publié',
+    generateViewWishesBtn: 'Voir les vœux enseignants',
+    generateHideWishesBtn: 'Masquer les vœux',
+    generateTeachersWithWishesChip: 'enseignants avec vœux',
+    generateTeachersNoWishChip: 'sans vœux',
+    generateScarceModuleBadge: 'Peu demandé',
+    generateContentionModuleBadge: 'Forte demande',
+    generateFallbackStat: 'Hors vœux / secours',
+    generateSatisfiedTeachersStat: 'Vœux satisfaits (enseign.)',
+    generatePreferredSlotsStat: 'Créneaux préférés',
+    generateModuleCoverageTab: 'Couverture par module',
+    generateWishedColLabel: 'Vœux déclarés',
+    generateAssignedColLabel: 'Affecté réel',
+    generateNoWishSubmittedLabel: 'Aucun vœu saisi',
+    generateOutcomeLabels: {
+      WISH_HONORED: 'Vœu honoré',
+      PARTIAL_WISH: 'Vœu partiel',
+      SCARCE_FALLBACK: 'Nécessité service',
+      NO_WISH_ASSIGNED: 'Affecté sans vœu',
+      IDLE_CONTENTION: 'Concurrence (0h)',
+      IDLE_NO_WISH: 'Sans vœu (0h)',
+    },
+    generateMatchLabels: {
+      RANK_1: 'Choix #1',
+      RANK_2_PLUS: 'Choix #2/3',
+      SAME_MODULE_OTHER_TYPE: 'Même module',
+      FALLBACK_SCARCE: 'Nécessité',
+      NO_WISH: 'Sans vœu',
+    },
+    generateDropPdfShort: 'Glisser un PDF ici ou cliquer',
+    generateWishesToggleShort: 'Priorité aux vœux',
+    generateEveningToggleShort: 'Créneaux du soir',
+    generateRevisionToggleShort: 'Brouillon de révision',
   },
   en: {
     titleChef: 'Timetable',
@@ -1053,6 +1136,38 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
     generateModulesCountLabel: 'Active Modules',
     generateOrUploadPdfHint: 'Select an existing section or upload a PDF student roster directly',
     generateCreateRevisionLabel: 'Create a revision draft if a published timetable already exists',
+    generateViewWishesBtn: 'View Teacher Wishes',
+    generateHideWishesBtn: 'Hide Teacher Wishes',
+    generateTeachersWithWishesChip: 'teachers submitted wishes',
+    generateTeachersNoWishChip: 'no wishes submitted',
+    generateScarceModuleBadge: 'Low demand',
+    generateContentionModuleBadge: 'High demand',
+    generateFallbackStat: 'Fallback (Non-Wish)',
+    generateSatisfiedTeachersStat: 'Teachers w/ Wish Met',
+    generatePreferredSlotsStat: 'Preferred Slots Hit',
+    generateModuleCoverageTab: 'Module Coverage & Demand',
+    generateWishedColLabel: 'Submitted Wishes',
+    generateAssignedColLabel: 'Assigned',
+    generateNoWishSubmittedLabel: 'No wishes submitted',
+    generateOutcomeLabels: {
+      WISH_HONORED: 'Wish honored',
+      PARTIAL_WISH: 'Partial wish',
+      SCARCE_FALLBACK: 'Scarcity fallback',
+      NO_WISH_ASSIGNED: 'Assigned (no wish)',
+      IDLE_CONTENTION: 'Contention (0h)',
+      IDLE_NO_WISH: 'No wish (0h)',
+    },
+    generateMatchLabels: {
+      RANK_1: '1st Choice',
+      RANK_2_PLUS: 'Choice #2/3',
+      SAME_MODULE_OTHER_TYPE: 'Same module',
+      FALLBACK_SCARCE: 'Fallback',
+      NO_WISH: 'No wish',
+    },
+    generateDropPdfShort: 'Drop student PDF here or tap',
+    generateWishesToggleShort: 'Prioritize wishes',
+    generateEveningToggleShort: 'Evening fallback',
+    generateRevisionToggleShort: 'Revision draft',
   },
 };
 

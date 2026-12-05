@@ -2000,6 +2000,27 @@ describe('Batch 1 Academic Structuring, Teacher Ranks, Week Edits & Rattrapage R
       rM05.statut_r13 = 'MAINTENANCE';
     }
 
+    // Check pre-generation wishes & scarcity preview
+    const previewRes = await api(`/api/edt/generator-preview?semestre_id=${SEM_IA_S1_ID}`, {
+      token: n1Token,
+    });
+    assert.equal(previewRes.status, 200);
+    const previewSummary = previewRes.data.summary as {
+      totalDeptTeachers: number;
+      submittedWishCount: number;
+    };
+    const previewModules = previewRes.data.modules as Array<{ module_code: string; anyWishCount: number }>;
+    const previewTeachers = previewRes.data.teachers as Array<{
+      enseignant_id: string;
+      submittedWish: boolean;
+      wishes: unknown[];
+    }>;
+    assert.ok(previewSummary.totalDeptTeachers >= 20);
+    assert.ok(previewSummary.submittedWishCount >= 15);
+    assert.equal(previewModules.length, 6);
+    assert.ok(previewTeachers.some((t) => t.submittedWish && t.wishes.length >= 3));
+    assert.ok(previewTeachers.some((t) => !t.submittedWish));
+
     const genRes = await api('/api/edt/generate', {
       method: 'POST',
       token: n1Token,
@@ -2031,8 +2052,25 @@ describe('Batch 1 Academic Structuring, Teacher Ranks, Week Edits & Rattrapage R
       totalPlaced: number;
       conflictsCount: number;
       wishesMatchedCount: number;
+      rank1Matches: number;
+      rank2PlusMatches: number;
+      sameModuleMatches: number;
+      fallbackAssignedCount: number;
       modulesCovered: number;
+      wishingTeachersCount: number;
+      wishingTeachersSatisfiedCount: number;
     };
+    const teacherSummaries = genRes.data.teacherSummaries as Array<{
+      enseignant_id: string;
+      submittedWish: boolean;
+      assignedSessions: number;
+      outcome: string;
+    }>;
+    const moduleSummaries = genRes.data.moduleSummaries as Array<{
+      module_code: string;
+      placedSessions: number;
+      requestedSessions: number;
+    }>;
 
     assert.equal(edt.statut, 'BROUILLON');
     assert.equal(edt.est_verrouille, false);
@@ -2040,6 +2078,18 @@ describe('Batch 1 Academic Structuring, Teacher Ranks, Week Edits & Rattrapage R
     assert.equal(stats.conflictsCount, 0);
     assert.ok(stats.totalPlaced > 0, 'Should place generated seances');
     assert.ok(stats.wishesMatchedCount > 0, 'Should honor teacher wishes');
+    assert.equal(stats.wishesMatchedCount, stats.rank1Matches + stats.rank2PlusMatches);
+    assert.equal(
+      stats.rank1Matches +
+        stats.rank2PlusMatches +
+        stats.sameModuleMatches +
+        stats.fallbackAssignedCount,
+      stats.totalPlaced,
+      'Reconciled match breakdown must equal totalPlaced'
+    );
+    assert.ok(stats.wishingTeachersSatisfiedCount > 0);
+    assert.equal(moduleSummaries.length, 6);
+    assert.ok(teacherSummaries.some((t) => t.submittedWish && t.assignedSessions > 0));
     assert.ok(stats.modulesCovered >= 5, 'Should schedule S1-IA modules');
 
     // Verify all hard invariants on every placed seance

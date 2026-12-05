@@ -418,6 +418,67 @@ export interface ImportedPdfRosterResponse {
   skippedDuplicatesCount: number;
 }
 
+export type WishMatchKind =
+  | 'RANK_1'
+  | 'RANK_2_PLUS'
+  | 'SAME_MODULE_OTHER_TYPE'
+  | 'FALLBACK_SCARCE'
+  | 'NO_WISH';
+
+export type TeacherAssignmentOutcome =
+  | 'WISH_HONORED'
+  | 'PARTIAL_WISH'
+  | 'SCARCE_FALLBACK'
+  | 'NO_WISH_ASSIGNED'
+  | 'IDLE_CONTENTION'
+  | 'IDLE_NO_WISH';
+
+export interface GeneratorPreviewResponse {
+  semestre_id: string;
+  summary: {
+    totalDeptTeachers: number;
+    submittedWishCount: number;
+    notSubmittedCount: number;
+    scarceModulesCount: number;
+    contentionModulesCount: number;
+  };
+  modules: Array<{
+    module_id: string;
+    module_code: string;
+    module_nom: string;
+    has_cm: boolean;
+    has_td: boolean;
+    has_tp: boolean;
+    qualifiedTeachersCount: number;
+    rank1WishesCount: number;
+    anyWishCount: number;
+    wishingTeachers: Array<{
+      enseignant_id: string;
+      nom_complet: string;
+      rang: number;
+      type: 'CM' | 'TD' | 'TP';
+    }>;
+    status: 'SCARCE_NO_WISH' | 'CONTENTION_HIGH' | 'COVERED';
+  }>;
+  teachers: Array<{
+    enseignant_id: string;
+    nom_complet: string;
+    grade: string;
+    statut_enseignant: string;
+    specialite: string | null;
+    submittedWish: boolean;
+    wishes: Array<{
+      rang: number;
+      module_id: string;
+      module_code: string;
+      type: 'CM' | 'TD' | 'TP';
+      inTargetSemester: boolean;
+    }>;
+    preferredSlots: string[];
+    unavailableSlots: string[];
+  }>;
+}
+
 export interface GenerateTimetableResponse {
   edt: EdtItem;
   seances: SeanceItem[];
@@ -427,11 +488,17 @@ export interface GenerateTimetableResponse {
     unplacedCount: number;
     wishesMatchedCount: number;
     rank1Matches: number;
+    rank2PlusMatches: number;
+    sameModuleMatches: number;
+    fallbackAssignedCount: number;
     preferredSlotsMatched: number;
+    unavailableViolationsCount: number;
     daytimeSessionsCount: number;
     conflictsCount: number;
     modulesCovered: number;
     weeksCount: number;
+    wishingTeachersCount: number;
+    wishingTeachersSatisfiedCount: number;
   };
   unplaced: Array<{
     module_id: string;
@@ -445,9 +512,37 @@ export interface GenerateTimetableResponse {
     enseignant_id: string;
     nom_complet: string;
     grade: string;
+    statut_enseignant: string;
+    submittedWish: boolean;
+    submittedWishesSummary: string[];
     assignedSessions: number;
     weeklyHours: number;
     referenceHours: number;
     wishesHonored: number;
+    sameModuleSessions: number;
+    fallbackSessions: number;
+    assignedSummary: string[];
+    outcome: TeacherAssignmentOutcome;
+  }>;
+  moduleSummaries: Array<{
+    module_id: string;
+    module_code: string;
+    module_nom: string;
+    qualifiedTeachersCount: number;
+    rank1WishesCount: number;
+    totalWishesCount: number;
+    requestedSessions: number;
+    placedSessions: number;
+    wishMatchedSessions: number;
+    fallbackSessions: number;
+    status: 'SCARCE_NO_WISH' | 'CONTENTION_HIGH' | 'COVERED';
+    assignments: Array<{
+      enseignant_id: string;
+      nom_complet: string;
+      type: 'CM' | 'TD' | 'TP';
+      count: number;
+      matchKind: WishMatchKind;
+      wishRank: number | null;
+    }>;
   }>;
 }
