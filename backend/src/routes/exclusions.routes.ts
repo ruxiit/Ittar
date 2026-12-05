@@ -456,8 +456,13 @@ exclusionsRouter.post(
         },
       });
 
-      const doyens = store.utilisateurs.filter((u) => u.role === ROLES.N2_DOYEN);
-      for (const doyen of doyens) {
+      const allUsers = await loadUsers();
+      const deanRecipients = allUsers.filter(
+        (u) =>
+          u.role === ROLES.N2_DOYEN ||
+          (u.role === ROLES.R2_ADJOINT && hasAnyActiveDelegation(u.id, ['CONFIRM_EXCLUSIONS']))
+      );
+      for (const doyen of deanRecipients) {
         await createNotification({
           destinataire_id: doyen.id,
           titre: `Dossier d'exclusion transmis par le Chef Dépt — ${student.nom_complet} (${mod.code})`,
@@ -628,8 +633,13 @@ exclusionsRouter.patch(
           metadata: { decision_id: decision.id, statut: decision.statut },
         });
 
-        const doyens = store.utilisateurs.filter((u) => u.role === ROLES.N2_DOYEN);
-        for (const doyen of doyens) {
+        const allUsers = await loadUsers();
+        const deanRecipients = allUsers.filter(
+          (u) =>
+            u.role === ROLES.N2_DOYEN ||
+            (u.role === ROLES.R2_ADJOINT && hasAnyActiveDelegation(u.id, ['CONFIRM_EXCLUSIONS']))
+        );
+        for (const doyen of deanRecipients) {
           await createNotification({
             destinataire_id: doyen.id,
             titre: `Dossier d'exclusion transmis au Doyen — ${studentName} (${moduleCode})`,

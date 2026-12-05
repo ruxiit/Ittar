@@ -37,6 +37,7 @@ import { ProgresReadOnlyPanel } from '@/components/portal/ProgresReadOnlyPanel';
 import { W3ExclusionsAuditPanel } from '@/components/portal/W3ExclusionsAuditPanel';
 import { M0WishesPanel } from '@/components/portal/M0WishesPanel';
 import { M6DashboardsGovernancePanel } from '@/components/portal/M6DashboardsGovernancePanel';
+import { RoomsAllocationPanel } from '@/components/portal/RoomsAllocationPanel';
 import {
   M5SupervisionPanel,
   M6CvOrcidPanel,
@@ -467,6 +468,15 @@ function PortalWorkspace() {
             {activeTab === 'dashboards' && (
               <M6DashboardsGovernancePanel
                 userRole={authUser.role}
+                delegatedPermissions={authUser.delegated_permissions}
+                onDataChanged={handleDataChanged}
+              />
+            )}
+
+            {activeTab === 'rooms' && (
+              <RoomsAllocationPanel
+                userRole={authUser.role}
+                userDepartementId={authUser.departement_id}
                 delegatedPermissions={authUser.delegated_permissions}
                 onDataChanged={handleDataChanged}
               />

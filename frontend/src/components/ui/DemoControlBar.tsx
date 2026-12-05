@@ -186,6 +186,28 @@ export function DemoControlBar({
   const [switchingPreset, setSwitchingPreset] = useState<DemoPreset | null>(null);
   const [chaosPending, setChaosPending] = useState(false);
   const [apiMode, setApiMode] = useState<'live' | 'local'>('live');
+  const [isVisible, setIsVisible] = useState(false);
+
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      if (
+        event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.shiftKey &&
+        !event.repeat &&
+        (event.code === 'KeyX' || event.key.toLowerCase() === 'x')
+      ) {
+        event.preventDefault();
+        setIsVisible((prev) => !prev);
+      }
+    }
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -251,6 +273,10 @@ export function DemoControlBar({
     }
   }
 
+  if (!isVisible) {
+    return null;
+  }
+
   return (
     <aside
       aria-label={t.portal.demoBar.roleLabel}
@@ -268,7 +294,11 @@ export function DemoControlBar({
               {PRESETS.map((preset) => {
                 const active = activePreset === preset;
                 const isLoading = switchingPreset === preset;
-                return (
+                if (!isVisible) {
+    return null;
+  }
+
+  return (
                   <button
                     key={preset}
                     type="button"
@@ -371,24 +401,32 @@ export function DemoControlBar({
               </button>
             </div>
 
-            <span
-              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-mono text-[10px] font-medium ${
-                apiMode === 'live'
-                  ? 'bg-[#EAF6EE] text-[#00752E]'
-                  : 'bg-[#F5F5F7] text-[#6E6E73]'
-              }`}
-            >
-              {apiMode === 'live' ? (
-                <Wifi className="h-3 w-3" />
-              ) : (
-                <WifiOff className="h-3 w-3" />
-              )}
-              <span>
-                {apiMode === 'live'
-                  ? t.portal.demoBar.apiLive
-                  : t.portal.demoBar.apiLocalFallback}
+            <div className="flex items-center gap-1.5">
+              <span
+                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-mono text-[10px] font-medium ${
+                  apiMode === 'live'
+                    ? 'bg-[#EAF6EE] text-[#00752E]'
+                    : 'bg-[#F5F5F7] text-[#6E6E73]'
+                }`}
+              >
+                {apiMode === 'live' ? (
+                  <Wifi className="h-3 w-3" />
+                ) : (
+                  <WifiOff className="h-3 w-3" />
+                )}
+                <span>
+                  {apiMode === 'live'
+                    ? t.portal.demoBar.apiLive
+                    : t.portal.demoBar.apiLocalFallback}
+                </span>
               </span>
-            </span>
+              <kbd
+                dir="ltr"
+                className="hidden items-center rounded border border-[#E5E5EA] bg-[#F5F5F7] px-1.5 py-0.5 font-mono text-[10px] text-[#6E6E73] sm:inline-flex"
+              >
+                Alt+X
+              </kbd>
+            </div>
           </div>
         </div>
       </div>

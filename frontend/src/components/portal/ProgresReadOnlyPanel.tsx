@@ -2,22 +2,35 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { AnimatePresence, motion, type PanInfo } from 'framer-motion';
 import {
-  AlertTriangle,
+  AlertCircle,
   Award,
   BookOpen,
+  Calendar,
   CalendarX2,
+  CheckCircle2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
   ExternalLink,
+  FileText,
   GraduationCap,
   Lock,
+  MoveHorizontal,
+  PenTool,
   RefreshCw,
+  Scale,
   ShieldAlert,
-  ShieldCheck,
+  TrendingUp,
+  User,
+  WifiOff,
 } from 'lucide-react';
 import { useLanguage } from '@/i18n/LanguageProvider';
 import type { Lang } from '@/i18n/dictionaries';
 import { ApiError, apiRequest } from '@/lib/api';
-import { StatusBadge } from '@/components/ui/StatusBadge';
+import { MiniRing } from '@/components/portal/m6/ApplePrimitives';
 
 export interface ProgresReadOnlyPanelProps {
   userId?: string;
@@ -105,6 +118,12 @@ type NormalizedRole =
   | 'N2_DOYEN'
   | 'N3_RECTORAT';
 
+type ActiveView = 'grades' | 'absences';
+type GradeFilter = 'all' | 'passed' | 'alert';
+
+const SWIPE_DISTANCE = 36;
+const SWIPE_VELOCITY = 240;
+
 function normalizeRole(raw?: string | null): NormalizedRole {
   const val = (raw || '').trim().toUpperCase();
   if (val === 'N1' || val === 'N1_CHEF_DEPT') return 'N1_CHEF_DEPT';
@@ -130,205 +149,117 @@ function readStoredUser(): { id?: string; role?: string } {
 const COPY: Record<
   Lang,
   {
-    eyebrow: string;
-    heading: string;
-    subheading: string;
-    lockBadge: string;
-    degradedBadge: string;
-    readOnlyBanner: string;
-    studentSelectLabel: string;
-    refresh: string;
+    tabGrades: string;
+    tabAbsences: string;
+    average: string;
+    credits: string;
+    absences: string;
+    cc: string;
+    exam: string;
+    coeff: string;
+    session: string;
+    excluded: string;
+    passed: string;
+    retake: string;
+    all: string;
+    swipeHint: string;
     degradedTitle: string;
-    degradedDesc: string;
-    retryBtn: string;
+    retry: string;
     errorGeneric: string;
-    loading: string;
     noStudent: string;
-    studentLabel: string;
-    matriculeLabel: string;
-    averageLabel: string;
-    creditsLabel: string;
-    academicYearLabel: string;
-    absencesKpiLabel: string;
-    exclusionsKpiSuffix: string;
-    confirmedSyncSuffix: string;
-    colModule: string;
-    colCoeff: string;
-    colCredits: string;
-    colCc: string;
-    colExam: string;
-    colAvg: string;
-    colAbsences: string;
-    colAcquired: string;
-    colSession: string;
-    footerNote: string;
-    passedLabel: string;
-    retakeLabel: string;
-    excludedLabel: string;
-    absencesSectionTitle: string;
-    absencesSectionDesc: string;
     absencesEmpty: string;
-    syncConfirmedLabel: string;
-    syncPendingLabel: string;
-    justifPendingLabel: string;
-    unjustifiedLabel: string;
-    exclusionBannerTitle: string;
-    verifyCodeLabel: string;
-    absenceRateLabel: string;
+    syncConfirmed: string;
+    syncPending: string;
+    justifPending: string;
+    unjustified: string;
+    exclusionTag: string;
+    refreshAria: string;
+    readOnlyTitle: string;
   }
 > = {
   ar: {
-    eyebrow: 'PROGRES · للقراءة فقط',
-    heading: 'كشف النقاط الرسمي (PROGRES — قراءة فقط)',
-    subheading:
-      'استعلام مباشر من بوابة PROGRES الوطنية دون أي صلاحية للتعديل أو الحفظ داخل منصة إطار.',
-    lockBadge: 'PROGRES · Read-Only',
-    degradedBadge: 'وضع متدهور · 503',
-    readOnlyBanner:
-      'واجهة مقفلة للقراءة فقط (editable: false) — تبقى كل تعديلات النقاط حصرية داخل نظام PROGRES، وتصل الغيابات المؤكدة والإقصاءات تلقائياً.',
-    studentSelectLabel: 'اختر طالباً لمعاينة كشف نقاطه (قراءة فقط)',
-    refresh: 'تحديث',
-    degradedTitle: 'نظام PROGRES غير متاح مؤقتاً (503 Mode Dégradé)',
-    degradedDesc:
-      'تعذّر جلب كشف النقاط اللحظي من خادم PROGRES. تبقى عمليات الحضور والقرارات المحلية شغّالة بأمان.',
-    retryBtn: 'إعادة المحاولة',
-    errorGeneric: 'تعذّر تحميل بيانات PROGRES. تحقق من الاتصال.',
-    loading: 'جاري جلب كشف النقاط المقفل من PROGRES...',
-    noStudent: 'لا يوجد معرف طالب محدد للعرض.',
-    studentLabel: 'الطالب',
-    matriculeLabel: 'رقم التسجيل',
-    averageLabel: 'معدل السداسي',
-    creditsLabel: 'الأرصدة المكتسبة',
-    academicYearLabel: 'السنة · السداسي',
-    absencesKpiLabel: 'الغيابات غير المبررة',
-    exclusionsKpiSuffix: 'إقصاء مؤكّد',
-    confirmedSyncSuffix: 'مؤكّد في PROGRES',
-    colModule: 'المقياس',
-    colCoeff: 'المعامل',
-    colCredits: 'الأرصدة',
-    colCc: 'المراقبة',
-    colExam: 'الامتحان',
-    colAvg: 'المعدل',
-    colAbsences: 'الغيابات',
-    colAcquired: 'المكتسب / الحالة',
-    colSession: 'الدورة',
-    footerNote: 'المصدر: PROGRES_READ_ONLY · تعديل النقاط معطّل كلياً',
-    passedLabel: 'مكتسب',
-    retakeLabel: 'استدراك',
-    excludedLabel: 'مقصى (EXCLU)',
-    absencesSectionTitle: 'الغيابات والإقصاءات المزامنة تلقائياً مع PROGRES',
-    absencesSectionDesc:
-      'كل غياب يُسجَّل أو يتأكد برفض المبرر أو إقصاء العميد يظهر هنا تلقائياً ضمن سجل الطالب.',
-    absencesEmpty: 'لا توجد غيابات غير مبررة أو قرارات إقصاء مؤكدة في السداسي الحالي.',
-    syncConfirmedLabel: 'مؤكّد في PROGRES',
-    syncPendingLabel: 'بانتظار المزامنة',
-    justifPendingLabel: 'مبرر قيد المراجعة',
-    unjustifiedLabel: 'غياب غير مبرر',
-    exclusionBannerTitle: 'قرار إقصاء بيداغوجي مؤكّد',
-    verifyCodeLabel: 'رمز التحقق',
-    absenceRateLabel: 'نسبة الغياب',
+    tabGrades: 'النقاط',
+    tabAbsences: 'الغيابات',
+    average: 'المعدل',
+    credits: 'الأرصدة',
+    absences: 'الغيابات',
+    cc: 'المراقبة',
+    exam: 'الامتحان',
+    coeff: 'المعامل',
+    session: 'الدورة',
+    excluded: 'مقصى',
+    passed: 'مكتسب',
+    retake: 'استدراك',
+    all: 'الكل',
+    swipeHint: 'اسحب للتبديل',
+    degradedTitle: 'PROGRES غير متصل',
+    retry: 'إعادة',
+    errorGeneric: 'تعذّر تحميل النقاط',
+    noStudent: 'لا يوجد طالب محدد',
+    absencesEmpty: 'لا توجد غيابات مسجلة',
+    syncConfirmed: 'مؤكّد',
+    syncPending: 'قيد المزامنة',
+    justifPending: 'قيد المراجعة',
+    unjustified: 'غير مبرر',
+    exclusionTag: 'إقصاء',
+    refreshAria: 'تحديث',
+    readOnlyTitle: 'PROGRES · للقراءة فقط',
   },
   fr: {
-    eyebrow: 'PROGRES · LECTURE SEULE',
-    heading: 'Relevé Académique PROGRES (Strictement Lecture Seule)',
-    subheading:
-      'Consultation certifiée depuis l’API PROGRES — aucune saisie, modification ou écriture de notes n’est autorisée dans Ittar.',
-    lockBadge: 'PROGRES · Read-Only',
-    degradedBadge: 'Mode Dégradé · 503',
-    readOnlyBanner:
-      'Consultation strictement verrouillée (editable: false) — les notes restent exclusives à PROGRES et les absences confirmées y remontent automatiquement.',
-    studentSelectLabel: 'Sélectionner un étudiant à consulter (lecture seule)',
-    refresh: 'Actualiser',
-    degradedTitle: 'Service PROGRES hors ligne (503 Mode Dégradé)',
-    degradedDesc:
-      'Le serveur PROGRES est temporairement indisponible. Les présences et workflows locaux Ittar restent opérationnels.',
-    retryBtn: 'Réessayer',
-    errorGeneric: 'Impossible de charger les notes PROGRES.',
-    loading: 'Chargement du relevé PROGRES en lecture seule...',
-    noStudent: 'Aucun étudiant sélectionné.',
-    studentLabel: 'Étudiant',
-    matriculeLabel: 'Matricule',
-    averageLabel: 'Moyenne Semestre',
-    creditsLabel: 'Crédits Acquis',
-    academicYearLabel: 'Année · Semestre',
-    absencesKpiLabel: 'Absences non justifiées',
-    exclusionsKpiSuffix: 'exclusion(s)',
-    confirmedSyncSuffix: 'confirmée(s) PROGRES',
-    colModule: 'Module',
-    colCoeff: 'Coef',
-    colCredits: 'Crédits',
-    colCc: 'CC',
-    colExam: 'Examen',
-    colAvg: 'Moyenne',
-    colAbsences: 'Absences',
-    colAcquired: 'Acquis / Statut',
-    colSession: 'Session',
-    footerNote: 'Source : PROGRES_READ_ONLY · Aucune édition possible',
-    passedLabel: 'Acquis',
-    retakeLabel: 'Ajourné',
-    excludedLabel: 'EXCLU',
-    absencesSectionTitle: 'Absences et Exclusions Synchronisées vers PROGRES',
-    absencesSectionDesc:
-      'Toute absence enregistrée, confirmée après refus de justificatif ou exclusion validée par le Doyen apparaît automatiquement ici.',
-    absencesEmpty: 'Aucune absence non justifiée ni exclusion confirmée pour ce semestre.',
-    syncConfirmedLabel: 'Confirmée PROGRES',
-    syncPendingLabel: 'Synchro en attente',
-    justifPendingLabel: 'Justificatif en attente',
-    unjustifiedLabel: 'Non justifiée',
-    exclusionBannerTitle: 'Décision officielle d’exclusion confirmée',
-    verifyCodeLabel: 'Code vérification',
-    absenceRateLabel: 'Taux d’absence',
+    tabGrades: 'Notes',
+    tabAbsences: 'Absences',
+    average: 'Moyenne',
+    credits: 'Crédits',
+    absences: 'Absences',
+    cc: 'CC',
+    exam: 'Examen',
+    coeff: 'Coef',
+    session: 'Session',
+    excluded: 'Exclu',
+    passed: 'Acquis',
+    retake: 'Ajourné',
+    all: 'Tout',
+    swipeHint: 'Glisser',
+    degradedTitle: 'PROGRES hors ligne',
+    retry: 'Réessayer',
+    errorGeneric: 'Chargement impossible',
+    noStudent: 'Aucun étudiant',
+    absencesEmpty: 'Aucune absence',
+    syncConfirmed: 'Confirmée',
+    syncPending: 'En attente',
+    justifPending: 'Justificatif',
+    unjustified: 'Non justifiée',
+    exclusionTag: 'Exclusion',
+    refreshAria: 'Actualiser',
+    readOnlyTitle: 'PROGRES · Lecture seule',
   },
   en: {
-    eyebrow: 'PROGRES · READ-ONLY',
-    heading: 'PROGRES Official Transcript (Strictly Read-Only)',
-    subheading:
-      'Live read-only inspection from PROGRES — no grade editing, forms, or write operations exist in Ittar.',
-    lockBadge: 'PROGRES · Read-Only',
-    degradedBadge: 'Degraded Mode · 503',
-    readOnlyBanner:
-      'Strictly locked Read-Only view (editable: false) — grade mutations remain exclusive to PROGRES while confirmed absences sync automatically.',
-    studentSelectLabel: 'Select a student to inspect (read-only)',
-    refresh: 'Refresh',
-    degradedTitle: 'PROGRES Service Offline (503 Degraded Mode)',
-    degradedDesc:
-      'PROGRES grades endpoint returned 503 Service Unavailable. Local Ittar attendance and workflows continue safely.',
-    retryBtn: 'Retry',
-    errorGeneric: 'Unable to load PROGRES transcript.',
-    loading: 'Loading read-only PROGRES transcript...',
-    noStudent: 'No student selected.',
-    studentLabel: 'Student',
-    matriculeLabel: 'Matricule',
-    averageLabel: 'Semester Average',
-    creditsLabel: 'Credits Earned',
-    academicYearLabel: 'Year · Semester',
-    absencesKpiLabel: 'Unjustified Absences',
-    exclusionsKpiSuffix: 'exclusion(s)',
-    confirmedSyncSuffix: 'confirmed in PROGRES',
-    colModule: 'Module',
-    colCoeff: 'Coef',
-    colCredits: 'Credits',
-    colCc: 'CC',
-    colExam: 'Exam',
-    colAvg: 'Average',
-    colAbsences: 'Absences',
-    colAcquired: 'Earned / Status',
-    colSession: 'Session',
-    footerNote: 'Source: PROGRES_READ_ONLY · Strictly Read-Only',
-    passedLabel: 'Passed',
-    retakeLabel: 'Retake',
-    excludedLabel: 'EXCLUDED',
-    absencesSectionTitle: 'Absences & Exclusions Automatically Synced to PROGRES',
-    absencesSectionDesc:
-      'Recorded absences, rejected-justification confirmations, and Dean-confirmed exclusions appear here automatically.',
-    absencesEmpty: 'No unjustified absences or confirmed exclusions recorded this semester.',
-    syncConfirmedLabel: 'Confirmed in PROGRES',
-    syncPendingLabel: 'Sync pending',
-    justifPendingLabel: 'Justification pending',
-    unjustifiedLabel: 'Unjustified',
-    exclusionBannerTitle: 'Confirmed Pedagogical Exclusion',
-    verifyCodeLabel: 'Verification code',
-    absenceRateLabel: 'Absence rate',
+    tabGrades: 'Grades',
+    tabAbsences: 'Absences',
+    average: 'Average',
+    credits: 'Credits',
+    absences: 'Absences',
+    cc: 'CC',
+    exam: 'Exam',
+    coeff: 'Coef',
+    session: 'Session',
+    excluded: 'Excluded',
+    passed: 'Passed',
+    retake: 'Retake',
+    all: 'All',
+    swipeHint: 'Swipe',
+    degradedTitle: 'PROGRES offline',
+    retry: 'Retry',
+    errorGeneric: 'Unable to load',
+    noStudent: 'No student selected',
+    absencesEmpty: 'No absences recorded',
+    syncConfirmed: 'Confirmed',
+    syncPending: 'Pending',
+    justifPending: 'In review',
+    unjustified: 'Unjustified',
+    exclusionTag: 'Excluded',
+    refreshAria: 'Refresh',
+    readOnlyTitle: 'PROGRES · Read-only',
   },
 };
 
@@ -340,6 +271,7 @@ export function ProgresReadOnlyPanel({
 }: ProgresReadOnlyPanelProps) {
   const { lang } = useLanguage();
   const c = COPY[lang];
+  const isRtl = lang === 'ar';
 
   const stored = useMemo(() => readStoredUser(), []);
   const effectiveUserId = userId || stored.id || '';
@@ -353,9 +285,13 @@ export function ProgresReadOnlyPanel({
   const [degradedMode, setDegradedMode] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const [activeView, setActiveView] = useState<ActiveView>('grades');
+  const [viewDirection, setViewDirection] = useState(1);
+  const [expandedCode, setExpandedCode] = useState<string | null>(null);
+  const [gradeFilter, setGradeFilter] = useState<GradeFilter>('all');
+
   const targetStudentId = isStudent ? effectiveUserId : selectedStudentId;
 
-  // Load student directory for non-student roles via GET /edt/meta
   useEffect(() => {
     if (isStudent) return;
     let active = true;
@@ -383,32 +319,35 @@ export function ProgresReadOnlyPanel({
     };
   }, [isStudent]);
 
-  const fetchGrades = useCallback(async (studentIdToFetch: string) => {
-    if (!studentIdToFetch) {
-      setLoading(false);
-      return;
-    }
-
-    try {
-      const data = await apiRequest<ProgresReportResponse>(
-        `/mocks/progres/grades/${encodeURIComponent(studentIdToFetch)}`
-      );
-      setReport(data);
-      setDegradedMode(false);
-      setErrorMsg(null);
-    } catch (err) {
-      if (err instanceof ApiError && (err.status === 503 || err.modeDegrade)) {
-        setDegradedMode(true);
-        setReport(null);
-        setErrorMsg(null);
-      } else {
-        setDegradedMode(false);
-        setErrorMsg(err instanceof ApiError ? err.message : c.errorGeneric);
+  const fetchGrades = useCallback(
+    async (studentIdToFetch: string) => {
+      if (!studentIdToFetch) {
+        setLoading(false);
+        return;
       }
-    } finally {
-      setLoading(false);
-    }
-  }, [c.errorGeneric]);
+
+      try {
+        const data = await apiRequest<ProgresReportResponse>(
+          `/mocks/progres/grades/${encodeURIComponent(studentIdToFetch)}`
+        );
+        setReport(data);
+        setDegradedMode(false);
+        setErrorMsg(null);
+      } catch (err) {
+        if (err instanceof ApiError && (err.status === 503 || err.modeDegrade)) {
+          setDegradedMode(true);
+          setReport(null);
+          setErrorMsg(null);
+        } else {
+          setDegradedMode(false);
+          setErrorMsg(err instanceof ApiError ? err.message : c.errorGeneric);
+        }
+      } finally {
+        setLoading(false);
+      }
+    },
+    [c.errorGeneric]
+  );
 
   useEffect(() => {
     let active = true;
@@ -441,108 +380,250 @@ export function ProgresReadOnlyPanel({
   }, [fetchGrades, targetStudentId]);
 
   const showDegraded = degradedMode || progresOffline;
+  const grades = useMemo(() => report?.grades ?? [], [report]);
   const totalAbsences = report?.absences_non_justifiees_total ?? 0;
-  const confirmedAbsencesCount = report?.confirmed_absences_count ?? 0;
   const exclusionsCount = report?.exclusions_count ?? 0;
   const absenceRecords = report?.absence_records ?? [];
-  const excludedModules = (report?.grades ?? []).filter(
-    (g) => g.statut_module === 'EXCLU' && g.exclusion
-  );
+  const excludedModules = grades.filter((g) => g.statut_module === 'EXCLU' && g.exclusion);
+  const absencesBadgeCount = Math.max(totalAbsences, absenceRecords.length, excludedModules.length);
+
+  // Auto-expand single module for effortless instant reading
+  const effectiveExpandedCode =
+    expandedCode !== null
+      ? expandedCode
+      : grades.length === 1
+        ? grades[0].module_code
+        : null;
+
+  const passedCount = grades.filter((g) => g.statut_module !== 'EXCLU' && g.moyenne_module >= 10).length;
+  const alertCount = grades.length - passedCount;
+  const hasMixedStatuses = passedCount > 0 && alertCount > 0;
+
+  const filteredGrades = useMemo(() => {
+    if (gradeFilter === 'all' || !hasMixedStatuses) return grades;
+    return grades.filter((g) => {
+      const isPass = g.statut_module !== 'EXCLU' && g.moyenne_module >= 10;
+      return gradeFilter === 'passed' ? isPass : !isPass;
+    });
+  }, [grades, gradeFilter, hasMixedStatuses]);
+
+  function switchView(next: ActiveView, dirOverride?: number) {
+    if (next === activeView) return;
+    setViewDirection(dirOverride ?? (next === 'absences' ? 1 : -1));
+    setActiveView(next);
+  }
+
+  function handleViewSwipe(_: MouseEvent | TouchEvent | PointerEvent, info: PanInfo) {
+    const triggered =
+      Math.abs(info.offset.x) > SWIPE_DISTANCE || Math.abs(info.velocity.x) > SWIPE_VELOCITY;
+    if (!triggered) return;
+    const next: ActiveView = activeView === 'grades' ? 'absences' : 'grades';
+    const visualDir = info.offset.x < 0 ? 1 : -1;
+    switchView(next, visualDir);
+  }
+
+  function stepStudent(delta: number) {
+    if (students.length < 2) return;
+    const idx = students.findIndex((s) => s.id === selectedStudentId);
+    const nextIdx = (Math.max(0, idx) + delta + students.length) % students.length;
+    setLoading(true);
+    setExpandedCode(null);
+    setSelectedStudentId(students[nextIdx].id);
+  }
+
+  function handleStudentSwipe(_: MouseEvent | TouchEvent | PointerEvent, info: PanInfo) {
+    if (students.length < 2) return;
+    const triggered =
+      Math.abs(info.offset.x) > SWIPE_DISTANCE || Math.abs(info.velocity.x) > SWIPE_VELOCITY;
+    if (!triggered) return;
+    const step = info.offset.x < 0 ? (isRtl ? -1 : 1) : isRtl ? 1 : -1;
+    stepStudent(step);
+  }
+
+  const avgValue = report?.moyenne_semestre ?? 0;
+  const avgColor = avgValue >= 10 ? '#00752E' : '#DC220B';
+  const hasAbsenceAlert = exclusionsCount > 0 || absencesBadgeCount > 0;
 
   return (
-    <section className="rounded-3xl border border-[#E5E5EA] bg-white p-4 sm:p-6">
-      {/* Header */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div className="min-w-0">
-          <div className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold text-[#00752E]">
-            <Lock className="h-4 w-4 shrink-0" />
-            <span>{c.eyebrow}</span>
-          </div>
-          <h2 className="mt-1 text-lg font-bold text-[#1D1D1F] sm:text-xl">{c.heading}</h2>
-          <p className="mt-0.5 text-xs leading-relaxed text-[#6E6E73] sm:text-sm">
-            {c.subheading}
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <StatusBadge
-            variant={showDegraded ? 'orange' : 'green'}
-            mono
-            icon={<Lock className="h-3 w-3" />}
-          >
-            {showDegraded ? c.degradedBadge : c.lockBadge}
-          </StatusBadge>
+    <section className="rounded-[28px] border border-[#E5E5EA] bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03)] sm:p-6">
+      {/* Compact Top Bar: Segmented View Switcher + Minimal Status & Refresh */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        {/* iOS Segmented Control */}
+        <div className="inline-flex items-center rounded-full bg-[#F5F5F7] p-1">
           <button
             type="button"
+            onClick={() => switchView('grades')}
+            className={`relative inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+              activeView === 'grades' ? 'text-[#1D1D1F]' : 'text-[#6E6E73] hover:text-[#1D1D1F]'
+            }`}
+          >
+            {activeView === 'grades' && (
+              <motion.span
+                layoutId="progres-tab-pill"
+                transition={{ type: 'spring', stiffness: 450, damping: 34 }}
+                className="absolute inset-0 rounded-full bg-white shadow-[0_1px_3px_rgba(0,0,0,0.08)]"
+              />
+            )}
+            <BookOpen className="relative z-10 h-3.5 w-3.5 text-[#00752E]" />
+            <span className="relative z-10">{c.tabGrades}</span>
+            {report && (
+              <span className="relative z-10 rounded-full bg-[#F5F5F7] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#6E6E73]">
+                {grades.length}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => switchView('absences')}
+            className={`relative inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+              activeView === 'absences' ? 'text-[#1D1D1F]' : 'text-[#6E6E73] hover:text-[#1D1D1F]'
+            }`}
+          >
+            {activeView === 'absences' && (
+              <motion.span
+                layoutId="progres-tab-pill"
+                transition={{ type: 'spring', stiffness: 450, damping: 34 }}
+                className="absolute inset-0 rounded-full bg-white shadow-[0_1px_3px_rgba(0,0,0,0.08)]"
+              />
+            )}
+            <CalendarX2
+              className={`relative z-10 h-3.5 w-3.5 ${
+                hasAbsenceAlert ? 'text-[#DC220B]' : 'text-[#00752E]'
+              }`}
+            />
+            <span className="relative z-10">{c.tabAbsences}</span>
+            {report && (
+              <span
+                className={`relative z-10 rounded-full px-1.5 py-0.5 font-mono text-[10px] font-bold ${
+                  hasAbsenceAlert
+                    ? 'bg-[#FDECEB] text-[#DC220B]'
+                    : 'bg-[#EAF6EE] text-[#00752E]'
+                }`}
+              >
+                {absencesBadgeCount}
+              </span>
+            )}
+          </button>
+        </div>
+
+        {/* Right Controls: Semester Pill + Lock Icon + Circular Refresh */}
+        <div className="flex items-center gap-2">
+          {report && !showDegraded && (
+            <span
+              dir="ltr"
+              className="hidden items-center gap-1.5 rounded-full bg-[#F5F5F7] px-3 py-1.5 font-mono text-[11px] font-semibold text-[#6E6E73] sm:inline-flex"
+            >
+              <GraduationCap className="h-3.5 w-3.5 text-[#00752E]" />
+              <span>
+                {report.annee_universitaire} · {report.semestre}
+              </span>
+            </span>
+          )}
+
+          <span
+            title={c.readOnlyTitle}
+            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 font-mono text-[11px] font-semibold ${
+              showDegraded
+                ? 'bg-[#FEF3C7] text-[#D97706]'
+                : 'bg-[#EAF6EE] text-[#00752E]'
+            }`}
+          >
+            {showDegraded ? <WifiOff className="h-3 w-3" /> : <Lock className="h-3 w-3" />}
+            <span>{showDegraded ? '503' : 'PROGRES'}</span>
+          </span>
+
+          <motion.button
+            type="button"
+            whileTap={{ scale: 0.9 }}
             disabled={loading || !targetStudentId}
+            aria-label={c.refreshAria}
+            title={c.refreshAria}
             onClick={() => {
               setLoading(true);
               void fetchGrades(targetStudentId);
             }}
-            className="inline-flex items-center gap-1.5 rounded-full border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-1.5 text-xs font-medium text-[#1D1D1F] transition-colors hover:bg-white cursor-pointer disabled:opacity-60"
+            className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-[#E5E5EA] bg-[#F5F5F7] text-[#1D1D1F] transition-colors hover:bg-white disabled:opacity-50"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-            <span>{c.refresh}</span>
-          </button>
+          </motion.button>
         </div>
       </div>
 
-      {/* Strict Read-Only Security Callout */}
-      <div className="mt-4 flex items-center gap-2.5 rounded-2xl border border-[#00752E]/20 bg-[#EAF6EE]/70 px-3.5 py-2.5 text-xs font-medium text-[#00752E]">
-        <ShieldCheck className="h-4 w-4 shrink-0" />
-        <span>{c.readOnlyBanner}</span>
-      </div>
-
-      {/* Student Selector for Non-Student Roles (select only, zero inputs) */}
+      {/* Staff Student Switcher Pill (Swipeable + Select, Non-Student Only) */}
       {!isStudent && students.length > 0 && (
-        <div className="mt-4 rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7] p-3.5">
-          <label className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-            <span className="flex items-center gap-2 text-xs font-semibold text-[#1D1D1F]">
-              <GraduationCap className="h-4 w-4 text-[#00752E] shrink-0" />
-              <span>{c.studentSelectLabel}</span>
-            </span>
+        <motion.div
+          drag={students.length > 1 ? 'x' : false}
+          dragConstraints={{ left: 0, right: 0 }}
+          dragElastic={0.18}
+          onDragEnd={handleStudentSwipe}
+          style={{ touchAction: 'pan-y' }}
+          className="mt-3 flex items-center justify-between gap-2 rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7] px-2.5 py-1.5"
+        >
+          <button
+            type="button"
+            disabled={students.length < 2}
+            onClick={() => stepStudent(-1)}
+            aria-label="Previous student"
+            className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full bg-white text-[#1D1D1F] shadow-[0_1px_2px_rgba(0,0,0,0.06)] disabled:opacity-40"
+          >
+            <ChevronLeft className="h-4 w-4 rtl:rotate-180" />
+          </button>
+
+          <div className="flex min-w-0 flex-1 items-center justify-center gap-2">
+            <User className="h-3.5 w-3.5 shrink-0 text-[#00752E]" />
             <select
               value={selectedStudentId}
               onChange={(e) => {
                 setLoading(true);
+                setExpandedCode(null);
                 setSelectedStudentId(e.target.value);
               }}
-              className="w-full rounded-xl border border-[#E5E5EA] bg-white px-3 py-2 text-xs font-medium text-[#1D1D1F] focus:border-[#00752E] focus:outline-none sm:w-80"
+              className="max-w-full cursor-pointer truncate bg-transparent text-xs font-semibold text-[#1D1D1F] focus:outline-none"
             >
               {students.map((s) => (
                 <option key={s.id} value={s.id}>
-                  {s.nom_complet} {s.matricule ? `(${s.matricule})` : ''}
+                  {s.nom_complet} {s.matricule ? `· ${s.matricule}` : ''}
                 </option>
               ))}
             </select>
-          </label>
-        </div>
+          </div>
+
+          <button
+            type="button"
+            disabled={students.length < 2}
+            onClick={() => stepStudent(1)}
+            aria-label="Next student"
+            className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full bg-white text-[#1D1D1F] shadow-[0_1px_2px_rgba(0,0,0,0.06)] disabled:opacity-40"
+          >
+            <ChevronRight className="h-4 w-4 rtl:rotate-180" />
+          </button>
+        </motion.div>
       )}
 
-      {/* 503 Degraded Notice */}
+      {/* 503 Degraded State */}
       {showDegraded && (
         <div
           role="status"
-          className="mt-4 flex flex-col gap-3 rounded-2xl border border-[#D97706]/35 bg-[#FEF3C7] p-4 text-[#92400E] sm:flex-row sm:items-center sm:justify-between"
+          className="mt-4 flex items-center justify-between gap-3 rounded-2xl border border-[#D97706]/30 bg-[#FEF3C7] px-4 py-3 text-[#92400E]"
         >
-          <div className="flex items-start gap-3 min-w-0">
-            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-[#D97706]" />
-            <div className="min-w-0">
-              <div className="text-sm font-bold text-[#78350F]">{c.degradedTitle}</div>
-              <p className="mt-1 text-xs leading-relaxed text-[#92400E]">{c.degradedDesc}</p>
-            </div>
+          <div className="flex items-center gap-2.5">
+            <WifiOff className="h-4 w-4 shrink-0 text-[#D97706]" />
+            <span className="text-xs font-bold text-[#78350F]">{c.degradedTitle}</span>
           </div>
           {targetStudentId && (
-            <button
+            <motion.button
               type="button"
+              whileTap={{ scale: 0.94 }}
               onClick={() => {
                 setLoading(true);
                 void fetchGrades(targetStudentId);
               }}
-              className="shrink-0 self-start rounded-full border border-[#D97706]/40 bg-white px-3.5 py-1.5 text-xs font-semibold text-[#92400E] hover:bg-[#FEF3C7] cursor-pointer sm:self-center"
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-white px-3 py-1 text-xs font-semibold text-[#92400E] shadow-[0_1px_2px_rgba(0,0,0,0.06)]"
             >
-              {c.retryBtn}
-            </button>
+              <RefreshCw className="h-3 w-3" />
+              <span>{c.retry}</span>
+            </motion.button>
           )}
         </div>
       )}
@@ -550,373 +631,498 @@ export function ProgresReadOnlyPanel({
       {errorMsg && !showDegraded && (
         <div
           role="alert"
-          className="mt-4 rounded-2xl border border-[#DC220B]/25 bg-[#FDECEB] p-3.5 text-xs font-medium text-[#AC1300]"
+          className="mt-4 flex items-center gap-2 rounded-2xl border border-[#DC220B]/25 bg-[#FDECEB] px-4 py-3 text-xs font-medium text-[#AC1300]"
         >
-          {errorMsg}
+          <AlertCircle className="h-4 w-4 shrink-0 text-[#DC220B]" />
+          <span>{errorMsg}</span>
         </div>
       )}
 
-      {/* Content */}
+      {/* Loading Skeleton */}
       {loading ? (
-        <div className="mt-5 rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7] p-6 text-center text-xs text-[#6E6E73]">
-          {c.loading}
+        <div className="mt-4 space-y-3">
+          <div className="grid grid-cols-3 gap-2.5">
+            {[0, 1, 2].map((i) => (
+              <div key={i} className="h-20 animate-pulse rounded-2xl bg-[#F5F5F7]" />
+            ))}
+          </div>
+          <div className="h-24 animate-pulse rounded-2xl bg-[#F5F5F7]" />
+          <div className="h-24 animate-pulse rounded-2xl bg-[#F5F5F7]" />
         </div>
       ) : !showDegraded && !report ? (
-        <div className="mt-5 rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7] p-6 text-center text-xs text-[#6E6E73]">
-          {c.noStudent}
+        <div className="mt-5 flex flex-col items-center justify-center gap-2 rounded-2xl bg-[#F5F5F7] py-10 text-center text-xs text-[#6E6E73]">
+          <User className="h-5 w-5 text-[#8E8E93]" />
+          <span>{c.noStudent}</span>
         </div>
       ) : !showDegraded && report ? (
         <>
-          {/* KPI Summary Strip */}
-          <div className="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-5">
-            <div className="rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7] p-3.5 sm:p-4">
-              <div className="text-[11px] font-medium text-[#6E6E73]">{c.studentLabel}</div>
-              <div className="mt-1 truncate text-sm font-bold text-[#1D1D1F]">
-                {report.nom_complet}
+          {/* Hero Metrics Bento Strip (3 clean icon tiles, tappable) */}
+          <div className="mt-4 grid grid-cols-3 gap-2 sm:gap-3 rounded-2xl bg-[#F5F5F7]/80 p-2 sm:p-3">
+            {/* Average Ring Tile */}
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.97 }}
+              onClick={() => switchView('grades')}
+              className="flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl bg-white px-2 py-3 text-center shadow-[0_1px_2px_rgba(0,0,0,0.03)] sm:flex-row sm:gap-3 sm:px-3.5"
+            >
+              <MiniRing
+                pct={(avgValue / 20) * 100}
+                color={avgColor}
+                size={46}
+                stroke={4.5}
+                label={avgValue.toFixed(2)}
+              />
+              <div className="min-w-0 text-center sm:text-start">
+                <div className="flex items-center justify-center gap-1 text-[11px] font-medium text-[#6E6E73] sm:justify-start">
+                  <TrendingUp className="h-3 w-3 text-[#00752E]" />
+                  <span>{c.average}</span>
+                </div>
+                <div dir="ltr" className="hidden font-mono text-[11px] font-medium text-[#8E8E93] sm:block">
+                  / 20
+                </div>
               </div>
-              <div className="mt-0.5 font-mono text-[11px] text-[#6E6E73]">
-                {c.matriculeLabel}: {report.matricule}
-              </div>
-            </div>
+            </motion.button>
 
-            <div className="rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7] p-3.5 sm:p-4">
-              <div className="text-[11px] font-medium text-[#6E6E73]">{c.averageLabel}</div>
-              <div className="mt-1 font-mono text-xl font-bold text-[#00752E]">
-                {report.moyenne_semestre.toFixed(2)}{' '}
-                <span className="text-xs font-medium text-[#6E6E73]">/ 20</span>
+            {/* Credits Tile */}
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.97 }}
+              onClick={() => switchView('grades')}
+              className="flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xl bg-white px-2 py-3 text-center shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
+            >
+              <div className="flex items-center gap-1 text-[11px] font-medium text-[#6E6E73]">
+                <Award className="h-3.5 w-3.5 text-[#00752E]" />
+                <span>{c.credits}</span>
               </div>
-            </div>
-
-            <div className="rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7] p-3.5 sm:p-4">
-              <div className="text-[11px] font-medium text-[#6E6E73]">{c.creditsLabel}</div>
-              <div className="mt-1 flex items-center gap-1.5 font-mono text-xl font-bold text-[#1D1D1F]">
-                <Award className="h-4 w-4 text-[#00752E]" />
-                <span>{report.credits_acquis}</span>
+              <div dir="ltr" className="font-mono text-xl font-bold tracking-tight text-[#1D1D1F] sm:text-2xl">
+                {report.credits_acquis}
               </div>
-            </div>
+            </motion.button>
 
-            <div className="rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7] p-3.5 sm:p-4">
-              <div className="text-[11px] font-medium text-[#6E6E73]">{c.absencesKpiLabel}</div>
+            {/* Absences Tile (Tap to jump to Absences) */}
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.97 }}
+              onClick={() => switchView('absences')}
+              className={`flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xl px-2 py-3 text-center shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-colors ${
+                hasAbsenceAlert ? 'bg-[#FDECEB]/75' : 'bg-white'
+              }`}
+            >
               <div
-                className={`mt-1 flex items-center gap-1.5 font-mono text-xl font-bold ${
-                  exclusionsCount > 0 || totalAbsences > 0
-                    ? 'text-[#DC220B]'
-                    : 'text-[#00752E]'
+                className={`flex items-center gap-1 text-[11px] font-medium ${
+                  hasAbsenceAlert ? 'text-[#AC1300]' : 'text-[#6E6E73]'
                 }`}
               >
-                <CalendarX2 className="h-4 w-4 shrink-0" />
-                <span>{totalAbsences}</span>
+                {exclusionsCount > 0 ? (
+                  <ShieldAlert className="h-3.5 w-3.5 text-[#DC220B]" />
+                ) : hasAbsenceAlert ? (
+                  <CalendarX2 className="h-3.5 w-3.5 text-[#DC220B]" />
+                ) : (
+                  <CheckCircle2 className="h-3.5 w-3.5 text-[#00752E]" />
+                )}
+                <span>{c.absences}</span>
               </div>
-              <div className="mt-0.5 text-[10px] font-medium text-[#6E6E73]">
-                {exclusionsCount > 0
-                  ? `${exclusionsCount} ${c.exclusionsKpiSuffix}`
-                  : confirmedAbsencesCount > 0
-                    ? `${confirmedAbsencesCount} ${c.confirmedSyncSuffix}`
-                    : `${report.annee_universitaire} · ${report.semestre}`}
-              </div>
-            </div>
-
-            <div className="col-span-2 rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7] p-3.5 sm:p-4 lg:col-span-1">
-              <div className="text-[11px] font-medium text-[#6E6E73]">
-                {c.academicYearLabel}
-              </div>
-              <div className="mt-1 font-mono text-sm font-bold text-[#1D1D1F]">
-                {report.annee_universitaire} · {report.semestre}
-              </div>
-            </div>
-          </div>
-
-          {/* Desktop Read-Only Table */}
-          <div className="mt-5 hidden overflow-hidden rounded-2xl border border-[#E5E5EA] md:block">
-            <table className="w-full border-collapse text-start text-xs">
-              <thead>
-                <tr className="border-b border-[#E5E5EA] bg-[#F5F5F7] text-[#6E6E73]">
-                  <th className="px-4 py-3 text-start font-semibold">{c.colModule}</th>
-                  <th className="px-3 py-3 text-center font-semibold">{c.colCoeff}</th>
-                  <th className="px-3 py-3 text-center font-semibold">{c.colCredits}</th>
-                  <th className="px-3 py-3 text-center font-semibold">{c.colCc}</th>
-                  <th className="px-3 py-3 text-center font-semibold">{c.colExam}</th>
-                  <th className="px-3 py-3 text-center font-semibold">{c.colAvg}</th>
-                  <th className="px-3 py-3 text-center font-semibold">{c.colAbsences}</th>
-                  <th className="px-3 py-3 text-center font-semibold">{c.colAcquired}</th>
-                  <th className="px-4 py-3 text-end font-semibold">{c.colSession}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#E5E5EA] bg-white">
-                {report.grades.map((g) => {
-                  const isExcluded = g.statut_module === 'EXCLU';
-                  const passed = !isExcluded && g.moyenne_module >= 10;
-                  const modAbsences = g.absences_non_justifiees ?? 0;
-                  return (
-                    <tr
-                      key={g.module_code}
-                      className={isExcluded ? 'bg-[#FDECEB]/40' : 'hover:bg-[#FBFBFD]'}
-                    >
-                      <td className="px-4 py-3">
-                        <div className="flex items-center gap-2">
-                          <span className="rounded-md bg-[#F5F5F7] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#1D1D1F]">
-                            {g.module_code}
-                          </span>
-                          <span className="font-medium text-[#1D1D1F]">
-                            {g.module_intitule}
-                          </span>
-                        </div>
-                      </td>
-                      <td className="px-3 py-3 text-center font-mono text-[#6E6E73]">
-                        {g.coefficient}
-                      </td>
-                      <td className="px-3 py-3 text-center font-mono text-[#6E6E73]">
-                        {g.credits}
-                      </td>
-                      <td className="px-3 py-3 text-center font-mono text-[#1D1D1F]">
-                        {g.note_cc.toFixed(2)}
-                      </td>
-                      <td className="px-3 py-3 text-center font-mono text-[#1D1D1F]">
-                        {isExcluded ? '—' : g.note_examen.toFixed(2)}
-                      </td>
-                      <td className="px-3 py-3 text-center">
-                        <span
-                          className={`font-mono font-bold ${
-                            isExcluded
-                              ? 'text-[#DC220B]'
-                              : passed
-                                ? 'text-[#00752E]'
-                                : 'text-[#DC220B]'
-                          }`}
-                        >
-                          {g.moyenne_module.toFixed(2)}
-                        </span>
-                      </td>
-                      <td className="px-3 py-3 text-center">
-                        <StatusBadge
-                          variant={modAbsences > 0 ? 'red' : 'green'}
-                          mono
-                        >
-                          {modAbsences}
-                        </StatusBadge>
-                      </td>
-                      <td className="px-3 py-3 text-center">
-                        {isExcluded ? (
-                          <StatusBadge variant="red" mono>
-                            {c.excludedLabel}
-                          </StatusBadge>
-                        ) : (
-                          <StatusBadge variant={passed ? 'green' : 'orange'} mono>
-                            {g.credits_acquis}/{g.credits}
-                          </StatusBadge>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 text-end font-mono text-[11px] text-[#6E6E73]">
-                        {g.session}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-
-          {/* Mobile Read-Only Cards (>= 360px) */}
-          <div className="mt-4 space-y-2.5 md:hidden">
-            {report.grades.map((g) => {
-              const isExcluded = g.statut_module === 'EXCLU';
-              const passed = !isExcluded && g.moyenne_module >= 10;
-              const modAbsences = g.absences_non_justifiees ?? 0;
-              return (
-                <div
-                  key={g.module_code}
-                  className={`rounded-2xl border p-3.5 ${
-                    isExcluded
-                      ? 'border-[#DC220B]/30 bg-[#FDECEB]/40'
-                      : 'border-[#E5E5EA] bg-[#F5F5F7]'
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <BookOpen className="h-3.5 w-3.5 shrink-0 text-[#00752E]" />
-                        <span className="font-mono text-xs font-bold text-[#1D1D1F]">
-                          {g.module_code}
-                        </span>
-                        {modAbsences > 0 && (
-                          <StatusBadge variant="red" mono>
-                            {modAbsences}
-                          </StatusBadge>
-                        )}
-                      </div>
-                      <div className="mt-0.5 text-xs font-semibold text-[#1D1D1F]">
-                        {g.module_intitule}
-                      </div>
-                    </div>
-                    <StatusBadge
-                      variant={isExcluded ? 'red' : passed ? 'green' : 'orange'}
-                      mono
-                    >
-                      {isExcluded ? c.excludedLabel : g.moyenne_module.toFixed(2)}
-                    </StatusBadge>
-                  </div>
-
-                  <div className="mt-3 grid grid-cols-3 gap-2 rounded-xl border border-[#E5E5EA] bg-white p-2.5 text-center text-[11px]">
-                    <div>
-                      <div className="text-[#6E6E73]">{c.colCc}</div>
-                      <div className="font-mono font-semibold text-[#1D1D1F]">
-                        {g.note_cc.toFixed(2)}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-[#6E6E73]">{c.colExam}</div>
-                      <div className="font-mono font-semibold text-[#1D1D1F]">
-                        {isExcluded ? '—' : g.note_examen.toFixed(2)}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-[#6E6E73]">{c.colAcquired}</div>
-                      <div
-                        className={`font-mono font-semibold ${
-                          isExcluded ? 'text-[#DC220B]' : 'text-[#00752E]'
-                        }`}
-                      >
-                        {isExcluded ? c.excludedLabel : `${g.credits_acquis}/${g.credits}`}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Synchronized Absences & Confirmed Exclusions from Ittar */}
-          <div className="mt-5 rounded-2xl border border-[#E5E5EA] bg-[#FBFBFD] p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2 text-xs font-bold text-[#1D1D1F] sm:text-sm">
-                  <CalendarX2 className="h-4 w-4 shrink-0 text-[#00752E]" />
-                  <span>{c.absencesSectionTitle}</span>
-                </div>
-                <p className="mt-0.5 text-[11px] text-[#6E6E73]">{c.absencesSectionDesc}</p>
-              </div>
-              <StatusBadge
-                variant={
-                  excludedModules.length > 0 || absenceRecords.length > 0
-                    ? 'orange'
-                    : 'green'
-                }
-                mono
+              <div
+                dir="ltr"
+                className={`font-mono text-xl font-bold tracking-tight sm:text-2xl ${
+                  hasAbsenceAlert ? 'text-[#DC220B]' : 'text-[#00752E]'
+                }`}
               >
-                {absenceRecords.length} · {excludedModules.length} {c.exclusionsKpiSuffix}
-              </StatusBadge>
-            </div>
-
-            {excludedModules.length > 0 && (
-              <div className="mt-3 space-y-2">
-                {excludedModules.map((g) => (
-                  <div
-                    key={`excl-${g.module_code}`}
-                    className="flex flex-col gap-2 rounded-xl border border-[#DC220B]/30 bg-[#FDECEB] p-3 text-xs sm:flex-row sm:items-center sm:justify-between"
-                  >
-                    <div className="flex items-start gap-2.5 min-w-0">
-                      <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[#DC220B]" />
-                      <div className="min-w-0">
-                        <div className="font-bold text-[#AC1300]">
-                          {c.exclusionBannerTitle} · {g.module_code} ({g.module_intitule})
-                        </div>
-                        <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-[#7F1D1D]">
-                          <span className="font-mono">
-                            {c.absenceRateLabel}: {g.exclusion?.taux_absence_pct}%
-                          </span>
-                          {g.exclusion?.date_decision && (
-                            <span className="font-mono">
-                              · {g.exclusion.date_decision.slice(0, 10)}
-                            </span>
-                          )}
-                          {g.exclusion?.pdf_verification_code && (
-                            <span className="font-mono">
-                              · {c.verifyCodeLabel}: {g.exclusion.pdf_verification_code}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-
-                    {g.exclusion?.pdf_verification_code && (
-                      <Link
-                        href={`/verify/${encodeURIComponent(g.exclusion.pdf_verification_code)}`}
-                        className="inline-flex shrink-0 items-center gap-1 self-start rounded-full border border-[#DC220B]/35 bg-white px-3 py-1 font-mono text-[11px] font-semibold text-[#AC1300] hover:bg-[#FEF2F2] sm:self-center"
-                      >
-                        <ExternalLink className="h-3 w-3" />
-                        <span>{g.exclusion.pdf_verification_code}</span>
-                      </Link>
-                    )}
-                  </div>
-                ))}
+                {absencesBadgeCount}
               </div>
-            )}
-
-            {absenceRecords.length === 0 && excludedModules.length === 0 ? (
-              <div className="mt-3 rounded-xl border border-[#E5E5EA] bg-white px-3.5 py-3 text-xs text-[#6E6E73]">
-                {c.absencesEmpty}
-              </div>
-            ) : absenceRecords.length > 0 ? (
-              <div className="mt-3 space-y-2">
-                {absenceRecords.map((rec) => {
-                  const badgeVariant =
-                    rec.sync_status === 'CONFIRMEE_PROGRES'
-                      ? 'red'
-                      : rec.sync_status === 'EN_ATTENTE_SYNC' ||
-                          rec.sync_status === 'JUSTIFICATIF_EN_ATTENTE'
-                        ? 'orange'
-                        : 'red';
-                  const badgeLabel =
-                    rec.sync_status === 'CONFIRMEE_PROGRES'
-                      ? c.syncConfirmedLabel
-                      : rec.sync_status === 'EN_ATTENTE_SYNC'
-                        ? c.syncPendingLabel
-                        : rec.sync_status === 'JUSTIFICATIF_EN_ATTENTE'
-                          ? c.justifPendingLabel
-                          : c.unjustifiedLabel;
-
-                  return (
-                    <div
-                      key={rec.presence_id}
-                      className="flex flex-col gap-2 rounded-xl border border-[#E5E5EA] bg-white p-3 text-xs sm:flex-row sm:items-center sm:justify-between"
-                    >
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="rounded-md bg-[#F5F5F7] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#1D1D1F]">
-                            {rec.module_code}
-                          </span>
-                          <span className="font-semibold text-[#1D1D1F]">
-                            {rec.module_nom}
-                          </span>
-                        </div>
-                        <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-[11px] text-[#6E6E73]">
-                          {rec.date_seance && <span>{rec.date_seance}</span>}
-                          {rec.creneau_horaire && <span>· {rec.creneau_horaire}</span>}
-                          {rec.motif_decision && (
-                            <span className="font-sans text-[#6E6E73]">
-                              · {rec.motif_decision}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                      <StatusBadge variant={badgeVariant} mono>
-                        {badgeLabel}
-                      </StatusBadge>
-                    </div>
-                  );
-                })}
-              </div>
-            ) : null}
+            </motion.button>
           </div>
 
-          {/* Read-Only Footer */}
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#6E6E73]">
-            <span className="inline-flex items-center gap-1 font-mono">
-              <Lock className="h-3 w-3 text-[#00752E]" />
-              {c.footerNote}
-            </span>
-            <span className="font-mono">
-              {report.source} · {report.semestre}
+          {/* Swipeable Content Stage: Grades <-> Absences */}
+          <motion.div
+            drag="x"
+            dragConstraints={{ left: 0, right: 0 }}
+            dragElastic={0.18}
+            onDragEnd={handleViewSwipe}
+            style={{ touchAction: 'pan-y' }}
+            className="mt-4 cursor-grab active:cursor-grabbing"
+          >
+            <AnimatePresence mode="wait" custom={viewDirection}>
+              {activeView === 'grades' ? (
+                <motion.div
+                  key="grades-view"
+                  custom={viewDirection}
+                  initial={{ opacity: 0, x: viewDirection * 24 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  exit={{ opacity: 0, x: viewDirection * -24 }}
+                  transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                  className="space-y-2.5"
+                >
+                  {/* Filter Pills (Only shown when there are mixed pass/alert statuses) */}
+                  {hasMixedStatuses && (
+                    <div className="flex flex-wrap items-center gap-1.5 pb-0.5">
+                      {(
+                        [
+                          { id: 'all', label: c.all, count: grades.length },
+                          { id: 'passed', label: c.passed, count: passedCount },
+                          { id: 'alert', label: `${c.retake} / ${c.excluded}`, count: alertCount },
+                        ] as const
+                      ).map((f) => {
+                        const active = gradeFilter === f.id;
+                        return (
+                          <button
+                            key={f.id}
+                            type="button"
+                            onClick={() => setGradeFilter(f.id)}
+                            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold transition-colors ${
+                              active
+                                ? 'bg-[#1D1D1F] text-white'
+                                : 'bg-[#F5F5F7] text-[#6E6E73] hover:text-[#1D1D1F]'
+                            }`}
+                          >
+                            <span>{f.label}</span>
+                            <span className="font-mono text-[10px] opacity-75">{f.count}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* Clean Apple Module Rows (Tap to expand CC / Exam / Coef / Credits) */}
+                  <div className="divide-y divide-[#E5E5EA] overflow-hidden rounded-2xl border border-[#E5E5EA] bg-white">
+                    {filteredGrades.map((g) => {
+                      const isExcluded = g.statut_module === 'EXCLU';
+                      const passed = !isExcluded && g.moyenne_module >= 10;
+                      const modAbsences = g.absences_non_justifiees ?? 0;
+                      const isExpanded = effectiveExpandedCode === g.module_code;
+
+                      const toneColor = isExcluded || !passed ? '#DC220B' : '#00752E';
+                      const toneBg = isExcluded || !passed ? 'bg-[#FDECEB]' : 'bg-[#EAF6EE]';
+
+                      return (
+                        <div
+                          key={g.module_code}
+                          className={isExcluded ? 'bg-[#FDECEB]/25' : 'bg-white'}
+                        >
+                          <motion.button
+                            type="button"
+                            whileTap={{ scale: 0.995 }}
+                            aria-expanded={isExpanded}
+                            onClick={() =>
+                              setExpandedCode((prev) => {
+                                const current = prev !== null ? prev : effectiveExpandedCode;
+                                return current === g.module_code ? '' : g.module_code;
+                              })
+                            }
+                            className="flex w-full cursor-pointer items-center justify-between gap-3 px-3.5 py-3 text-start transition-colors hover:bg-[#FBFBFD] sm:px-4 sm:py-3.5"
+                          >
+                            {/* Start: Status Icon + Title + Code + Absence Badge */}
+                            <div className="flex min-w-0 flex-1 items-center gap-3">
+                              <span
+                                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${toneBg}`}
+                                style={{ color: toneColor }}
+                              >
+                                {isExcluded ? (
+                                  <ShieldAlert className="h-4 w-4" />
+                                ) : passed ? (
+                                  <CheckCircle2 className="h-4 w-4" />
+                                ) : (
+                                  <AlertCircle className="h-4 w-4" />
+                                )}
+                              </span>
+
+                              <div className="min-w-0 flex-1">
+                                <div className="truncate text-xs font-bold text-[#1D1D1F] sm:text-sm">
+                                  {g.module_intitule}
+                                </div>
+                                <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                                  <span className="rounded-md bg-[#F5F5F7] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#6E6E73]">
+                                    {g.module_code}
+                                  </span>
+                                  <span
+                                    dir="ltr"
+                                    className="inline-flex items-center gap-1 rounded-md bg-[#F5F5F7] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#6E6E73]"
+                                  >
+                                    <Award className="h-2.5 w-2.5 text-[#00752E]" />
+                                    <span>
+                                      {isExcluded ? c.excluded : `${g.credits_acquis}/${g.credits}`}
+                                    </span>
+                                  </span>
+                                  {modAbsences > 0 && (
+                                    <span className="inline-flex items-center gap-1 rounded-md bg-[#FDECEB] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#DC220B]">
+                                      <CalendarX2 className="h-2.5 w-2.5" />
+                                      <span>{modAbsences}</span>
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* End: Big Grade + Chevron */}
+                            <div className="flex shrink-0 items-center gap-2.5">
+                              <span
+                                dir="ltr"
+                                className="font-mono text-base font-bold tracking-tight sm:text-lg"
+                                style={{ color: toneColor }}
+                              >
+                                {isExcluded ? '0.00' : g.moyenne_module.toFixed(2)}
+                              </span>
+                              <ChevronDown
+                                className={`h-4 w-4 text-[#8E8E93] transition-transform duration-200 ${
+                                  isExpanded ? 'rotate-180' : ''
+                                }`}
+                              />
+                            </div>
+                          </motion.button>
+
+                          {/* Expandable Apple Detail Tray */}
+                          <AnimatePresence initial={false}>
+                            {isExpanded && (
+                              <motion.div
+                                initial={{ height: 0, opacity: 0 }}
+                                animate={{ height: 'auto', opacity: 1 }}
+                                exit={{ height: 0, opacity: 0 }}
+                                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                                className="overflow-hidden"
+                              >
+                                <div className="border-t border-[#E5E5EA]/70 bg-[#FBFBFD] px-3.5 py-3 sm:px-4">
+                                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                                    <div className="flex items-center justify-between rounded-xl bg-white px-3 py-2 border border-[#E5E5EA]/80">
+                                      <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#6E6E73]">
+                                        <PenTool className="h-3 w-3 text-[#00752E]" />
+                                        <span>{c.cc}</span>
+                                      </span>
+                                      <span dir="ltr" className="font-mono text-xs font-bold text-[#1D1D1F]">
+                                        {g.note_cc.toFixed(2)}
+                                      </span>
+                                    </div>
+
+                                    <div className="flex items-center justify-between rounded-xl bg-white px-3 py-2 border border-[#E5E5EA]/80">
+                                      <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#6E6E73]">
+                                        <FileText className="h-3 w-3 text-[#00752E]" />
+                                        <span>{c.exam}</span>
+                                      </span>
+                                      <span dir="ltr" className="font-mono text-xs font-bold text-[#1D1D1F]">
+                                        {isExcluded ? '—' : g.note_examen.toFixed(2)}
+                                      </span>
+                                    </div>
+
+                                    <div className="flex items-center justify-between rounded-xl bg-white px-3 py-2 border border-[#E5E5EA]/80">
+                                      <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#6E6E73]">
+                                        <Scale className="h-3 w-3 text-[#6E6E73]" />
+                                        <span>{c.coeff}</span>
+                                      </span>
+                                      <span dir="ltr" className="font-mono text-xs font-bold text-[#1D1D1F]">
+                                        {g.coefficient}
+                                      </span>
+                                    </div>
+
+                                    <div className="flex items-center justify-between rounded-xl bg-white px-3 py-2 border border-[#E5E5EA]/80">
+                                      <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#6E6E73]">
+                                        <Clock className="h-3 w-3 text-[#6E6E73]" />
+                                        <span>{c.session}</span>
+                                      </span>
+                                      <span className="font-mono text-[11px] font-semibold text-[#1D1D1F]">
+                                        {g.session}
+                                      </span>
+                                    </div>
+                                  </div>
+
+                                  {isExcluded && g.exclusion && (
+                                    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#DC220B]/25 bg-[#FDECEB] px-3 py-2 text-xs">
+                                      <div className="flex items-center gap-2 font-semibold text-[#AC1300]">
+                                        <ShieldAlert className="h-4 w-4 shrink-0 text-[#DC220B]" />
+                                        <span className="font-mono">{g.exclusion.taux_absence_pct}%</span>
+                                        {g.exclusion.date_decision && (
+                                          <span className="font-mono text-[11px] opacity-80">
+                                            · {g.exclusion.date_decision.slice(0, 10)}
+                                          </span>
+                                        )}
+                                      </div>
+
+                                      {g.exclusion.pdf_verification_code && (
+                                        <Link
+                                          href={`/verify/${encodeURIComponent(g.exclusion.pdf_verification_code)}`}
+                                          className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 font-mono text-[11px] font-semibold text-[#AC1300] shadow-[0_1px_2px_rgba(0,0,0,0.06)] hover:bg-[#FEF2F2]"
+                                        >
+                                          <ExternalLink className="h-3 w-3" />
+                                          <span>{g.exclusion.pdf_verification_code}</span>
+                                        </Link>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              </motion.div>
+                            )}
+                          </AnimatePresence>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </motion.div>
+              ) : (
+                <motion.div
+                  key="absences-view"
+                  custom={viewDirection}
+                  initial={{ opacity: 0, x: viewDirection * 24 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  exit={{ opacity: 0, x: viewDirection * -24 }}
+                  transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                  className="space-y-2.5"
+                >
+                  {/* Confirmed Exclusions */}
+                  {excludedModules.map((g) => (
+                    <div
+                      key={`excl-${g.module_code}`}
+                      className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[#DC220B]/25 bg-[#FDECEB] px-3.5 py-3 text-xs"
+                    >
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-white text-[#DC220B]">
+                          <ShieldAlert className="h-4 w-4" />
+                        </span>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 font-bold text-[#AC1300]">
+                            <span>{c.exclusionTag}</span>
+                            <span>·</span>
+                            <span className="font-mono">{g.module_code}</span>
+                          </div>
+                          <div className="truncate text-[11px] font-medium text-[#7F1D1D]">
+                            {g.module_intitule}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <span className="rounded-full bg-white px-2.5 py-1 font-mono text-[11px] font-bold text-[#DC220B]">
+                          {g.exclusion?.taux_absence_pct}%
+                        </span>
+                        {g.exclusion?.pdf_verification_code && (
+                          <Link
+                            href={`/verify/${encodeURIComponent(g.exclusion.pdf_verification_code)}`}
+                            className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 font-mono text-[11px] font-semibold text-[#AC1300] hover:bg-[#FEF2F2]"
+                          >
+                            <ExternalLink className="h-3 w-3" />
+                            <span>{g.exclusion.pdf_verification_code}</span>
+                          </Link>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+
+                  {/* Absence Records */}
+                  {absenceRecords.length === 0 && excludedModules.length === 0 ? (
+                    <div className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-[#E5E5EA] bg-[#FBFBFD] py-10 text-center">
+                      <span className="flex h-10 w-10 items-center justify-center rounded-full bg-[#EAF6EE] text-[#00752E]">
+                        <CheckCircle2 className="h-5 w-5" />
+                      </span>
+                      <span className="text-xs font-semibold text-[#1D1D1F]">
+                        {c.absencesEmpty}
+                      </span>
+                    </div>
+                  ) : absenceRecords.length > 0 ? (
+                    <div className="divide-y divide-[#E5E5EA] overflow-hidden rounded-2xl border border-[#E5E5EA] bg-white">
+                      {absenceRecords.map((rec) => {
+                        const isPending =
+                          rec.sync_status === 'EN_ATTENTE_SYNC' ||
+                          rec.sync_status === 'JUSTIFICATIF_EN_ATTENTE';
+
+                        const statusLabel =
+                          rec.sync_status === 'CONFIRMEE_PROGRES'
+                            ? c.syncConfirmed
+                            : rec.sync_status === 'EN_ATTENTE_SYNC'
+                              ? c.syncPending
+                              : rec.sync_status === 'JUSTIFICATIF_EN_ATTENTE'
+                                ? c.justifPending
+                                : c.unjustified;
+
+                        return (
+                          <div
+                            key={rec.presence_id}
+                            className="flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-3 text-xs sm:px-4"
+                          >
+                            <div className="flex min-w-0 items-center gap-3">
+                              <span
+                                className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${
+                                  isPending
+                                    ? 'bg-[#FEF3C7] text-[#D97706]'
+                                    : 'bg-[#FDECEB] text-[#DC220B]'
+                                }`}
+                              >
+                                {isPending ? (
+                                  <Clock className="h-4 w-4" />
+                                ) : (
+                                  <CalendarX2 className="h-4 w-4" />
+                                )}
+                              </span>
+
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="rounded bg-[#F5F5F7] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#1D1D1F]">
+                                    {rec.module_code}
+                                  </span>
+                                  <span className="truncate font-semibold text-[#1D1D1F]">
+                                    {rec.module_nom}
+                                  </span>
+                                </div>
+                                <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-[11px] text-[#6E6E73]">
+                                  {rec.date_seance && (
+                                    <span className="inline-flex items-center gap-1">
+                                      <Calendar className="h-3 w-3" />
+                                      <span>{rec.date_seance}</span>
+                                    </span>
+                                  )}
+                                  {rec.creneau_horaire && (
+                                    <span dir="ltr" className="inline-flex items-center gap-1">
+                                      <Clock className="h-3 w-3" />
+                                      <span>{rec.creneau_horaire}</span>
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+                                isPending
+                                  ? 'bg-[#FEF3C7] text-[#92400E]'
+                                  : 'bg-[#FDECEB] text-[#AC1300]'
+                              }`}
+                            >
+                              {isPending ? (
+                                <Clock className="h-3 w-3" />
+                              ) : (
+                                <CheckCircle2 className="h-3 w-3" />
+                              )}
+                              <span>{statusLabel}</span>
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : null}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </motion.div>
+
+          {/* Subtle iOS Page Dots & Swipe Hint */}
+          <div className="mt-3 flex items-center justify-center gap-3 text-[11px] text-[#8E8E93]">
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                aria-label={c.tabGrades}
+                onClick={() => switchView('grades')}
+                className={`h-1.5 cursor-pointer rounded-full transition-all ${
+                  activeView === 'grades' ? 'w-4 bg-[#00752E]' : 'w-1.5 bg-[#D1D1D6]'
+                }`}
+              />
+              <button
+                type="button"
+                aria-label={c.tabAbsences}
+                onClick={() => switchView('absences')}
+                className={`h-1.5 cursor-pointer rounded-full transition-all ${
+                  activeView === 'absences' ? 'w-4 bg-[#00752E]' : 'w-1.5 bg-[#D1D1D6]'
+                }`}
+              />
+            </div>
+            <span className="inline-flex items-center gap-1">
+              <MoveHorizontal className="h-3 w-3" />
+              <span>{c.swipeHint}</span>
             </span>
           </div>
         </>

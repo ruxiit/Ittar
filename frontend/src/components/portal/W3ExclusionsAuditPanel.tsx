@@ -1,40 +1,46 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
+  AnimatePresence,
+  motion,
+  useMotionValue,
+  useTransform,
+  type PanInfo,
+} from 'framer-motion';
+import {
+  AlertCircle,
   AlertTriangle,
+  Building2,
+  CalendarX2,
+  Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Clock,
-  ExternalLink,
   FileDown,
-  FilePlus2,
-  History,
+  Landmark,
+  Plus,
   QrCode,
   RefreshCw,
-  ShieldAlert,
+  Send,
   ShieldCheck,
   ShieldX,
+  Sparkles,
+  X,
   XCircle,
 } from 'lucide-react';
 import { useLanguage } from '@/i18n/LanguageProvider';
 import type { Lang } from '@/i18n/dictionaries';
 import { ApiError, apiDownloadBlob, apiRequest } from '@/lib/api';
-import { StatusBadge } from '@/components/ui/StatusBadge';
 
 export interface W3ExclusionsAuditPanelProps {
   userId?: string;
   userRole?: string;
   delegatedPermissions?: string[];
   onDataChanged?: () => void;
-}
-
-interface TimelineStep {
-  step: string;
-  label: string;
-  status: 'completed' | 'current' | 'rejected' | 'upcoming';
-  date: string | null;
-  actor?: string | null;
 }
 
 interface ExclusionItem {
@@ -58,7 +64,6 @@ interface ExclusionItem {
   progres_synced: boolean;
   date_proposition: string;
   date_decision: string | null;
-  timeline: TimelineStep[];
 }
 
 interface ExclusionsResponse {
@@ -71,26 +76,6 @@ interface ConfirmExclusionResponse {
   decision: ExclusionItem;
   progresSynced: boolean;
   modeDegrade?: boolean;
-}
-
-interface AuditLogItem {
-  id: string;
-  entite_type: string;
-  entite_id: string;
-  action: string;
-  acteur_nom: string | null;
-  acteur_role: string | null;
-  via_delegation?: boolean;
-  delegated_from_nom?: string | null;
-  delegated_from_role?: string | null;
-  details: Record<string, unknown> | null;
-  created_at: string;
-}
-
-interface AuditResponse {
-  count: number;
-  audit_logs?: AuditLogItem[];
-  logs?: AuditLogItem[];
 }
 
 interface MetaStudent {
@@ -134,6 +119,8 @@ type NormalizedRole =
   | 'N2_DOYEN'
   | 'N3_RECTORAT';
 
+type TabKey = 'INBOX' | 'WITH_DEAN' | 'CONFIRMED' | 'REFUSED' | 'DONE' | 'DEPT' | 'ALL';
+
 function normalizeRole(raw?: string | null): NormalizedRole {
   const val = (raw || '').trim().toUpperCase();
   if (val === 'N1' || val === 'N1_CHEF_DEPT') return 'N1_CHEF_DEPT';
@@ -156,7 +143,7 @@ function readStoredUser(): { id?: string; role?: string } {
   }
 }
 
-function formatDateTime(iso: string | null | undefined, lang: Lang): string {
+function formatShortDate(iso: string | null | undefined, lang: Lang): string {
   if (!iso) return '—';
   const ts = Date.parse(iso);
   if (Number.isNaN(ts)) return iso;
@@ -164,255 +151,793 @@ function formatDateTime(iso: string | null | undefined, lang: Lang): string {
   return new Intl.DateTimeFormat(locale, {
     day: '2-digit',
     month: 'short',
-    year: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
   }).format(new Date(ts));
 }
 
-const STEP_LABELS: Record<Lang, Record<string, string>> = {
-  ar: {
-    SIGNALEMENT_AUTO: 'بلوغ الحد (3 غير مبررة / 5 إجمالي)',
-    REVISION_CHEF_N1: 'قرار رئيس القسم (N1)',
-    DECISION_N2: 'مصادقة العميد (N2)',
-    SYNC_PROGRES: 'مزامنة PROGRES',
-  },
-  fr: {
-    SIGNALEMENT_AUTO: 'Seuil atteint (3 NJ / 5 Total)',
-    REVISION_CHEF_N1: 'Examen Chef Dépt (N1)',
-    DECISION_N2: 'Décision Doyen (N2)',
-    SYNC_PROGRES: 'Synchronisation PROGRES',
-  },
-  en: {
-    SIGNALEMENT_AUTO: 'Limit Reached (3 NJ / 5 Total)',
-    REVISION_CHEF_N1: 'Dept Head Review (N1)',
-    DECISION_N2: 'Dean Decision (N2)',
-    SYNC_PROGRES: 'PROGRES Sync',
-  },
-};
-
 const COPY: Record<
   Lang,
   {
-    badge: string;
-    heading: string;
-    subheading: string;
-    refresh: string;
-    proposeBtn: string;
+    titleDept: string;
+    titleDean: string;
+    titleDefault: string;
+    referBtn: string;
     cancel: string;
-    proposeTitle: string;
-    studentField: string;
-    moduleField: string;
-    avisField: string;
-    avisPlaceholder: string;
-    submitPropose: string;
-    submitting: string;
+    tabInboxDept: string;
+    tabInboxDean: string;
+    tabWithDean: string;
+    tabDone: string;
+    tabConfirmed: string;
+    tabRefused: string;
+    tabDept: string;
+    tabAll: string;
+    swipeHintDept: string;
+    swipeHintDean: string;
+    acceptShort: string;
+    escalateShort: string;
+    confirmShort: string;
+    refuseShort: string;
+    deptLabel: string;
+    deanLabel: string;
+    progresLabel: string;
+    statusPendingChef: string;
+    statusProposed: string;
+    statusConfirmed: string;
+    statusRefused: string;
+    statusExonere: string;
+    notePlaceholder: string;
+    studentLabel: string;
+    moduleLabel: string;
+    reasonPlaceholder: string;
+    defaultReferReason: string;
+    slideToRefer: string;
+    referNow: string;
+    flaggedQuickPick: string;
+    emptyInbox: string;
+    emptyList: string;
+    loading: string;
+    pdf: string;
+    verify: string;
+    retrySync: string;
+    progresSynced: string;
+    progresPending: string;
     proposeSuccess: string;
     chefAcceptSuccess: string;
     chefEscalateSuccess: string;
     confirmSuccess: string;
     confirmDegraded: string;
-    loading: string;
-    emptyExclusions: string;
-    absenceCountersLabel: string;
-    unjustified: string;
-    totalAbsLabel: string;
-    justifiedShort: string;
-    motifLabel: string;
-    decisionCommentLabel: string;
-    progresSynced: string;
-    progresPending: string;
-    statusPendingChef: string;
-    statusExonere: string;
-    statusProposed: string;
-    statusConfirmed: string;
-    statusRefused: string;
-    filterAll: string;
-    downloadPdf: string;
-    downloadingPdf: string;
-    verifyLinkLabel: string;
-    chefReviewBox: string;
-    chefCommentPlaceholder: string;
-    chefAcceptBtn: string;
-    chefEscalateBtn: string;
-    deanDecisionBox: string;
-    deanCommentPlaceholder: string;
-    confirmBtn: string;
-    refuseBtn: string;
-    auditTitle: string;
-    auditSubtitle: string;
-    auditRestricted: string;
-    allEntities: string;
-    emptyAudit: string;
     errorGeneric: string;
+    motifShort: string;
+    decisionShort: string;
   }
 > = {
   ar: {
-    badge: 'W3 · الإحالات والإقصاءات والتدقيق',
-    heading: 'مسار الإحالة والإقصاء البيداغوجي',
-    subheading:
-      'رصيد مستقل لكل مادة: إحالة لرئيس القسم عند بلوغ 3 غير مبررة أو 5 غيابات في المادة ← قبول التبريرات أو إحالة للعميد للمصادقة أو الرفض.',
-    refresh: 'تحديث',
-    proposeBtn: 'إحالة مباشرة للعميد (N1)',
-    cancel: 'إلغاء',
-    proposeTitle: 'إحالة ملف طالب إلى العميد (N1)',
-    studentField: 'الطالب',
-    moduleField: 'المقياس',
-    avisField: 'قرار رئيس القسم المعلّل',
-    avisPlaceholder: 'رفض التبريرات بعد بلوغ 3 غيابات غير مبررة أو 5 غيابات إجمالاً...',
-    submitPropose: 'إحالة إلى العميد',
-    submitting: 'جاري الحفظ...',
-    proposeSuccess: 'تمت إحالة الملف إلى العميد للبت النهائي.',
-    chefAcceptSuccess: 'تم قبول تبريرات الطالب وتسوية الملف دون إحالة للعميد.',
-    chefEscalateSuccess: 'تم رفض التبريرات وإحالة ملف الطالب إلى العميد.',
-    confirmSuccess: 'تم تسجيل قرار العميد ومزامنته بنجاح.',
-    confirmDegraded:
-      'تم حفظ القرار وإصدار رمز التحقق، لكن PROGRES غير متصل حالياً (وضع متدهور).',
-    loading: 'جاري تحميل ملفات الإحالة والإقصاء...',
-    emptyExclusions: 'لا توجد ملفات إحالة أو قرارات إقصاء مسجلة حالياً.',
-    absenceCountersLabel: 'رصيد الغيابات في المقياس',
-    unjustified: 'غير مبرر',
-    totalAbsLabel: 'في المقياس',
-    justifiedShort: 'مبرر',
-    motifLabel: 'تقرير / سبب الإحالة',
-    decisionCommentLabel: 'قرار الإدارة',
-    progresSynced: 'تمت المزامنة مع PROGRES',
-    progresPending: 'بانتظار مزامنة PROGRES',
-    statusPendingChef: 'محال لرئيس القسم (N1)',
-    statusExonere: 'تبرير مقبول · مبرّأ (N1)',
-    statusProposed: 'محال للعميد (N2)',
-    statusConfirmed: 'إقصاء مصادق عليه (N2)',
-    statusRefused: 'رفض المصادقة (N2)',
-    filterAll: 'الكل',
-    downloadPdf: 'تحميل قرار PDF',
-    downloadingPdf: 'جاري التحميل...',
-    verifyLinkLabel: 'تحقق عمومي',
-    chefReviewBox: 'بتّ رئيس القسم في التبريرات (N1)',
-    chefCommentPlaceholder: 'ملاحظة أو تعليل قرار رئيس القسم...',
-    chefAcceptBtn: 'قبول التبريرات (تبرئة)',
-    chefEscalateBtn: 'رفض التبريرات وإحالة للعميد',
-    deanDecisionBox: 'مصادقة العميد على الإقصاء (N2)',
-    deanCommentPlaceholder: 'تعليل قرار العميد (اختياري)...',
-    confirmBtn: 'المصادقة على الإقصاء',
-    refuseBtn: 'رفض المصادقة',
-    auditTitle: 'سجل التدقيق الإداري غير القابل للتعديل (Admin Audit Log)',
-    auditSubtitle: 'تتبّع فوري للعمليات البيداغوجية والتفويض — محصور في N2 و N3 فقط.',
-    auditRestricted: 'سجل التدقيق الإداري (Admin Log) محصور حصرياً بدوري العميد (N2) ورئاسة الجامعة (N3).',
-    allEntities: 'الكل',
-    emptyAudit: 'لا توجد سجلات تدقيق مطابقة.',
-    errorGeneric: 'تعذّر تنفيذ العملية.',
+    titleDept: 'الإقصاءات · القسم',
+    titleDean: 'الإقصاءات · العمادة',
+    titleDefault: 'الإقصاءات',
+    referBtn: 'إحالة للعميد',
+    cancel: 'إغلاق',
+    tabInboxDept: 'للمراجعة',
+    tabInboxDean: 'للاعتماد',
+    tabWithDean: 'في العمادة',
+    tabDone: 'منتهية',
+    tabConfirmed: 'مصادق عليها',
+    tabRefused: 'مرفوضة',
+    tabDept: 'القسم',
+    tabAll: 'الكل',
+    swipeHintDept: 'اسحب يميناً للتبرئة · يساراً للإرسال للعمادة',
+    swipeHintDean: 'اسحب يميناً للرفض · يساراً للمصادقة',
+    acceptShort: 'تبرئة',
+    escalateShort: 'للعمادة',
+    confirmShort: 'مصادقة',
+    refuseShort: 'رفض',
+    deptLabel: 'القسم',
+    deanLabel: 'العمادة',
+    progresLabel: 'PROGRES',
+    statusPendingChef: 'بانتظار القسم',
+    statusProposed: 'لدى العميد',
+    statusConfirmed: 'إقصاء معتمد',
+    statusRefused: 'مرفوض',
+    statusExonere: 'مبرّأ',
+    notePlaceholder: 'إضافة ملاحظة (اختياري)...',
+    studentLabel: 'الطالب',
+    moduleLabel: 'المقياس',
+    reasonPlaceholder: 'سبب الإحالة...',
+    defaultReferReason: 'تجاوز حد الغيابات المسموح به في المقياس',
+    slideToRefer: 'اسحب للإرسال للعمادة',
+    referNow: 'إرسال للعمادة',
+    flaggedQuickPick: 'تجاوزوا الحد',
+    emptyInbox: 'لا توجد ملفات بانتظار قرارك حالياً',
+    emptyList: 'لا توجد ملفات في هذا التصنيف',
+    loading: 'جاري التحميل...',
+    pdf: 'PDF',
+    verify: 'تحقق',
+    retrySync: 'مزامنة',
+    progresSynced: 'متزامن',
+    progresPending: 'بانتظار المزامنة',
+    proposeSuccess: 'تم إرسال الملف إلى العميد',
+    chefAcceptSuccess: 'تمت تبرئة الطالب',
+    chefEscalateSuccess: 'تم الإرسال إلى العميد',
+    confirmSuccess: 'تم حفظ قرار العميد',
+    confirmDegraded: 'تم الحفظ · PROGRES غير متصل حالياً',
+    errorGeneric: 'تعذر إتمام العملية',
+    motifShort: 'السبب',
+    decisionShort: 'القرار',
   },
   fr: {
-    badge: 'W3 · TRANSFERS, EXCLUSIONS & AUDIT',
-    heading: 'Circuit d’Assiduité & Décisions d’Exclusion',
-    subheading:
-      'Seuil 3 NJ ou 5 absences totales → Examen Chef de Département (N1) → Validation ou refus du Doyen (N2) + PROGRES.',
-    refresh: 'Actualiser',
-    proposeBtn: 'Transmettre au Doyen (N1)',
-    cancel: 'Annuler',
-    proposeTitle: 'Transmettre un dossier étudiant au Doyen (N1)',
-    studentField: 'Étudiant',
-    moduleField: 'Module',
-    avisField: 'Avis motivé du Chef de Département',
-    avisPlaceholder: 'Justificatifs non retenus après 3 absences NJ ou 5 absences totales...',
-    submitPropose: 'Transmettre au Doyen',
-    submitting: 'Envoi...',
-    proposeSuccess: 'Dossier transmis au Doyen pour validation.',
-    chefAcceptSuccess: 'Justificatifs acceptés : dossier régularisé sans transmission au Doyen.',
-    chefEscalateSuccess: 'Justificatifs rejetés : dossier transmis au Doyen.',
-    confirmSuccess: 'Décision du Doyen enregistrée et synchronisée.',
-    confirmDegraded:
-      'Décision confirmée avec code QR généré, mais PROGRES est hors ligne (mode dégradé).',
-    loading: 'Chargement des dossiers d’exclusion...',
-    emptyExclusions: 'Aucun dossier d’exclusion enregistré pour ce périmètre.',
-    absenceCountersLabel: 'Compteurs d’absences',
-    unjustified: 'NJ',
-    totalAbsLabel: 'Total',
-    justifiedShort: 'just.',
-    motifLabel: 'Motif / Avis',
-    decisionCommentLabel: 'Décision',
-    progresSynced: 'PROGRES synchronisé',
-    progresPending: 'Synchro PROGRES en attente',
-    statusPendingChef: 'CHEZ CHEF DÉPT (N1)',
-    statusExonere: 'RÉGULARISÉ (N1)',
-    statusProposed: 'TRANSMIS DOYEN (N2)',
-    statusConfirmed: 'EXCLUSION VALIDÉE (N2)',
-    statusRefused: 'REFUSÉE DOYEN (N2)',
-    filterAll: 'Tous',
-    downloadPdf: 'Télécharger PDF',
-    downloadingPdf: 'Génération PDF...',
-    verifyLinkLabel: 'Vérifier',
-    chefReviewBox: 'Décision du Chef de Département (N1)',
-    chefCommentPlaceholder: 'Motif d’acceptation ou de rejet des justificatifs...',
-    chefAcceptBtn: 'Accepter justificatifs',
-    chefEscalateBtn: 'Rejeter & transmettre au Doyen',
-    deanDecisionBox: 'Validation du Doyen (N2)',
-    deanCommentPlaceholder: 'Commentaire officiel du Doyen (optionnel)...',
-    confirmBtn: 'Valider l’exclusion',
-    refuseBtn: 'Refuser l’exclusion',
-    auditTitle: 'Journal d’Audit Administrateur Immuable (Admin Log)',
-    auditSubtitle: 'Traçabilité en temps réel (incluant actions R2 par délégation) — réservé N2 et N3 uniquement.',
-    auditRestricted: 'Le journal d’audit administrateur est strictement réservé à N2 (Doyen) et N3 (Rectorat).',
-    allEntities: 'Tous',
-    emptyAudit: 'Aucune entrée d’audit pour ce filtre.',
-    errorGeneric: 'Erreur lors du traitement de la requête.',
+    titleDept: 'Exclusions · Dépt',
+    titleDean: 'Exclusions · Décanat',
+    titleDefault: 'Exclusions',
+    referBtn: 'Transmettre',
+    cancel: 'Fermer',
+    tabInboxDept: 'À examiner',
+    tabInboxDean: 'À valider',
+    tabWithDean: 'Chez le Doyen',
+    tabDone: 'Clôturés',
+    tabConfirmed: 'Validées',
+    tabRefused: 'Refusées',
+    tabDept: 'Département',
+    tabAll: 'Tout',
+    swipeHintDept: 'Glisser droite : régulariser · gauche : transmettre',
+    swipeHintDean: 'Glisser droite : refuser · gauche : valider',
+    acceptShort: 'Régulariser',
+    escalateShort: 'Au Doyen',
+    confirmShort: 'Valider',
+    refuseShort: 'Refuser',
+    deptLabel: 'Dépt',
+    deanLabel: 'Doyen',
+    progresLabel: 'PROGRES',
+    statusPendingChef: 'Chez le Chef',
+    statusProposed: 'Chez le Doyen',
+    statusConfirmed: 'Validée',
+    statusRefused: 'Refusée',
+    statusExonere: 'Régularisé',
+    notePlaceholder: 'Note (optionnel)...',
+    studentLabel: 'Étudiant',
+    moduleLabel: 'Module',
+    reasonPlaceholder: 'Motif de transmission...',
+    defaultReferReason: 'Dépassement du seuil réglementaire d’absences',
+    slideToRefer: 'Glisser pour transmettre au Doyen',
+    referNow: 'Transmettre',
+    flaggedQuickPick: 'Seuil dépassé',
+    emptyInbox: 'Aucun dossier en attente',
+    emptyList: 'Aucun dossier ici',
+    loading: 'Chargement...',
+    pdf: 'PDF',
+    verify: 'QR',
+    retrySync: 'Sync',
+    progresSynced: 'Synchronisé',
+    progresPending: 'Synchro en attente',
+    proposeSuccess: 'Dossier transmis au Doyen',
+    chefAcceptSuccess: 'Étudiant régularisé',
+    chefEscalateSuccess: 'Transmis au Doyen',
+    confirmSuccess: 'Décision enregistrée',
+    confirmDegraded: 'Enregistré · PROGRES hors ligne',
+    errorGeneric: 'Action impossible',
+    motifShort: 'Motif',
+    decisionShort: 'Décision',
   },
   en: {
-    badge: 'W3 · REFERRALS, EXCLUSIONS & AUDIT',
-    heading: 'Attendance Referral & Exclusion Workflow',
-    subheading:
-      'Triggered at 3 unjustified or 5 total absences → Dept Head review (N1) → Dean validation or refusal (N2) + PROGRES.',
-    refresh: 'Refresh',
-    proposeBtn: 'Refer to Dean (N1)',
-    cancel: 'Cancel',
-    proposeTitle: 'Refer Student File to Dean (N1)',
-    studentField: 'Student',
-    moduleField: 'Module',
-    avisField: 'Dept Head Reasoned Opinion',
-    avisPlaceholder: 'Justifications rejected after reaching 3 unjustified or 5 total absences...',
-    submitPropose: 'Submit to Dean',
-    submitting: 'Submitting...',
-    proposeSuccess: 'Dossier escalated to the Dean.',
-    chefAcceptSuccess: 'Justifications accepted: student cleared without Dean escalation.',
-    chefEscalateSuccess: 'Justifications rejected: dossier escalated to the Dean.',
-    confirmSuccess: 'Dean decision recorded and synchronized.',
-    confirmDegraded:
-      'Decision confirmed with verification code, but PROGRES is offline (degraded mode).',
-    loading: 'Loading exclusion dossiers...',
-    emptyExclusions: 'No exclusion dossiers found for your scope.',
-    absenceCountersLabel: 'Absence Counters',
-    unjustified: 'unexc.',
-    totalAbsLabel: 'Total',
-    justifiedShort: 'excused',
-    motifLabel: 'Motif / Opinion',
-    decisionCommentLabel: 'Decision',
-    progresSynced: 'PROGRES Synced',
-    progresPending: 'PROGRES Sync Pending',
-    statusPendingChef: 'DEPT HEAD REVIEW (N1)',
-    statusExonere: 'CLEARED (N1)',
-    statusProposed: 'WITH DEAN (N2)',
-    statusConfirmed: 'CONFIRMED EXCLUSION (N2)',
-    statusRefused: 'DEAN REFUSED (N2)',
-    filterAll: 'All',
-    downloadPdf: 'Download PDF',
-    downloadingPdf: 'Generating PDF...',
-    verifyLinkLabel: 'Verify',
-    chefReviewBox: 'Dept Head Justification Review (N1)',
-    chefCommentPlaceholder: 'Reason for accepting or rejecting justifications...',
-    chefAcceptBtn: 'Accept Justifications',
-    chefEscalateBtn: 'Reject & Escalate to Dean',
-    deanDecisionBox: 'Dean Exclusion Decision (N2)',
-    deanCommentPlaceholder: 'Optional official Dean comment...',
-    confirmBtn: 'Confirm Exclusion',
-    refuseBtn: 'Refuse Exclusion',
-    auditTitle: 'Immutable Admin Audit Trail',
-    auditSubtitle: 'Live governance & delegation event stream — restricted strictly to N2 and N3.',
-    auditRestricted: 'The admin audit log is restricted exclusively to N2 (Dean) and N3 (Rectorate).',
-    allEntities: 'All',
-    emptyAudit: 'No audit logs match this filter.',
-    errorGeneric: 'Unable to complete the request.',
+    titleDept: 'Exclusions · Dept',
+    titleDean: 'Exclusions · Dean',
+    titleDefault: 'Exclusions',
+    referBtn: 'Refer to Dean',
+    cancel: 'Close',
+    tabInboxDept: 'Review',
+    tabInboxDean: 'Pending',
+    tabWithDean: 'With Dean',
+    tabDone: 'Closed',
+    tabConfirmed: 'Confirmed',
+    tabRefused: 'Refused',
+    tabDept: 'Department',
+    tabAll: 'All',
+    swipeHintDept: 'Swipe right to clear · left to send to Dean',
+    swipeHintDean: 'Swipe right to refuse · left to confirm',
+    acceptShort: 'Clear',
+    escalateShort: 'To Dean',
+    confirmShort: 'Confirm',
+    refuseShort: 'Refuse',
+    deptLabel: 'Dept',
+    deanLabel: 'Dean',
+    progresLabel: 'PROGRES',
+    statusPendingChef: 'Dept Review',
+    statusProposed: 'With Dean',
+    statusConfirmed: 'Confirmed',
+    statusRefused: 'Refused',
+    statusExonere: 'Cleared',
+    notePlaceholder: 'Optional note...',
+    studentLabel: 'Student',
+    moduleLabel: 'Module',
+    reasonPlaceholder: 'Referral reason...',
+    defaultReferReason: 'Exceeded module absence threshold',
+    slideToRefer: 'Slide to send to Dean',
+    referNow: 'Send to Dean',
+    flaggedQuickPick: 'Threshold exceeded',
+    emptyInbox: 'Nothing waiting for your decision',
+    emptyList: 'No files in this view',
+    loading: 'Loading...',
+    pdf: 'PDF',
+    verify: 'QR',
+    retrySync: 'Sync',
+    progresSynced: 'Synced',
+    progresPending: 'Sync pending',
+    proposeSuccess: 'Sent to Dean',
+    chefAcceptSuccess: 'Student cleared',
+    chefEscalateSuccess: 'Sent to Dean',
+    confirmSuccess: 'Decision saved',
+    confirmDegraded: 'Saved · PROGRES offline',
+    errorGeneric: 'Action failed',
+    motifShort: 'Reason',
+    decisionShort: 'Decision',
   },
 };
+
+/** Compact 3-step Apple progress strip: Dept → Dean → PROGRES */
+function MiniWorkflowStrip({
+  statut,
+  progresSynced,
+  deptLabel,
+  deanLabel,
+  progresLabel,
+}: {
+  statut: string;
+  progresSynced: boolean;
+  deptLabel: string;
+  deanLabel: string;
+  progresLabel: string;
+}) {
+  const deptDone = statut !== 'EN_ATTENTE_CHEF';
+  const deptCurrent = statut === 'EN_ATTENTE_CHEF';
+  const deanDone = statut === 'CONFIRMEE';
+  const deanRejected = statut === 'REFUSEE';
+  const deanCurrent = statut === 'PROPOSEE';
+  const deanSkipped = statut === 'EXONERE';
+  const progresDone = statut === 'CONFIRMEE' && progresSynced;
+  const progresPending = statut === 'CONFIRMEE' && !progresSynced;
+
+  const pillClass = (state: 'done' | 'current' | 'rejected' | 'idle') => {
+    if (state === 'done') return 'bg-[#EAF6EE] text-[#00752E]';
+    if (state === 'current') return 'bg-[#FEF3C7] text-[#92400E]';
+    if (state === 'rejected') return 'bg-[#FDECEB] text-[#AC1300]';
+    return 'bg-[#F5F5F7] text-[#8E8E93]';
+  };
+
+  return (
+    <div className="flex items-center gap-1.5 text-[10px] font-semibold">
+      <span
+        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 ${pillClass(
+          deptDone ? 'done' : deptCurrent ? 'current' : 'idle'
+        )}`}
+      >
+        <Building2 className="h-3 w-3" />
+        <span>{deptLabel}</span>
+      </span>
+
+      <span className="h-[1px] w-2.5 bg-[#E5E5EA]" aria-hidden="true" />
+
+      <span
+        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 ${pillClass(
+          deanDone
+            ? 'done'
+            : deanCurrent
+              ? 'current'
+              : deanRejected
+                ? 'rejected'
+                : deanSkipped
+                  ? 'idle'
+                  : 'idle'
+        )}`}
+      >
+        <Landmark className="h-3 w-3" />
+        <span>{deanLabel}</span>
+      </span>
+
+      <span className="h-[1px] w-2.5 bg-[#E5E5EA]" aria-hidden="true" />
+
+      <span
+        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-mono ${pillClass(
+          progresDone ? 'done' : progresPending ? 'current' : 'idle'
+        )}`}
+      >
+        <Check className="h-3 w-3" />
+        <span>{progresLabel}</span>
+      </span>
+    </div>
+  );
+}
+
+/** Tactile Apple "Slide to Send" control for manual referrals */
+function SlideToReferControl({
+  label,
+  disabled,
+  busy,
+  onTrigger,
+}: {
+  label: string;
+  disabled: boolean;
+  busy: boolean;
+  onTrigger: () => void;
+}) {
+  const trackRef = useRef<HTMLDivElement>(null);
+  const x = useMotionValue(0);
+  const [maxTravel, setMaxTravel] = useState(200);
+  const textOpacity = useTransform(x, [0, maxTravel * 0.6], [1, 0]);
+  const fillWidth = useTransform(x, [0, maxTravel], ['0%', '100%']);
+
+  useEffect(() => {
+    const updateWidth = () => {
+      if (!trackRef.current) return;
+      const w = trackRef.current.offsetWidth;
+      setMaxTravel(Math.max(120, w - 52));
+    };
+    updateWidth();
+    window.addEventListener('resize', updateWidth);
+    return () => window.removeEventListener('resize', updateWidth);
+  }, []);
+
+  function handleDragEnd(_: MouseEvent | TouchEvent | PointerEvent, info: PanInfo) {
+    if (disabled || busy) return;
+    if (info.offset.x >= maxTravel * 0.68 || info.velocity.x > 450) {
+      onTrigger();
+    }
+  }
+
+  return (
+    <div
+      ref={trackRef}
+      dir="ltr"
+      className={`relative flex h-12 w-full items-center overflow-hidden rounded-full border border-[#E5E5EA] bg-[#F5F5F7] p-1 select-none ${
+        disabled ? 'opacity-50' : ''
+      }`}
+    >
+      <motion.div
+        style={{ width: fillWidth }}
+        className="pointer-events-none absolute inset-y-0 left-0 rounded-full bg-[#00752E]/15"
+      />
+      <motion.span
+        style={{ opacity: textOpacity }}
+        className="pointer-events-none w-full text-center text-xs font-semibold text-[#6E6E73]"
+      >
+        {busy ? '...' : label}
+      </motion.span>
+      <motion.button
+        type="button"
+        disabled={disabled || busy}
+        drag={disabled || busy ? false : 'x'}
+        dragConstraints={{ left: 0, right: maxTravel }}
+        dragElastic={0.05}
+        dragSnapToOrigin
+        onDragEnd={handleDragEnd}
+        onClick={() => {
+          if (!disabled && !busy) onTrigger();
+        }}
+        whileTap={{ scale: 0.95 }}
+        aria-label={label}
+        className="relative z-10 flex h-10 w-10 shrink-0 cursor-grab items-center justify-center rounded-full bg-[#00752E] text-white shadow-sm active:cursor-grabbing disabled:cursor-not-allowed"
+        style={{ x }}
+      >
+        {busy ? (
+          <RefreshCw className="h-4 w-4 animate-spin" />
+        ) : (
+          <Send className="h-4 w-4" />
+        )}
+      </motion.button>
+    </div>
+  );
+}
+
+interface SwipeableCardProps {
+  item: ExclusionItem;
+  lang: Lang;
+  isRtl: boolean;
+  canActDept: boolean;
+  canActDean: boolean;
+  canDownloadPdf: boolean;
+  busy: boolean;
+  downloadingPdf: boolean;
+  retryingSync: boolean;
+  noteValue: string;
+  onNoteChange: (val: string) => void;
+  onDeptAction: (decision: 'ACCEPT_JUSTIFICATIONS' | 'ESCALATE_TO_DEAN') => void;
+  onDeanAction: (statut: 'CONFIRMEE' | 'REFUSEE') => void;
+  onDownloadPdf: () => void;
+  onRetrySync: () => void;
+}
+
+function SwipeableExclusionCard({
+  item,
+  lang,
+  isRtl,
+  canActDept,
+  canActDean,
+  canDownloadPdf,
+  busy,
+  downloadingPdf,
+  retryingSync,
+  noteValue,
+  onNoteChange,
+  onDeptAction,
+  onDeanAction,
+  onDownloadPdf,
+  onRetrySync,
+}: SwipeableCardProps) {
+  const c = COPY[lang];
+  const [expanded, setExpanded] = useState(false);
+
+  const isActionable = (canActDept || canActDean) && !busy;
+  const x = useMotionValue(0);
+  const rightBackdropOpacity = useTransform(x, [12, 90], [0, 1]);
+  const leftBackdropOpacity = useTransform(x, [-90, -12], [1, 0]);
+
+  const nbNj = item.nb_absences_non_justifiees ?? 0;
+  const nbJust = item.nb_absences_justifiees ?? 0;
+  const nbTot = item.nb_absences_totales ?? nbNj + nbJust;
+  const maxNj = item.max_absences_non_justifiees ?? 3;
+  const maxTot = item.max_absences_totales ?? 5;
+
+  function handleDragEnd(_: MouseEvent | TouchEvent | PointerEvent, info: PanInfo) {
+    if (!isActionable) return;
+    const dx = info.offset.x;
+    const vx = info.velocity.x;
+
+    // Physical swipe right (x > 0): positive/clear (Accept justifications for N1, Refuse exclusion for N2)
+    if (dx > 95 || vx > 500) {
+      if (canActDept) onDeptAction('ACCEPT_JUSTIFICATIONS');
+      else if (canActDean) onDeanAction('REFUSEE');
+      return;
+    }
+
+    // Physical swipe left (x < 0): escalate/confirm (Send to Dean for N1, Confirm exclusion for N2)
+    if (dx < -95 || vx < -500) {
+      if (canActDept) onDeptAction('ESCALATE_TO_DEAN');
+      else if (canActDean) onDeanAction('CONFIRMEE');
+    }
+  }
+
+  const statusMeta = (() => {
+    switch (item.statut) {
+      case 'EN_ATTENTE_CHEF':
+        return {
+          icon: Clock,
+          bg: 'bg-[#FEF3C7]',
+          fg: 'text-[#D97706]',
+          label: c.statusPendingChef,
+        };
+      case 'PROPOSEE':
+        return {
+          icon: Send,
+          bg: 'bg-[#FEF3C7]',
+          fg: 'text-[#92400E]',
+          label: c.statusProposed,
+        };
+      case 'CONFIRMEE':
+        return {
+          icon: ShieldX,
+          bg: 'bg-[#FDECEB]',
+          fg: 'text-[#DC220B]',
+          label: c.statusConfirmed,
+        };
+      case 'REFUSEE':
+        return {
+          icon: ShieldCheck,
+          bg: 'bg-[#EAF6EE]',
+          fg: 'text-[#00752E]',
+          label: c.statusRefused,
+        };
+      case 'EXONERE':
+      default:
+        return {
+          icon: CheckCircle2,
+          bg: 'bg-[#EAF6EE]',
+          fg: 'text-[#00752E]',
+          label: c.statusExonere,
+        };
+    }
+  })();
+
+  const StatusIcon = statusMeta.icon;
+
+  return (
+    <motion.div
+      layout
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, scale: 0.97 }}
+      transition={{ duration: 0.18 }}
+      dir="ltr"
+      className="relative overflow-hidden rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7]"
+    >
+      {/* Swipe Reveal Backdrops (only for actionable items) */}
+      {isActionable && (
+        <>
+          <motion.div
+            style={{ opacity: rightBackdropOpacity }}
+            className="pointer-events-none absolute inset-y-0 left-0 flex items-center gap-2 bg-[#EAF6EE] px-5 text-[#00752E]"
+          >
+            <CheckCircle2 className="h-5 w-5" />
+            <span className="text-xs font-bold">
+              {canActDept ? c.acceptShort : c.refuseShort}
+            </span>
+          </motion.div>
+
+          <motion.div
+            style={{ opacity: leftBackdropOpacity }}
+            className="pointer-events-none absolute inset-y-0 right-0 flex items-center gap-2 bg-[#FDECEB] px-5 text-[#AC1300]"
+          >
+            <span className="text-xs font-bold">
+              {canActDept ? c.escalateShort : c.confirmShort}
+            </span>
+            {canActDept ? <Send className="h-4 w-4" /> : <ShieldX className="h-5 w-5" />}
+          </motion.div>
+        </>
+      )}
+
+      {/* Draggable Foreground Card */}
+      <motion.article
+        dir={isRtl ? 'rtl' : 'ltr'}
+        style={{ x }}
+        drag={isActionable ? 'x' : false}
+        dragConstraints={{ left: -140, right: 140 }}
+        dragElastic={0.18}
+        dragSnapToOrigin
+        onDragEnd={handleDragEnd}
+        whileDrag={{ scale: 0.99 }}
+        className={`relative z-10 bg-white p-3.5 sm:p-4 transition-shadow ${
+          isActionable ? 'cursor-grab active:cursor-grabbing' : ''
+        }`}
+      >
+        {/* Top Row: Icon + Name + Module + Absence Counters */}
+        <div className="flex items-center justify-between gap-3">
+          <button
+            type="button"
+            onPointerDownCapture={(e) => e.stopPropagation()}
+            onClick={() => setExpanded((v) => !v)}
+            className="flex min-w-0 flex-1 items-center gap-3 text-start cursor-pointer"
+          >
+            <div
+              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl ${statusMeta.bg} ${statusMeta.fg}`}
+            >
+              <StatusIcon className="h-5 w-5" />
+            </div>
+
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="truncate text-sm font-bold text-[#1D1D1F]">
+                  {item.etudiant_nom}
+                </span>
+                <span className="rounded-full bg-[#F5F5F7] px-2 py-0.5 font-mono text-[10px] font-semibold text-[#1D1D1F]">
+                  {item.module_code}
+                </span>
+              </div>
+
+              <div className="mt-1 flex flex-wrap items-center gap-2">
+                <MiniWorkflowStrip
+                  statut={item.statut}
+                  progresSynced={item.progres_synced}
+                  deptLabel={c.deptLabel}
+                  deanLabel={c.deanLabel}
+                  progresLabel={c.progresLabel}
+                />
+              </div>
+            </div>
+          </button>
+
+          {/* Right/End: Clean Numeric Absence Pills + Expand Chevron */}
+          <div className="flex shrink-0 items-center gap-1.5">
+            <div
+              dir="ltr"
+              className="flex items-center gap-1 rounded-full bg-[#FDECEB] px-2.5 py-1 font-mono text-xs font-bold text-[#DC220B]"
+              title="Unjustified"
+            >
+              <AlertCircle className="h-3.5 w-3.5" />
+              <span>
+                {nbNj}/{maxNj}
+              </span>
+            </div>
+            <div
+              dir="ltr"
+              className="hidden sm:flex items-center gap-1 rounded-full bg-[#F5F5F7] px-2.5 py-1 font-mono text-xs font-semibold text-[#1D1D1F]"
+              title="Total"
+            >
+              <CalendarX2 className="h-3.5 w-3.5 text-[#6E6E73]" />
+              <span>
+                {nbTot}/{maxTot}
+              </span>
+            </div>
+            <button
+              type="button"
+              onPointerDownCapture={(e) => e.stopPropagation()}
+              onClick={() => setExpanded((v) => !v)}
+              aria-label="Details"
+              className="flex h-8 w-8 items-center justify-center rounded-full text-[#6E6E73] transition-colors hover:bg-[#F5F5F7] hover:text-[#1D1D1F] cursor-pointer"
+            >
+              <ChevronDown
+                className={`h-4 w-4 transition-transform duration-200 ${
+                  expanded ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+          </div>
+        </div>
+
+        {/* One-Tap Action Bar (Always fast & obvious) */}
+        <div
+          onPointerDownCapture={(e) => e.stopPropagation()}
+          className="mt-3 flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#F5F5F7]"
+        >
+          <span className={`inline-flex items-center gap-1 text-[11px] font-semibold ${statusMeta.fg}`}>
+            <span>{statusMeta.label}</span>
+          </span>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {canActDept && (
+              <>
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.94 }}
+                  disabled={busy}
+                  onClick={() => onDeptAction('ACCEPT_JUSTIFICATIONS')}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#EAF6EE] px-3 py-1.5 text-xs font-semibold text-[#00752E] transition-colors hover:bg-[#00752E] hover:text-white cursor-pointer disabled:opacity-50"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  <span>{c.acceptShort}</span>
+                </motion.button>
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.94 }}
+                  disabled={busy}
+                  onClick={() => onDeptAction('ESCALATE_TO_DEAN')}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#1D1D1F] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#DC220B] cursor-pointer disabled:opacity-50"
+                >
+                  {busy ? (
+                    <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Send className="h-3.5 w-3.5" />
+                  )}
+                  <span>{c.escalateShort}</span>
+                </motion.button>
+              </>
+            )}
+
+            {canActDean && (
+              <>
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.94 }}
+                  disabled={busy}
+                  onClick={() => onDeanAction('REFUSEE')}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#EAF6EE] px-3 py-1.5 text-xs font-semibold text-[#00752E] transition-colors hover:bg-[#00752E] hover:text-white cursor-pointer disabled:opacity-50"
+                >
+                  <XCircle className="h-3.5 w-3.5" />
+                  <span>{c.refuseShort}</span>
+                </motion.button>
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.94 }}
+                  disabled={busy}
+                  onClick={() => onDeanAction('CONFIRMEE')}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#DC220B] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#AC1300] cursor-pointer disabled:opacity-50"
+                >
+                  {busy ? (
+                    <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <ShieldX className="h-3.5 w-3.5" />
+                  )}
+                  <span>{c.confirmShort}</span>
+                </motion.button>
+              </>
+            )}
+
+            {!canActDept && !canActDean && (
+              <>
+                {item.statut === 'CONFIRMEE' && !item.progres_synced && (
+                  <button
+                    type="button"
+                    disabled={retryingSync}
+                    onClick={onRetrySync}
+                    className="inline-flex items-center gap-1 rounded-full bg-[#FEF3C7] px-2.5 py-1 text-[11px] font-semibold text-[#92400E] hover:bg-[#D97706] hover:text-white cursor-pointer disabled:opacity-50"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${retryingSync ? 'animate-spin' : ''}`} />
+                    <span>{c.retrySync}</span>
+                  </button>
+                )}
+
+                {canDownloadPdf && (
+                  <button
+                    type="button"
+                    disabled={downloadingPdf}
+                    onClick={onDownloadPdf}
+                    className="inline-flex items-center gap-1 rounded-full bg-[#F5F5F7] px-2.5 py-1 text-[11px] font-semibold text-[#1D1D1F] hover:bg-[#EAF6EE] hover:text-[#00752E] cursor-pointer disabled:opacity-50"
+                  >
+                    <FileDown className="h-3.5 w-3.5 text-[#00752E]" />
+                    <span>{downloadingPdf ? '...' : c.pdf}</span>
+                  </button>
+                )}
+
+                {item.pdf_verification_code && (
+                  <Link
+                    href={`/verify/${encodeURIComponent(item.pdf_verification_code)}`}
+                    className="inline-flex items-center gap-1 rounded-full bg-[#EAF6EE] px-2.5 py-1 font-mono text-[11px] font-semibold text-[#00752E] hover:bg-[#00752E] hover:text-white"
+                  >
+                    <QrCode className="h-3.5 w-3.5" />
+                    <span>{c.verify}</span>
+                  </Link>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* Progressive Disclosure Drawer (Note input + optional metadata) */}
+        <AnimatePresence initial={false}>
+          {expanded && (
+            <motion.div
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: 'auto', opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              transition={{ duration: 0.2 }}
+              onPointerDownCapture={(e) => e.stopPropagation()}
+              className="overflow-hidden"
+            >
+              <div className="mt-3 space-y-2.5 border-t border-[#E5E5EA] pt-3 text-xs">
+                {(canActDept || canActDean) && (
+                  <input
+                    type="text"
+                    value={noteValue}
+                    onChange={(e) => onNoteChange(e.target.value)}
+                    placeholder={c.notePlaceholder}
+                    className="w-full rounded-xl border border-[#E5E5EA] bg-[#FBFBFD] px-3 py-2 text-xs text-[#1D1D1F] placeholder:text-[#6E6E73] focus:border-[#00752E] focus:outline-none"
+                  />
+                )}
+
+                <div className="flex flex-wrap items-center gap-3 text-[11px] text-[#6E6E73]">
+                  <span>{item.module_nom}</span>
+                  {item.etudiant_matricule && (
+                    <span dir="ltr" className="font-mono">
+                      #{item.etudiant_matricule}
+                    </span>
+                  )}
+                  <span dir="ltr" className="font-mono">
+                    {formatShortDate(item.date_decision ?? item.date_proposition, lang)}
+                  </span>
+                </div>
+
+                {item.motif && (
+                  <div className="rounded-xl bg-[#F5F5F7] px-3 py-2 text-[11px] text-[#1D1D1F]">
+                    <span className="font-semibold text-[#6E6E73]">{c.motifShort}: </span>
+                    {item.motif}
+                  </div>
+                )}
+
+                {item.commentaire_decision && (
+                  <div className="rounded-xl bg-[#EAF6EE]/60 px-3 py-2 text-[11px] text-[#1D1D1F]">
+                    <span className="font-semibold text-[#00752E]">{c.decisionShort}: </span>
+                    {item.commentaire_decision}
+                  </div>
+                )}
+
+                {canDownloadPdf && (canActDept || canActDean) && (
+                  <div className="flex items-center justify-end">
+                    <button
+                      type="button"
+                      disabled={downloadingPdf}
+                      onClick={onDownloadPdf}
+                      className="inline-flex items-center gap-1 rounded-full bg-[#F5F5F7] px-3 py-1 text-[11px] font-semibold text-[#1D1D1F] hover:bg-[#EAF6EE] hover:text-[#00752E] cursor-pointer"
+                    >
+                      <FileDown className="h-3.5 w-3.5 text-[#00752E]" />
+                      <span>{c.pdf}</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </motion.article>
+    </motion.div>
+  );
+}
 
 export function W3ExclusionsAuditPanel({
   userId,
@@ -421,6 +946,7 @@ export function W3ExclusionsAuditPanel({
   onDataChanged,
 }: W3ExclusionsAuditPanelProps) {
   const { lang } = useLanguage();
+  const isRtl = lang === 'ar';
   const c = COPY[lang];
 
   const stored = useMemo(() => readStoredUser(), []);
@@ -433,62 +959,65 @@ export function W3ExclusionsAuditPanel({
   const isR2 = effectiveRole === 'R2_ADJOINT';
   const canConfirmExclusions =
     isN2 || (isR2 && delegatedPermissions.includes('CONFIRM_EXCLUSIONS'));
-  // Admin Audit Log is strictly ONLY for N2 and N3 (not N1, not R2).
-  const canReadAdminLog = isN2 || isN3;
   const canDownloadPdf =
     isN1 || canConfirmExclusions || effectiveRole === 'A1_ETUDIANT';
 
   const [exclusions, setExclusions] = useState<ExclusionItem[]>([]);
-  const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
   const [students, setStudents] = useState<MetaStudent[]>([]);
   const [modules, setModules] = useState<MetaModule[]>([]);
   const [flaggedCandidates, setFlaggedCandidates] = useState<FlaggedCandidate[]>([]);
-  const [retryingId, setRetryingId] = useState<string | null>(null);
 
   const [loading, setLoading] = useState(true);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [successMsg, setSuccessMsg] = useState<string | null>(null);
-  const [degradedWarning, setDegradedWarning] = useState<string | null>(null);
+  const [toast, setToast] = useState<{
+    type: 'success' | 'warning' | 'error';
+    text: string;
+  } | null>(null);
 
-  // N1 propose exclusion form
-  const [showProposeForm, setShowProposeForm] = useState(false);
+  // Quick manual referral sheet (N1)
+  const [showProposeSheet, setShowProposeSheet] = useState(false);
   const [propStudentId, setPropStudentId] = useState('');
   const [propModuleId, setPropModuleId] = useState('');
   const [propAvis, setPropAvis] = useState('');
   const [proposing, setProposing] = useState(false);
 
-  // N1 Chef de Département & N2 Dean review comments
-  const [chefComments, setChefComments] = useState<Record<string, string>>({});
-  const [chefBusyId, setChefBusyId] = useState<string | null>(null);
-  const [decisionComments, setDecisionComments] = useState<Record<string, string>>({});
-  const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  // Per-card optional notes & busy state
+  const [notes, setNotes] = useState<Record<string, string>>({});
+  const [busyId, setBusyId] = useState<string | null>(null);
   const [downloadingPdfId, setDownloadingPdfId] = useState<string | null>(null);
-  const [statusFilter, setStatusFilter] = useState<string>('ALL');
+  const [retryingId, setRetryingId] = useState<string | null>(null);
 
-  // Audit filter
-  const [entityFilter, setEntityFilter] = useState<string>('ALL');
+  // Role-tailored default tab: Dept reviews EN_ATTENTE_CHEF, Dean validates PROPOSEE
+  const [activeTab, setActiveTab] = useState<TabKey>('INBOX');
+
+  const showToast = useCallback(
+    (type: 'success' | 'warning' | 'error', text: string) => {
+      setToast({ type, text });
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = window.setTimeout(() => setToast(null), 4000);
+    return () => window.clearTimeout(t);
+  }, [toast]);
 
   const fetchData = useCallback(async () => {
     try {
-      const [exRes, auditRes, meta, sumRes] = await Promise.all([
-        isN3 ? Promise.resolve<ExclusionsResponse>({ count: 0, decisions: [] }) : apiRequest<ExclusionsResponse>('/exclusions'),
-        canReadAdminLog ? apiRequest<AuditResponse>('/audit').catch(() => null) : Promise.resolve(null),
+      const [exRes, meta, sumRes] = await Promise.all([
+        isN3
+          ? Promise.resolve<ExclusionsResponse>({ count: 0, decisions: [] })
+          : apiRequest<ExclusionsResponse>('/exclusions'),
         isN1 ? apiRequest<EdtMetaResponse>('/edt/meta').catch(() => null) : Promise.resolve(null),
         isN1
-          ? apiRequest<{ studentStats?: FlaggedCandidate[] }>('/presences/summary').catch(() => null)
+          ? apiRequest<{ studentStats?: FlaggedCandidate[] }>('/presences/summary').catch(
+              () => null
+            )
           : Promise.resolve(null),
       ]);
 
       const items = exRes.exclusions ?? exRes.decisions ?? [];
       setExclusions(Array.isArray(items) ? items : []);
-
-      // CRITICAL: Admin audit log is strictly ONLY exposed to N2_DOYEN and N3_RECTORAT
-      if (canReadAdminLog && auditRes) {
-        const logs = auditRes.audit_logs ?? auditRes.logs ?? [];
-        setAuditLogs(Array.isArray(logs) ? logs : []);
-      } else {
-        setAuditLogs([]);
-      }
 
       if (isN1) {
         const stList = Array.isArray(meta?.etudiants) ? meta.etudiants : [];
@@ -500,14 +1029,12 @@ export function W3ExclusionsAuditPanel({
         const flagged = (sumRes?.studentStats ?? []).filter((s) => s.thresholdExceeded);
         setFlaggedCandidates(flagged);
       }
-
-      setErrorMsg(null);
     } catch (err) {
-      setErrorMsg(err instanceof ApiError ? err.message : c.errorGeneric);
+      showToast('error', err instanceof ApiError ? err.message : c.errorGeneric);
     } finally {
       setLoading(false);
     }
-  }, [canReadAdminLog, isN1, isN3, c.errorGeneric]);
+  }, [isN1, isN3, c.errorGeneric, showToast]);
 
   useEffect(() => {
     let active = true;
@@ -520,111 +1047,102 @@ export function W3ExclusionsAuditPanel({
     };
   }, [fetchData, effectiveRole, effectiveUserId]);
 
-  async function handleProposeExclusion(e: React.FormEvent) {
-    e.preventDefault();
-    if (!propStudentId || !propModuleId || !propAvis.trim()) return;
+  async function handleProposeExclusion() {
+    if (!propStudentId || !propModuleId || proposing) return;
     setProposing(true);
-    setErrorMsg(null);
-    setSuccessMsg(null);
-    setDegradedWarning(null);
-
     try {
       await apiRequest('/exclusions', {
         method: 'POST',
         body: JSON.stringify({
           etudiant_id: propStudentId,
           module_id: propModuleId,
-          avis_motive: propAvis.trim(),
+          avis_motive: propAvis.trim() || c.defaultReferReason,
         }),
       });
       setPropAvis('');
-      setShowProposeForm(false);
-      setSuccessMsg(c.proposeSuccess);
+      setShowProposeSheet(false);
+      showToast('success', c.proposeSuccess);
       await fetchData();
       onDataChanged?.();
     } catch (err) {
-      setErrorMsg(err instanceof ApiError ? err.message : c.errorGeneric);
+      showToast('error', err instanceof ApiError ? err.message : c.errorGeneric);
     } finally {
       setProposing(false);
     }
   }
 
   async function handleChefReview(
-    exclusionId: string,
+    item: ExclusionItem,
     decision: 'ACCEPT_JUSTIFICATIONS' | 'ESCALATE_TO_DEAN'
   ) {
-    setChefBusyId(exclusionId);
-    setErrorMsg(null);
-    setSuccessMsg(null);
-    setDegradedWarning(null);
+    setBusyId(item.id);
     try {
-      const comment = (chefComments[exclusionId] || '').trim();
-      await apiRequest(`/exclusions/${encodeURIComponent(exclusionId)}/chef-review`, {
+      const comment = (notes[item.id] || '').trim();
+      const fallbackMotif =
+        item.motif ||
+        `${item.nb_absences_non_justifiees}/${item.max_absences_non_justifiees ?? 3} NJ`;
+      await apiRequest(`/exclusions/${encodeURIComponent(item.id)}/chef-review`, {
         method: 'PATCH',
         body: JSON.stringify({
           decision,
-          avis_motive: comment,
+          avis_motive: comment || (decision === 'ESCALATE_TO_DEAN' ? fallbackMotif : ''),
           commentaire_decision: comment,
         }),
       });
-      setSuccessMsg(
+      showToast(
+        'success',
         decision === 'ACCEPT_JUSTIFICATIONS' ? c.chefAcceptSuccess : c.chefEscalateSuccess
       );
       await fetchData();
       onDataChanged?.();
     } catch (err) {
-      setErrorMsg(err instanceof ApiError ? err.message : c.errorGeneric);
+      showToast('error', err instanceof ApiError ? err.message : c.errorGeneric);
     } finally {
-      setChefBusyId(null);
+      setBusyId(null);
     }
   }
 
   async function handleConfirmDecision(
-    exclusionId: string,
+    item: ExclusionItem,
     statut: 'CONFIRMEE' | 'REFUSEE'
   ) {
-    setConfirmingId(exclusionId);
-    setErrorMsg(null);
-    setSuccessMsg(null);
-    setDegradedWarning(null);
-
+    setBusyId(item.id);
     try {
       const res = await apiRequest<ConfirmExclusionResponse>(
-        `/exclusions/${encodeURIComponent(exclusionId)}/confirm`,
+        `/exclusions/${encodeURIComponent(item.id)}/confirm`,
         {
           method: 'PATCH',
           body: JSON.stringify({
             statut,
-            commentaire_decision: (decisionComments[exclusionId] || '').trim(),
+            commentaire_decision: (notes[item.id] || '').trim(),
           }),
         }
       );
 
       if (res.modeDegrade) {
-        setDegradedWarning(c.confirmDegraded);
+        showToast('warning', c.confirmDegraded);
       } else {
-        setSuccessMsg(c.confirmSuccess);
+        showToast('success', c.confirmSuccess);
       }
 
       await fetchData();
       onDataChanged?.();
     } catch (err) {
-      setErrorMsg(err instanceof ApiError ? err.message : c.errorGeneric);
+      showToast('error', err instanceof ApiError ? err.message : c.errorGeneric);
     } finally {
-      setConfirmingId(null);
+      setBusyId(null);
     }
   }
 
   async function handleDownloadPdf(exclusionId: string) {
     setDownloadingPdfId(exclusionId);
-    setErrorMsg(null);
     try {
       await apiDownloadBlob(
         `/exclusions/${encodeURIComponent(exclusionId)}/pdf`,
         `decision-exclusion-${exclusionId}.pdf`
       );
     } catch (err) {
-      setErrorMsg(err instanceof ApiError ? err.message : c.errorGeneric);
+      showToast('error', err instanceof ApiError ? err.message : c.errorGeneric);
     } finally {
       setDownloadingPdfId(null);
     }
@@ -632,620 +1150,356 @@ export function W3ExclusionsAuditPanel({
 
   async function handleRetrySync(exclusionId: string) {
     setRetryingId(exclusionId);
-    setErrorMsg(null);
-    setSuccessMsg(null);
-    setDegradedWarning(null);
     try {
       const res = await apiRequest<ConfirmExclusionResponse>(
         `/exclusions/${encodeURIComponent(exclusionId)}/retry-sync`,
         { method: 'POST' }
       );
       if (res.modeDegrade) {
-        setDegradedWarning(c.confirmDegraded);
+        showToast('warning', c.confirmDegraded);
       } else {
-        setSuccessMsg(c.confirmSuccess);
+        showToast('success', c.confirmSuccess);
       }
       await fetchData();
     } catch (err) {
-      setErrorMsg(err instanceof ApiError ? err.message : c.errorGeneric);
+      showToast('error', err instanceof ApiError ? err.message : c.errorGeneric);
     } finally {
       setRetryingId(null);
     }
   }
 
-  function getStatutBadge(statut: string): { variant: 'green' | 'orange' | 'red'; label: string } {
-    if (statut === 'CONFIRMEE') return { variant: 'red', label: c.statusConfirmed };
-    if (statut === 'REFUSEE') return { variant: 'green', label: c.statusRefused };
-    if (statut === 'EXONERE') return { variant: 'green', label: c.statusExonere };
-    if (statut === 'EN_ATTENTE_CHEF') return { variant: 'orange', label: c.statusPendingChef };
-    return { variant: 'orange', label: c.statusProposed };
-  }
+  const counts = useMemo(() => {
+    const pendingChef = exclusions.filter((e) => e.statut === 'EN_ATTENTE_CHEF').length;
+    const withDean = exclusions.filter((e) => e.statut === 'PROPOSEE').length;
+    const confirmed = exclusions.filter((e) => e.statut === 'CONFIRMEE').length;
+    const refused = exclusions.filter((e) => e.statut === 'REFUSEE').length;
+    const exonere = exclusions.filter((e) => e.statut === 'EXONERE').length;
+    return {
+      pendingChef,
+      withDean,
+      confirmed,
+      refused,
+      done: confirmed + refused + exonere,
+      dept: pendingChef + exonere,
+      all: exclusions.length,
+    };
+  }, [exclusions]);
+
+  const tabs: Array<{ key: TabKey; label: string; count: number }> = useMemo(() => {
+    if (isN1) {
+      return [
+        { key: 'INBOX', label: c.tabInboxDept, count: counts.pendingChef },
+        { key: 'WITH_DEAN', label: c.tabWithDean, count: counts.withDean },
+        { key: 'DONE', label: c.tabDone, count: counts.done },
+        { key: 'ALL', label: c.tabAll, count: counts.all },
+      ];
+    }
+    if (canConfirmExclusions) {
+      return [
+        { key: 'INBOX', label: c.tabInboxDean, count: counts.withDean },
+        { key: 'CONFIRMED', label: c.tabConfirmed, count: counts.confirmed },
+        { key: 'REFUSED', label: c.tabRefused, count: counts.refused },
+        { key: 'DEPT', label: c.tabDept, count: counts.dept },
+      ];
+    }
+    return [{ key: 'ALL', label: c.tabAll, count: counts.all }];
+  }, [isN1, canConfirmExclusions, c, counts]);
 
   const filteredExclusions = useMemo(() => {
-    if (statusFilter === 'ALL') return exclusions;
-    return exclusions.filter((e) => e.statut === statusFilter);
-  }, [exclusions, statusFilter]);
-
-  const entityTypes = useMemo(() => {
-    const set = new Set<string>();
-    for (const log of auditLogs) {
-      if (log.entite_type) set.add(log.entite_type.toUpperCase());
+    if (activeTab === 'ALL') return exclusions;
+    if (activeTab === 'INBOX') {
+      if (isN1) return exclusions.filter((e) => e.statut === 'EN_ATTENTE_CHEF');
+      if (canConfirmExclusions) return exclusions.filter((e) => e.statut === 'PROPOSEE');
+      return exclusions;
     }
-    return Array.from(set);
-  }, [auditLogs]);
+    if (activeTab === 'WITH_DEAN') return exclusions.filter((e) => e.statut === 'PROPOSEE');
+    if (activeTab === 'CONFIRMED') return exclusions.filter((e) => e.statut === 'CONFIRMEE');
+    if (activeTab === 'REFUSED') return exclusions.filter((e) => e.statut === 'REFUSEE');
+    if (activeTab === 'DONE') {
+      return exclusions.filter(
+        (e) => e.statut === 'CONFIRMEE' || e.statut === 'REFUSEE' || e.statut === 'EXONERE'
+      );
+    }
+    if (activeTab === 'DEPT') {
+      return exclusions.filter(
+        (e) => e.statut === 'EN_ATTENTE_CHEF' || e.statut === 'EXONERE'
+      );
+    }
+    return exclusions;
+  }, [exclusions, activeTab, isN1, canConfirmExclusions]);
 
-  const filteredAuditLogs = useMemo(() => {
-    if (entityFilter === 'ALL') return auditLogs;
-    return auditLogs.filter(
-      (log) => log.entite_type.toUpperCase() === entityFilter
-    );
-  }, [auditLogs, entityFilter]);
+  const hasActionableInView = useMemo(
+    () =>
+      filteredExclusions.some(
+        (item) =>
+          (isN1 && item.statut === 'EN_ATTENTE_CHEF') ||
+          (canConfirmExclusions && item.statut === 'PROPOSEE')
+      ),
+    [filteredExclusions, isN1, canConfirmExclusions]
+  );
+
+  const headerTitle = isN1 ? c.titleDept : canConfirmExclusions ? c.titleDean : c.titleDefault;
 
   return (
-    <section className="rounded-3xl border border-[#E5E5EA] bg-white p-4 sm:p-6">
-      {/* Header */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div className="min-w-0">
-          <div className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold text-[#00752E]">
-            <ShieldCheck className="h-4 w-4 shrink-0" />
-            <span>{c.badge}</span>
+    <section className="space-y-4">
+      {/* Minimal Apple Header */}
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#EAF6EE] text-[#00752E]">
+            {isN1 ? <Building2 className="h-5 w-5" /> : <Landmark className="h-5 w-5" />}
           </div>
-          <h2 className="mt-1 text-lg font-bold text-[#1D1D1F] sm:text-xl">{c.heading}</h2>
-          <p className="mt-0.5 text-xs leading-relaxed text-[#6E6E73] sm:text-sm">
-            {c.subheading}
-          </p>
+          <h2 className="truncate text-lg font-bold tracking-tight text-[#1D1D1F] sm:text-xl">
+            {headerTitle}
+          </h2>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
+        <div className="flex items-center gap-2 shrink-0">
+          <motion.button
             type="button"
+            whileTap={{ scale: 0.92 }}
             disabled={loading}
             onClick={() => {
               setLoading(true);
               void fetchData();
             }}
-            className="inline-flex items-center gap-1.5 rounded-full border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-1.5 text-xs font-medium text-[#1D1D1F] transition-colors hover:bg-white cursor-pointer disabled:opacity-60"
+            aria-label="Refresh"
+            className="flex h-9 w-9 items-center justify-center rounded-full border border-[#E5E5EA] bg-white text-[#1D1D1F] transition-colors hover:bg-[#F5F5F7] cursor-pointer disabled:opacity-50"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-            <span>{c.refresh}</span>
-          </button>
+            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+          </motion.button>
 
           {isN1 && (
-            <button
+            <motion.button
               type="button"
-              onClick={() => setShowProposeForm((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[#00752E] px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#005C24] cursor-pointer"
+              whileTap={{ scale: 0.95 }}
+              onClick={() => setShowProposeSheet((prev) => !prev)}
+              className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#00752E] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#005C24] cursor-pointer"
             >
-              <FilePlus2 className="h-3.5 w-3.5" />
-              <span>{showProposeForm ? c.cancel : c.proposeBtn}</span>
-            </button>
+              {showProposeSheet ? <X className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
+              <span>{showProposeSheet ? c.cancel : c.referBtn}</span>
+            </motion.button>
           )}
         </div>
       </div>
 
-      {/* Feedback Banners */}
-      {successMsg && (
-        <div
-          role="status"
-          className="mt-4 flex items-center gap-2 rounded-2xl border border-[#00752E]/25 bg-[#EAF6EE] p-3.5 text-xs font-medium text-[#00752E]"
-        >
-          <CheckCircle2 className="h-4 w-4 shrink-0" />
-          <span>{successMsg}</span>
-        </div>
-      )}
-
-      {degradedWarning && (
-        <div
-          role="status"
-          className="mt-4 flex items-start gap-2.5 rounded-2xl border border-[#D97706]/35 bg-[#FEF3C7] p-3.5 text-xs font-medium text-[#92400E]"
-        >
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#D97706]" />
-          <span>{degradedWarning}</span>
-        </div>
-      )}
-
-      {errorMsg && (
-        <div
-          role="alert"
-          className="mt-4 flex items-center gap-2 rounded-2xl border border-[#DC220B]/25 bg-[#FDECEB] p-3.5 text-xs font-medium text-[#AC1300]"
-        >
-          <ShieldAlert className="h-4 w-4 shrink-0 text-[#DC220B]" />
-          <span>{errorMsg}</span>
-        </div>
-      )}
-
-      {/* N1 Propose Exclusion Form */}
-      {isN1 && showProposeForm && (
-        <form
-          onSubmit={(e) => void handleProposeExclusion(e)}
-          className="mt-4 rounded-2xl border border-[#00752E]/25 bg-[#F5F5F7] p-4 space-y-3"
-        >
-          <div className="text-sm font-bold text-[#1D1D1F]">{c.proposeTitle}</div>
-          {flaggedCandidates.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              {flaggedCandidates.slice(0, 6).map((fc) => (
-                <button
-                  key={`${fc.etudiant_id}-${fc.module_id}`}
-                  type="button"
-                  onClick={() => {
-                    setPropStudentId(fc.etudiant_id);
-                    setPropModuleId(fc.module_id);
-                    setPropAvis(
-                      `Dépassement réglementaire ${fc.module_code} : ${fc.absentCount}/${fc.maxUnjustified ?? 3} non justifiées · ${fc.totalAbsencesCount}/${fc.maxTotalAbsences ?? 5} totales`
-                    );
-                  }}
-                  className="rounded-full border border-[#DC220B]/30 bg-[#FDECEB] px-2.5 py-1 text-[11px] font-semibold text-[#AC1300] hover:bg-[#DC220B] hover:text-white cursor-pointer"
-                >
-                  {fc.etudiant_nom} · {fc.module_code} ({fc.absentCount}/3 NJ · {fc.totalAbsencesCount}/5)
-                </button>
-              ))}
-            </div>
-          )}
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <label className="block space-y-1">
-              <span className="text-xs font-semibold text-[#1D1D1F]">{c.studentField}</span>
-              <select
-                value={propStudentId}
-                onChange={(e) => setPropStudentId(e.target.value)}
-                required
-                className="w-full rounded-xl border border-[#E5E5EA] bg-white px-3 py-2 text-xs text-[#1D1D1F] focus:border-[#00752E] focus:outline-none"
-              >
-                {students.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.nom_complet} {s.matricule ? `(${s.matricule})` : ''}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="block space-y-1">
-              <span className="text-xs font-semibold text-[#1D1D1F]">{c.moduleField}</span>
-              <select
-                value={propModuleId}
-                onChange={(e) => setPropModuleId(e.target.value)}
-                required
-                className="w-full rounded-xl border border-[#E5E5EA] bg-white px-3 py-2 text-xs text-[#1D1D1F] focus:border-[#00752E] focus:outline-none"
-              >
-                {modules.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.code} — {m.intitule || m.nom || m.code}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-
-          <label className="block space-y-1">
-            <span className="text-xs font-semibold text-[#1D1D1F]">{c.avisField}</span>
-            <textarea
-              rows={2}
-              required
-              value={propAvis}
-              onChange={(e) => setPropAvis(e.target.value)}
-              placeholder={c.avisPlaceholder}
-              className="w-full rounded-xl border border-[#E5E5EA] bg-white px-3 py-2 text-xs text-[#1D1D1F] placeholder:text-[#6E6E73] focus:border-[#00752E] focus:outline-none"
-            />
-          </label>
-
-          <div className="flex flex-wrap justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setShowProposeForm(false)}
-              className="rounded-full border border-[#E5E5EA] bg-white px-4 py-1.5 text-xs font-medium text-[#6E6E73] cursor-pointer"
-            >
-              {c.cancel}
-            </button>
-            <button
-              type="submit"
-              disabled={proposing || !propStudentId || !propModuleId || !propAvis.trim()}
-              className="rounded-full bg-[#00752E] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#005C24] cursor-pointer disabled:opacity-60"
-            >
-              {proposing ? c.submitting : c.submitPropose}
-            </button>
-          </div>
-        </form>
-      )}
-
-      {/* Main Content Grid */}
-      <div className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-12">
-        {/* Exclusions Column (hidden for N3 Rectorat who views Admin Audit Log) */}
-        {!isN3 && (
-          <div className={canReadAdminLog ? 'space-y-3 lg:col-span-7' : 'space-y-3 lg:col-span-12'}>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {[
-              { id: 'ALL', label: c.filterAll },
-              { id: 'EN_ATTENTE_CHEF', label: c.statusPendingChef },
-              { id: 'PROPOSEE', label: c.statusProposed },
-              { id: 'CONFIRMEE', label: c.statusConfirmed },
-              { id: 'EXONERE', label: c.statusExonere },
-              { id: 'REFUSEE', label: c.statusRefused },
-            ].map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setStatusFilter(tab.id)}
-                className={`rounded-full border px-3 py-1 text-[11px] font-semibold cursor-pointer ${
-                  statusFilter === tab.id
-                    ? 'border-[#1D1D1F] bg-[#1D1D1F] text-white'
-                    : 'border-[#E5E5EA] bg-[#F5F5F7] text-[#6E6E73] hover:text-[#1D1D1F]'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-
-          {loading ? (
-            <div className="rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7] p-6 text-center text-xs text-[#6E6E73]">
-              {c.loading}
-            </div>
-          ) : filteredExclusions.length === 0 ? (
-            <div className="rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7] p-6 text-center text-xs text-[#6E6E73]">
-              {c.emptyExclusions}
-            </div>
-          ) : (
-            filteredExclusions.map((ex) => {
-              const badge = getStatutBadge(ex.statut);
-              const isChefBusy = chefBusyId === ex.id;
-              const isConfirming = confirmingId === ex.id;
-              const isDownloading = downloadingPdfId === ex.id;
-              const nbNj = ex.nb_absences_non_justifiees ?? 0;
-              const nbJust = ex.nb_absences_justifiees ?? 0;
-              const nbTot = ex.nb_absences_totales ?? nbNj + nbJust;
-              const maxNj = ex.max_absences_non_justifiees ?? 3;
-              const maxTot = ex.max_absences_totales ?? 5;
-
-              return (
-                <article
-                  key={ex.id}
-                  className="rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7] p-4 space-y-3.5"
-                >
-                  {/* Top Summary */}
-                  <div className="flex flex-col gap-2.5 sm:flex-row sm:items-start sm:justify-between">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="rounded-full bg-[#1D1D1F] px-2.5 py-0.5 font-mono text-[10px] font-semibold text-white">
-                          {ex.module_code}
-                        </span>
-                        <StatusBadge variant={badge.variant} mono>
-                          {badge.label}
-                        </StatusBadge>
-                        {ex.statut === 'CONFIRMEE' && (
-                          <div className="inline-flex items-center gap-1.5">
-                            <StatusBadge
-                              variant={ex.progres_synced ? 'green' : 'orange'}
-                              mono
-                            >
-                              {ex.progres_synced ? c.progresSynced : c.progresPending}
-                            </StatusBadge>
-                            {!ex.progres_synced && (isN1 || canConfirmExclusions) && (
-                              <button
-                                type="button"
-                                disabled={retryingId === ex.id}
-                                onClick={() => void handleRetrySync(ex.id)}
-                                className="rounded-full border border-[#D97706]/35 bg-[#FEF3C7] px-2 py-0.5 font-mono text-[10px] font-bold text-[#92400E] hover:bg-[#D97706] hover:text-white cursor-pointer"
-                              >
-                                {retryingId === ex.id ? '...' : 'Retry Sync'}
-                              </button>
-                            )}
-                          </div>
-                        )}
-                      </div>
-
-                      <h3 className="mt-2 text-sm font-bold text-[#1D1D1F] sm:text-base">
-                        {ex.etudiant_nom}
-                        {ex.etudiant_matricule && (
-                          <span className="ms-2 font-mono text-xs font-normal text-[#6E6E73]">
-                            #{ex.etudiant_matricule}
-                          </span>
-                        )}
-                      </h3>
-                      <p className="text-xs text-[#6E6E73]">{ex.module_nom}</p>
-                    </div>
-
-                    <div className="shrink-0 rounded-xl border border-[#E5E5EA] bg-white px-3 py-2 text-start sm:text-end">
-                      <div className="text-[10px] font-medium uppercase tracking-wider text-[#6E6E73]">
-                        {c.absenceCountersLabel}
-                      </div>
-                      <div className="font-mono text-sm font-bold text-[#DC220B]">
-                        {nbNj}/{maxNj} {c.unjustified}
-                      </div>
-                      <div className="font-mono text-[11px] font-semibold text-[#1D1D1F]">
-                        {c.totalAbsLabel}: {nbTot}/{maxTot}{' '}
-                        <span className="text-[10px] font-normal text-[#6E6E73]">
-                          ({nbJust} {c.justifiedShort})
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Motif & Dean Comment */}
-                  {(ex.motif || ex.commentaire_decision) && (
-                    <div className="space-y-1.5 rounded-xl border border-[#E5E5EA] bg-white p-3 text-xs">
-                      {ex.motif && (
-                        <div>
-                          <span className="font-semibold text-[#1D1D1F]">{c.motifLabel}: </span>
-                          <span className="text-[#6E6E73]">{ex.motif}</span>
-                        </div>
-                      )}
-                      {ex.commentaire_decision && (
-                        <div>
-                          <span className="font-semibold text-[#1D1D1F]">
-                            {c.decisionCommentLabel}:{' '}
-                          </span>
-                          <span className="text-[#6E6E73]">{ex.commentaire_decision}</span>
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {/* 4-Step Timeline */}
-                  <div className="rounded-xl border border-[#E5E5EA] bg-white p-3">
-                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-                      {(ex.timeline || []).map((step) => {
-                        const localizedLabel =
-                          STEP_LABELS[lang]?.[step.step] ?? step.label;
-                        return (
-                          <div
-                            key={step.step}
-                            className={`rounded-xl border p-2.5 ${
-                              step.status === 'completed'
-                                ? 'border-[#00752E]/25 bg-[#EAF6EE]/50'
-                                : step.status === 'current'
-                                  ? 'border-[#D97706]/30 bg-[#FEF3C7]/45'
-                                  : step.status === 'rejected'
-                                    ? 'border-[#DC220B]/25 bg-[#FDECEB]/60'
-                                    : 'border-[#E5E5EA] bg-[#F5F5F7]/70'
-                            }`}
-                          >
-                            <div className="flex items-center gap-1.5">
-                              {step.status === 'completed' ? (
-                                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#00752E]" />
-                              ) : step.status === 'current' ? (
-                                <Clock className="h-3.5 w-3.5 shrink-0 text-[#D97706]" />
-                              ) : step.status === 'rejected' ? (
-                                <XCircle className="h-3.5 w-3.5 shrink-0 text-[#DC220B]" />
-                              ) : (
-                                <span className="h-2.5 w-2.5 shrink-0 rounded-full border border-[#6E6E73]/50 bg-white" />
-                              )}
-                              <span className="text-[11px] font-bold text-[#1D1D1F]">
-                                {localizedLabel}
-                              </span>
-                            </div>
-                            {step.actor && (
-                              <div className="mt-1 truncate text-[10px] text-[#6E6E73]">
-                                {step.actor}
-                              </div>
-                            )}
-                            <div className="mt-0.5 font-mono text-[10px] text-[#6E6E73]">
-                              {formatDateTime(step.date, lang)}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {/* N1 Chef de Département Action Box */}
-                  {isN1 && ex.statut === 'EN_ATTENTE_CHEF' && (
-                    <div className="rounded-xl border border-[#00752E]/30 bg-white p-3 space-y-2.5">
-                      <div className="text-xs font-bold text-[#1D1D1F]">
-                        {c.chefReviewBox}
-                      </div>
-                      <input
-                        type="text"
-                        value={chefComments[ex.id] ?? ''}
-                        onChange={(e) =>
-                          setChefComments((prev) => ({
-                            ...prev,
-                            [ex.id]: e.target.value,
-                          }))
-                        }
-                        placeholder={c.chefCommentPlaceholder}
-                        className="w-full rounded-xl border border-[#E5E5EA] bg-[#FBFBFD] px-3 py-1.5 text-xs text-[#1D1D1F] placeholder:text-[#6E6E73] focus:border-[#00752E] focus:outline-none"
-                      />
-                      <div className="flex flex-wrap gap-2">
-                        <button
-                          type="button"
-                          disabled={isChefBusy}
-                          onClick={() => void handleChefReview(ex.id, 'ACCEPT_JUSTIFICATIONS')}
-                          className="inline-flex items-center gap-1.5 rounded-full border border-[#00752E]/35 bg-[#EAF6EE] px-3.5 py-1.5 text-xs font-semibold text-[#00752E] hover:bg-[#00752E] hover:text-white cursor-pointer disabled:opacity-60"
-                        >
-                          <CheckCircle2 className="h-3.5 w-3.5" />
-                          <span>{c.chefAcceptBtn}</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isChefBusy}
-                          onClick={() => void handleChefReview(ex.id, 'ESCALATE_TO_DEAN')}
-                          className="inline-flex items-center gap-1.5 rounded-full bg-[#DC220B] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#AC1300] cursor-pointer disabled:opacity-60"
-                        >
-                          <ShieldAlert className="h-3.5 w-3.5" />
-                          <span>{c.chefEscalateBtn}</span>
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* N2 Dean (or Delegated R2) Action Box */}
-                  {canConfirmExclusions && ex.statut === 'PROPOSEE' && (
-                    <div className="rounded-xl border border-[#D97706]/30 bg-white p-3 space-y-2.5">
-                      <div className="text-xs font-bold text-[#1D1D1F]">
-                        {c.deanDecisionBox}
-                      </div>
-                      <input
-                        type="text"
-                        value={decisionComments[ex.id] ?? ''}
-                        onChange={(e) =>
-                          setDecisionComments((prev) => ({
-                            ...prev,
-                            [ex.id]: e.target.value,
-                          }))
-                        }
-                        placeholder={c.deanCommentPlaceholder}
-                        className="w-full rounded-xl border border-[#E5E5EA] bg-[#FBFBFD] px-3 py-1.5 text-xs text-[#1D1D1F] placeholder:text-[#6E6E73] focus:border-[#00752E] focus:outline-none"
-                      />
-                      <div className="flex flex-wrap gap-2">
-                        <button
-                          type="button"
-                          disabled={isConfirming}
-                          onClick={() => void handleConfirmDecision(ex.id, 'CONFIRMEE')}
-                          className="inline-flex items-center gap-1.5 rounded-full bg-[#DC220B] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#AC1300] cursor-pointer disabled:opacity-60"
-                        >
-                          <ShieldX className="h-3.5 w-3.5" />
-                          <span>{c.confirmBtn}</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isConfirming}
-                          onClick={() => void handleConfirmDecision(ex.id, 'REFUSEE')}
-                          className="inline-flex items-center gap-1.5 rounded-full border border-[#00752E]/35 bg-[#EAF6EE] px-3.5 py-1.5 text-xs font-semibold text-[#00752E] hover:bg-[#00752E] hover:text-white cursor-pointer disabled:opacity-60"
-                        >
-                          <CheckCircle2 className="h-3.5 w-3.5" />
-                          <span>{c.refuseBtn}</span>
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Footer Actions: PDF Download & Public Verification Link */}
-                  {(canDownloadPdf || ex.pdf_verification_code) && (
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                      {canDownloadPdf && (
-                        <button
-                          type="button"
-                          disabled={isDownloading}
-                          onClick={() => void handleDownloadPdf(ex.id)}
-                          className="inline-flex items-center gap-1.5 rounded-full border border-[#E5E5EA] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#1D1D1F] transition-colors hover:border-[#00752E]/40 hover:bg-[#EAF6EE] cursor-pointer disabled:opacity-60"
-                        >
-                          <FileDown className="h-3.5 w-3.5 text-[#00752E]" />
-                          <span>{isDownloading ? c.downloadingPdf : c.downloadPdf}</span>
-                        </button>
-                      )}
-
-                      {ex.pdf_verification_code && (
-                        <Link
-                          href={`/verify/${encodeURIComponent(ex.pdf_verification_code)}`}
-                          className="inline-flex items-center gap-1.5 rounded-full border border-[#00752E]/25 bg-[#EAF6EE] px-3 py-1.5 font-mono text-[11px] font-semibold text-[#00752E] transition-colors hover:bg-[#00752E] hover:text-white"
-                        >
-                          <QrCode className="h-3.5 w-3.5" />
-                          <span>{ex.pdf_verification_code}</span>
-                          <span className="font-sans text-[10px] opacity-85">
-                            · {c.verifyLinkLabel}
-                          </span>
-                          <ExternalLink className="h-3 w-3" />
-                        </Link>
-                      )}
-                    </div>
-                  )}
-                </article>
-              );
-            })
-          )}
-          </div>
-        )}
-
-        {/* Live Admin Audit Trail Column (Strictly N2 & N3 Only) */}
-        {canReadAdminLog ? (
-          <div
-            className={`rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7] p-4 ${
-              isN3 ? 'lg:col-span-12' : 'lg:col-span-5'
+      {/* Swipe-to-dismiss Toast */}
+      <AnimatePresence>
+        {toast && (
+          <motion.div
+            initial={{ opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            drag="x"
+            dragConstraints={{ left: -120, right: 120 }}
+            dragSnapToOrigin
+            onDragEnd={(_, info) => {
+              if (Math.abs(info.offset.x) > 60) setToast(null);
+            }}
+            role="status"
+            className={`flex cursor-grab items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 text-xs font-semibold active:cursor-grabbing ${
+              toast.type === 'success'
+                ? 'border-[#00752E]/25 bg-[#EAF6EE] text-[#00752E]'
+                : toast.type === 'warning'
+                  ? 'border-[#D97706]/30 bg-[#FEF3C7] text-[#92400E]'
+                  : 'border-[#DC220B]/25 bg-[#FDECEB] text-[#AC1300]'
             }`}
           >
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <h3 className="flex items-center gap-1.5 text-sm font-bold text-[#1D1D1F]">
-                  <History className="h-4 w-4 text-[#00752E]" />
-                  <span>{c.auditTitle}</span>
-                </h3>
-                <p className="mt-0.5 text-[11px] text-[#6E6E73]">{c.auditSubtitle}</p>
-              </div>
-              <span className="rounded-full bg-white px-2 py-0.5 font-mono text-[10px] font-semibold text-[#1D1D1F] border border-[#E5E5EA]">
-                {filteredAuditLogs.length}
-              </span>
+            <div className="flex items-center gap-2">
+              {toast.type === 'success' ? (
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+              ) : (
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+              )}
+              <span>{toast.text}</span>
             </div>
+            <button
+              type="button"
+              onClick={() => setToast(null)}
+              className="rounded-full p-1 opacity-70 hover:opacity-100 cursor-pointer"
+              aria-label="Close"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
-            {/* Entity Filter */}
-            <div className="mt-3 flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
-              <button
-                type="button"
-                onClick={() => setEntityFilter('ALL')}
-                className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-medium cursor-pointer ${
-                  entityFilter === 'ALL'
-                    ? 'border-[#00752E] bg-[#00752E] text-white'
-                    : 'border-[#E5E5EA] bg-white text-[#6E6E73]'
-                }`}
-              >
-                {c.allEntities}
-              </button>
-              {entityTypes.map((et) => (
-                <button
-                  key={et}
-                  type="button"
-                  onClick={() => setEntityFilter(et)}
-                  className={`shrink-0 rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-medium cursor-pointer ${
-                    entityFilter === et
-                      ? 'border-[#00752E] bg-[#00752E] text-white'
-                      : 'border-[#E5E5EA] bg-white text-[#6E6E73]'
+      {/* N1 Quick Manual Referral Sheet with Slide-to-Send */}
+      <AnimatePresence>
+        {isN1 && showProposeSheet && (
+          <motion.div
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: 'auto' }}
+            exit={{ opacity: 0, height: 0 }}
+            transition={{ duration: 0.22 }}
+            className="overflow-hidden"
+          >
+            <div className="rounded-3xl border border-[#E5E5EA] bg-white p-4 space-y-3 shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
+              {flaggedCandidates.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#AC1300]">
+                    <Sparkles className="h-3.5 w-3.5" />
+                    <span>{c.flaggedQuickPick}</span>
+                  </span>
+                  {flaggedCandidates.slice(0, 5).map((fc) => (
+                    <button
+                      key={`${fc.etudiant_id}-${fc.module_id}`}
+                      type="button"
+                      onClick={() => {
+                        setPropStudentId(fc.etudiant_id);
+                        setPropModuleId(fc.module_id);
+                        setPropAvis(
+                          `${fc.module_code} (${fc.absentCount}/3 · ${fc.totalAbsencesCount}/5)`
+                        );
+                      }}
+                      className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                        propStudentId === fc.etudiant_id && propModuleId === fc.module_id
+                          ? 'bg-[#DC220B] text-white'
+                          : 'bg-[#FDECEB] text-[#AC1300] hover:bg-[#DC220B] hover:text-white'
+                      }`}
+                    >
+                      {fc.etudiant_nom} · {fc.module_code}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <select
+                  aria-label={c.studentLabel}
+                  value={propStudentId}
+                  onChange={(e) => setPropStudentId(e.target.value)}
+                  className="w-full rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-2.5 text-xs font-medium text-[#1D1D1F] focus:border-[#00752E] focus:bg-white focus:outline-none"
+                >
+                  {students.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.nom_complet}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  aria-label={c.moduleLabel}
+                  value={propModuleId}
+                  onChange={(e) => setPropModuleId(e.target.value)}
+                  className="w-full rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-2.5 text-xs font-medium text-[#1D1D1F] focus:border-[#00752E] focus:bg-white focus:outline-none"
+                >
+                  {modules.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.code} — {m.intitule || m.nom || m.code}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <input
+                type="text"
+                value={propAvis}
+                onChange={(e) => setPropAvis(e.target.value)}
+                placeholder={c.reasonPlaceholder}
+                className="w-full rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-2.5 text-xs text-[#1D1D1F] placeholder:text-[#6E6E73] focus:border-[#00752E] focus:bg-white focus:outline-none"
+              />
+
+              <SlideToReferControl
+                label={c.slideToRefer}
+                disabled={!propStudentId || !propModuleId}
+                busy={proposing}
+                onTrigger={() => void handleProposeExclusion()}
+              />
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Apple Segmented Control */}
+      <div className="flex items-center gap-1 overflow-x-auto no-scrollbar rounded-2xl bg-[#F5F5F7] p-1 border border-[#E5E5EA]">
+        {tabs.map((tab) => {
+          const isActive = activeTab === tab.key;
+          return (
+            <button
+              key={tab.key}
+              type="button"
+              onClick={() => setActiveTab(tab.key)}
+              className={`relative flex-1 min-w-max inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                isActive ? 'text-[#1D1D1F]' : 'text-[#6E6E73] hover:text-[#1D1D1F]'
+              }`}
+            >
+              {isActive && (
+                <motion.span
+                  layoutId="exclusion-segment-pill"
+                  transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                  className="absolute inset-0 rounded-xl bg-white shadow-[0_1px_2px_rgba(0,0,0,0.08)]"
+                />
+              )}
+              <span className="relative z-10">{tab.label}</span>
+              {tab.count > 0 && (
+                <span
+                  dir="ltr"
+                  className={`relative z-10 rounded-full px-1.5 py-0.5 font-mono text-[10px] font-bold ${
+                    tab.key === 'INBOX'
+                      ? 'bg-[#DC220B] text-white'
+                      : 'bg-[#E5E5EA] text-[#1D1D1F]'
                   }`}
                 >
-                  {et}
-                </button>
-              ))}
-            </div>
-
-            {/* Feed */}
-            <div className="mt-3 max-h-[540px] space-y-2 overflow-y-auto pe-1">
-              {filteredAuditLogs.length === 0 ? (
-                <div className="rounded-xl border border-[#E5E5EA] bg-white p-4 text-center text-xs text-[#6E6E73]">
-                  {c.emptyAudit}
-                </div>
-              ) : (
-                filteredAuditLogs.slice(0, 30).map((log) => (
-                  <div
-                    key={log.id}
-                    className="rounded-xl border border-[#E5E5EA] bg-white p-3 space-y-1"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-1.5">
-                      <span className="font-mono text-[11px] font-bold text-[#00752E]">
-                        {log.action}
-                      </span>
-                      <span className="rounded-full bg-[#F5F5F7] px-2 py-0.5 font-mono text-[10px] font-medium text-[#6E6E73]">
-                        {log.entite_type}
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-[#1D1D1F]">
-                      <span className="font-medium truncate max-w-[260px]">
-                        {log.acteur_nom || 'Système'}
-                        {log.acteur_role ? ` · ${log.acteur_role}` : ''}
-                      </span>
-                      <span className="font-mono text-[10px] text-[#6E6E73]">
-                        {formatDateTime(log.created_at, lang)}
-                      </span>
-                    </div>
-                    {log.via_delegation && (
-                      <div className="inline-flex items-center gap-1 rounded-full bg-[#FEF3C7] px-2 py-0.5 text-[10px] font-bold text-[#92400E]">
-                        <ShieldCheck className="h-3 w-3" />
-                        <span>
-                          {lang === 'ar'
-                            ? `بتفويض من: ${log.delegated_from_nom ?? 'N2'}`
-                            : lang === 'fr'
-                              ? `Par délégation de : ${log.delegated_from_nom ?? 'N2'}`
-                              : `Delegated by: ${log.delegated_from_nom ?? 'N2'}`}
-                        </span>
-                      </div>
-                    )}
-                  </div>
-                ))
+                  {tab.count}
+                </span>
               )}
-            </div>
-          </div>
-        ) : (
-          <div className="lg:col-span-12 rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7] px-4 py-3 text-xs text-[#6E6E73]">
-            {c.auditRestricted}
-          </div>
-        )}
+            </button>
+          );
+        })}
       </div>
+
+      {/* Subtle Single Gesture Hint when actionable cards exist */}
+      {hasActionableInView && (
+        <div className="flex items-center justify-center gap-2 text-[11px] font-medium text-[#6E6E73]">
+          <ChevronLeft className="h-3.5 w-3.5 opacity-60" />
+          <span>{isN1 ? c.swipeHintDept : c.swipeHintDean}</span>
+          <ChevronRight className="h-3.5 w-3.5 opacity-60" />
+        </div>
+      )}
+
+      {/* Cards Stack */}
+      {loading ? (
+        <div className="rounded-3xl border border-[#E5E5EA] bg-white p-10 text-center text-xs text-[#6E6E73]">
+          {c.loading}
+        </div>
+      ) : filteredExclusions.length === 0 ? (
+        <div className="rounded-3xl border border-[#E5E5EA] bg-white p-10 text-center space-y-2">
+          <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-2xl bg-[#EAF6EE] text-[#00752E]">
+            <CheckCircle2 className="h-5 w-5" />
+          </div>
+          <p className="text-xs font-medium text-[#6E6E73]">
+            {activeTab === 'INBOX' ? c.emptyInbox : c.emptyList}
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-2.5">
+          <AnimatePresence initial={false}>
+            {filteredExclusions.map((item) => (
+              <SwipeableExclusionCard
+                key={item.id}
+                item={item}
+                lang={lang}
+                isRtl={isRtl}
+                canActDept={isN1 && item.statut === 'EN_ATTENTE_CHEF'}
+                canActDean={canConfirmExclusions && item.statut === 'PROPOSEE'}
+                canDownloadPdf={canDownloadPdf}
+                busy={busyId === item.id}
+                downloadingPdf={downloadingPdfId === item.id}
+                retryingSync={retryingId === item.id}
+                noteValue={notes[item.id] ?? ''}
+                onNoteChange={(val) =>
+                  setNotes((prev) => ({ ...prev, [item.id]: val }))
+                }
+                onDeptAction={(dec) => void handleChefReview(item, dec)}
+                onDeanAction={(st) => void handleConfirmDecision(item, st)}
+                onDownloadPdf={() => void handleDownloadPdf(item.id)}
+                onRetrySync={() => void handleRetrySync(item.id)}
+              />
+            ))}
+          </AnimatePresence>
+        </div>
+      )}
     </section>
   );
 }

@@ -4,6 +4,7 @@ export type DemoPreset = 'N1' | 'N1_MATH' | 'A2' | 'A1_G1' | 'A1_G2' | 'A3' | 'R
 
 export type PortalTabId =
   | 'timetable'
+  | 'rooms'
   | 'structure'
   | 'attendance'
   | 'resources'
@@ -567,6 +568,7 @@ export const dictionaries: Record<Lang, Dictionary> = {
         'تم عرض آخر لقطة موثّقة للقراءة فقط إلى حين عودة بوابة PROGRES.',
       tabs: {
         timetable: 'الجداول (M1)',
+        rooms: 'القاعات والمدرجات',
         structure: 'الهيكلة البيداغوجية',
         attendance: 'الحضور والـ QR (M2)',
         resources: 'الموارد المحمية (M3)',
@@ -988,6 +990,7 @@ export const dictionaries: Record<Lang, Dictionary> = {
         'Dernier instantané certifié affiché en lecture seule jusqu’au rétablissement de PROGRES.',
       tabs: {
         timetable: 'Emploi du temps (M1)',
+        rooms: 'Salles & Amphis',
         structure: 'Structure Pédagogique',
         attendance: 'Présence QR (M2)',
         resources: 'Ressources (M3)',
@@ -1409,6 +1412,7 @@ export const dictionaries: Record<Lang, Dictionary> = {
         'Showing last verified read-only snapshot until PROGRES connectivity recovers.',
       tabs: {
         timetable: 'Timetable (M1)',
+        rooms: 'Rooms & Halls',
         structure: 'Academic Structure',
         attendance: 'Attendance & QR (M2)',
         resources: 'Resources (M3)',

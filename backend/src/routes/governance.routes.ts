@@ -121,13 +121,10 @@ router.get(
     ROLES.N3_RECTORAT
   ),
   (req: Request, res: Response) => {
-    const user = req.user!;
     const deptFilter =
-      user.role === ROLES.N1_CHEF_DEPT && user.departement_id
-        ? user.departement_id
-        : typeof req.query.departement_id === 'string'
-          ? req.query.departement_id.trim()
-          : null;
+      typeof req.query.departement_id === 'string' && req.query.departement_id.trim()
+        ? req.query.departement_id.trim()
+        : null;
 
     const allocations = deptFilter
       ? store.attributions_salles.filter((a) => a.departement_id === deptFilter)
@@ -142,12 +139,12 @@ router.get(
 );
 
 /**
- * C-02 / RG-05: N2_DOYEN allocates/unallocates a room to a department for a semester.
+ * C-02 / RG-05: N1_CHEF_DEPT (own dept) & N2_DOYEN / delegated R2_ADJOINT allocate/unallocate rooms.
  */
 router.put(
   '/room-allocations',
   authenticateJWT,
-  requireRoleOrDelegated('ALLOCATE_ROOMS', ROLES.N2_DOYEN),
+  requireRoleOrDelegated('ALLOCATE_ROOMS', ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const body = (req.body ?? {}) as {
@@ -166,6 +163,13 @@ router.put(
       if (!dept) return res.status(404).json({ error: 'Département introuvable' });
       if (req.user!.faculte_id && dept.faculte_id !== req.user!.faculte_id) {
         return res.status(403).json({ error: 'Accès refusé : autre faculté' });
+      }
+      if (
+        req.user!.role === ROLES.N1_CHEF_DEPT &&
+        req.user!.departement_id &&
+        req.user!.departement_id !== departementId
+      ) {
+        return res.status(403).json({ error: 'Accès refusé : autre département' });
       }
 
       const avant = store.attributions_salles

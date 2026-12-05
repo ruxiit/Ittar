@@ -16,6 +16,7 @@ export type AccessLevel = 'full' | 'read' | 'none';
 
 export type RbacModule =
   | 'timetable'
+  | 'rooms'
   | 'structure'
   | 'wishes'
   | 'dashboards'
@@ -30,6 +31,7 @@ export type RbacModule =
 export const RBAC_MATRIX: Record<CanonicalRole, Record<RbacModule, AccessLevel>> = {
   A1_ETUDIANT: {
     timetable: 'full',
+    rooms: 'none',
     structure: 'none',
     wishes: 'none',
     dashboards: 'read',
@@ -43,6 +45,7 @@ export const RBAC_MATRIX: Record<CanonicalRole, Record<RbacModule, AccessLevel>>
   },
   A2_ENSEIGNANT: {
     timetable: 'full',
+    rooms: 'none',
     structure: 'none',
     wishes: 'full',
     dashboards: 'none',
@@ -56,6 +59,7 @@ export const RBAC_MATRIX: Record<CanonicalRole, Record<RbacModule, AccessLevel>>
   },
   A3_ATS: {
     timetable: 'read',
+    rooms: 'none',
     structure: 'none',
     wishes: 'none',
     dashboards: 'none',
@@ -70,6 +74,7 @@ export const RBAC_MATRIX: Record<CanonicalRole, Record<RbacModule, AccessLevel>>
   // R2 (Adjoint chargé de la pédagogie) starts with ZERO permissions; tabs & writes unlock dynamically from N2 grants.
   R2_ADJOINT: {
     timetable: 'none',
+    rooms: 'none',
     structure: 'none',
     wishes: 'none',
     dashboards: 'none',
@@ -83,6 +88,7 @@ export const RBAC_MATRIX: Record<CanonicalRole, Record<RbacModule, AccessLevel>>
   },
   N1_CHEF_DEPT: {
     timetable: 'full',
+    rooms: 'full',
     structure: 'full',
     wishes: 'full',
     dashboards: 'full',
@@ -96,6 +102,7 @@ export const RBAC_MATRIX: Record<CanonicalRole, Record<RbacModule, AccessLevel>>
   },
   N2_DOYEN: {
     timetable: 'read',
+    rooms: 'full',
     structure: 'none',
     wishes: 'read',
     dashboards: 'full',
@@ -110,6 +117,7 @@ export const RBAC_MATRIX: Record<CanonicalRole, Record<RbacModule, AccessLevel>>
   // N3 Rectorat: University Calendar (C-01), Global Dashboard (TB-06), AND Admin Audit Log (N2 & N3 only).
   N3_RECTORAT: {
     timetable: 'none',
+    rooms: 'none',
     structure: 'none',
     wishes: 'none',
     dashboards: 'full',
@@ -205,6 +213,7 @@ export const ROLE_PERMISSIONS: Record<CanonicalRole, RolePermissions> = {
     canReadAuditLog: false, // Admin log ONLY for N3 and N2
     canManageWishes: true,
     canManageExamSchedules: true,
+    canAllocateRooms: true,
   },
   N2_DOYEN: {
     ...NO_PERMISSIONS,
@@ -223,12 +232,13 @@ export const ROLE_PERMISSIONS: Record<CanonicalRole, RolePermissions> = {
 };
 
 const DEFAULT_TAB_ORDER: PortalTabId[] = [
-  'wishes',
-  'structure',
   'timetable',
   'attendance',
-  'dashboards',
   'resources',
+  'wishes',
+  'structure',
+  'rooms',
+  'dashboards',
   'progres',
   'audit',
   'delegation',
@@ -263,12 +273,10 @@ function moduleTabAccess(
           : 'none';
       case 'attendance':
         return hasPerm(delegatedPermissions, 'VIEW_ATTENDANCE_PROGRES') ? 'read' : 'none';
+      case 'rooms':
+        return hasPerm(delegatedPermissions, 'ALLOCATE_ROOMS') ? 'full' : 'none';
       case 'dashboards':
-        return hasPerm(delegatedPermissions, 'ALLOCATE_ROOMS')
-          ? 'full'
-          : hasPerm(delegatedPermissions, 'VIEW_DASHBOARDS_PDF')
-            ? 'read'
-            : 'none';
+        return hasPerm(delegatedPermissions, 'VIEW_DASHBOARDS_PDF') ? 'read' : 'none';
       case 'resources':
         return hasPerm(delegatedPermissions, 'VIEW_RESOURCES') ? 'read' : 'none';
       case 'audit':
@@ -285,6 +293,8 @@ function moduleTabAccess(
   switch (tab) {
     case 'timetable':
       return RBAC_MATRIX[role].timetable;
+    case 'rooms':
+      return RBAC_MATRIX[role].rooms;
     case 'structure':
       return RBAC_MATRIX[role].structure;
     case 'attendance':
@@ -317,19 +327,9 @@ export function tabsForRole(
   role: CanonicalRole,
   delegatedPermissions: ReadonlyArray<DelegatablePermission> = []
 ): PortalTabId[] {
-  const allowed = DEFAULT_TAB_ORDER.filter(
+  return DEFAULT_TAB_ORDER.filter(
     (tab) => moduleTabAccess(role, tab, delegatedPermissions) !== 'none'
   );
-
-  // N2 lands on Exclusions & Audit first, with Délégation R2 prominently available.
-  if (role === 'N2_DOYEN') {
-    return [
-      ...allowed.filter((tab) => tab === 'audit'),
-      ...allowed.filter((tab) => tab !== 'audit'),
-    ];
-  }
-
-  return allowed;
 }
 
 export function accessFor(
@@ -344,6 +344,7 @@ export function accessFor(
         : module === 'cv' ||
             module === 'supervision' ||
             module === 'timetable' ||
+            module === 'rooms' ||
             module === 'wishes' ||
             module === 'dashboards' ||
             module === 'attendance' ||

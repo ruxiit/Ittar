@@ -6,6 +6,7 @@ import { motion } from 'framer-motion';
 import {
   BarChart3,
   BookOpen,
+  Building2,
   CalendarCheck2,
   ChevronLeft,
   ChevronRight,
@@ -102,6 +103,10 @@ export const ROLE_SIDEBAR_CONFIG: Record<CanonicalRole, RoleTheme> = {
       timetable: {
         label: { ar: 'استوديو الجداول', fr: 'Studio Emploi du temps', en: 'Timetable Studio' },
         desc: { ar: 'سحب وإفلات وتعارضات R13', fr: 'Glisser-déposer & R13', en: 'Drag & drop & R13' },
+      },
+      rooms: {
+        label: { ar: 'القاعات والمدرجات', fr: 'Salles & Amphis', en: 'Rooms & Halls' },
+        desc: { ar: 'تخصيص القاعات وخريطة الحرم 3D', fr: 'Attribution & carte 3D', en: 'Room allocation & 3D map' },
       },
       structure: {
         label: { ar: 'الهيكلة البيداغوجية', fr: 'Structure Pédagogique', en: 'Academic Structure' },
@@ -260,8 +265,12 @@ export const ROLE_SIDEBAR_CONFIG: Record<CanonicalRole, RoleTheme> = {
     },
     items: {
       dashboards: {
-        label: { ar: 'لوحة الكلية والقاعات', fr: 'Faculté, Salles & PDF', en: 'Faculty, Rooms & PDF' },
+        label: { ar: 'لوحة الكلية والمؤشرات', fr: 'Faculté & Tableaux PDF', en: 'Faculty & PDF' },
         desc: { ar: 'مهام مفوّضة من N2', fr: 'Droits délégués par N2', en: 'Delegated by N2' },
+      },
+      rooms: {
+        label: { ar: 'القاعات والمدرجات', fr: 'Salles & Amphis', en: 'Rooms & Halls' },
+        desc: { ar: 'تخصيص القاعات بتفويض N2', fr: 'Salles C-02 & carte 3D', en: 'Rooms C-02 & 3D map' },
       },
       wishes: {
         label: { ar: 'المواد والرغبات', fr: 'Modules & Vœux (M0)', en: 'Modules & Wishes' },
@@ -312,8 +321,12 @@ export const ROLE_SIDEBAR_CONFIG: Record<CanonicalRole, RoleTheme> = {
     },
     items: {
       dashboards: {
-        label: { ar: 'لوحة الكلية والقاعات', fr: 'Faculté, Salles & PDF', en: 'Faculty, Rooms & PDF' },
-        desc: { ar: 'تخصيص القاعات ومقارنة الأقسام', fr: 'Salles C-02 & comparatif TB-05', en: 'Rooms C-02 & TB-05' },
+        label: { ar: 'لوحة الكلية والمؤشرات', fr: 'Faculté & Tableaux PDF', en: 'Faculty & PDF' },
+        desc: { ar: 'مقارنة الأقسام والإصدارات', fr: 'Comparatif TB-05 & PDF', en: 'TB-05 & PDF editions' },
+      },
+      rooms: {
+        label: { ar: 'القاعات والمدرجات', fr: 'Salles & Amphis', en: 'Rooms & Halls' },
+        desc: { ar: 'تخصيص القاعات وخريطة الحرم 3D', fr: 'Salles C-02 & carte 3D', en: 'Rooms C-02 & 3D map' },
       },
       wishes: {
         label: { ar: 'المواد والرغبات', fr: 'Modules & Vœux (M0)', en: 'Modules & Wishes' },
@@ -447,6 +460,7 @@ function FilledAuditIcon({ className }: { className?: string }) {
 
 const TAB_ICON_MAP: Record<PortalTabId, React.ComponentType<{ className?: string }>> = {
   timetable: CalendarCheck2,
+  rooms: Building2,
   structure: Layers,
   attendance: QrCode,
   resources: FileKey2,
@@ -462,6 +476,7 @@ const TAB_ICON_MAP: Record<PortalTabId, React.ComponentType<{ className?: string
 
 const TAB_FILLED_ICON_MAP: Record<PortalTabId, React.ComponentType<{ className?: string }>> = {
   timetable: FilledTimetableIcon,
+  rooms: Building2,
   structure: Layers,
   attendance: FilledQrIcon,
   resources: FilledResourcesIcon,
