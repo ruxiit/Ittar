@@ -783,7 +783,8 @@ describe('RBAC Matrix across all 6 Roles + W4 + M2 Integration', () => {
     const sList = a1Seances.data.seances as Array<{ groupe_id: string | null; statut: string }>;
     assert.ok(sList.every((s) => s.statut === 'PUBLIEE' || s.statut === 'RATTRAPAGE'));
     assert.ok(sList.some((s) => s.groupe_id === null)); // CM included
-    assert.ok(sList.every((s) => s.groupe_id === null || s.groupe_id === GRP_G1_ID));
+    const GRP_IA_G1_ID = deterministicUuid(3, 8);
+    assert.ok(sList.every((s) => s.groupe_id === null || s.groupe_id === GRP_G1_ID || s.groupe_id === GRP_IA_G1_ID));
 
     // A3 sees only published seances
     const a3Seances = await api('/api/seances', { token: a3Token });

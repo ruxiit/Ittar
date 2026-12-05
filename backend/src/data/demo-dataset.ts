@@ -134,6 +134,7 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
   const SEC_INFO_A_ID = deterministicUuid(20, 1);
   const SEC_INFO_B_ID = deterministicUuid(20, 2);
   const SEC_MATH_A_ID = deterministicUuid(20, 3);
+  const SEC_IA_A_ID = deterministicUuid(20, 4);
   const sections: Section[] = [
     {
       id: SEC_INFO_A_ID,
@@ -162,6 +163,15 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
       niveau: 'L3',
       annee_universitaire: ANNEE_UNIVERSITAIRE,
     },
+    {
+      id: SEC_IA_A_ID,
+      departement_id: DEPT_INFO_ID,
+      code: 'SEC-IA-A',
+      nom: 'Section A — L1 Intelligence Artificielle',
+      filiere: 'Intelligence Artificielle',
+      niveau: 'L1',
+      annee_universitaire: ANNEE_UNIVERSITAIRE,
+    },
   ];
 
   // 4. Groups inside Sections (Algerian university naming: F05..F07 for Sec A, N07..N09 for Sec B)
@@ -172,6 +182,8 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
   const GRP_INFO_G4_ID = deterministicUuid(3, 5);
   const GRP_INFO_G5_ID = deterministicUuid(3, 6);
   const GRP_INFO_G6_ID = deterministicUuid(3, 7);
+  const GRP_IA_G1_ID = deterministicUuid(3, 8);
+  const GRP_IA_G2_ID = deterministicUuid(3, 9);
   const groupes: Groupe[] = [
     {
       id: GRP_INFO_G1_ID,
@@ -254,6 +266,30 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
       code: 'M03',
       nom: 'Groupe M03 — Section A (L3 Math)',
       niveau: 'L3',
+      annee_universitaire: ANNEE_UNIVERSITAIRE,
+      effectif_max: 30,
+    },
+    {
+      id: GRP_IA_G1_ID,
+      departement_id: DEPT_INFO_ID,
+      section_id: SEC_IA_A_ID,
+      section: 'SEC-IA-A',
+      filiere: 'Intelligence Artificielle',
+      code: 'IA-G1',
+      nom: 'Groupe IA-G1 — Section A (L1 IA)',
+      niveau: 'L1',
+      annee_universitaire: ANNEE_UNIVERSITAIRE,
+      effectif_max: 30,
+    },
+    {
+      id: GRP_IA_G2_ID,
+      departement_id: DEPT_INFO_ID,
+      section_id: SEC_IA_A_ID,
+      section: 'SEC-IA-A',
+      filiere: 'Intelligence Artificielle',
+      code: 'IA-G2',
+      nom: 'Groupe IA-G2 — Section A (L1 IA)',
+      niveau: 'L1',
       annee_universitaire: ANNEE_UNIVERSITAIRE,
       effectif_max: 30,
     },
@@ -340,6 +376,22 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
   seedStudentGroup(GRP_INFO_G4_ID, DEPT_INFO_ID, 'f07', 10, 106, null);
   seedStudentGroup(GRP_INFO_G5_ID, DEPT_INFO_ID, 'n08', 10, 116, null);
   seedStudentGroup(GRP_INFO_G6_ID, DEPT_INFO_ID, 'n09', 10, 126, null);
+
+  // Also enroll demo Student 1 (etudiant.g1) and Student 2 (etudiant.g2) in the AI section (SEC-IA-A)
+  etudiant_groupes.push(
+    {
+      id: deterministicUuid(5, 901),
+      etudiant_id: deterministicUuid(4, 1),
+      groupe_id: GRP_IA_G1_ID,
+      annee_universitaire: ANNEE_UNIVERSITAIRE,
+    },
+    {
+      id: deterministicUuid(5, 902),
+      etudiant_id: deterministicUuid(4, 31),
+      groupe_id: GRP_IA_G2_ID,
+      annee_universitaire: ANNEE_UNIVERSITAIRE,
+    }
+  );
 
   // 8 Permanent Teachers (teacherIds[5] teaches across INFO & MATH) + 2 Vacataires
   const TEACHERS_SEED = [
@@ -934,8 +986,8 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
     [4, 6], [4, 9],                   // ANA3 (Analyse Numérique)
     [5, 7],                           // PROB2 (Probabilités)
     // Rich qualified teams for expanded modules [6..19]
-    [6, 18], [6, 19], [6, 20], [6, 10], [6, 11], // ALGO1
-    [7, 12], [7, 13], [7, 14], [7, 15], [7, 16], [7, 17], // PROG-PY
+    [6, 0], [6, 18], [6, 19], [6, 20], [6, 10], [6, 11], // ALGO1 (includes prof.algo)
+    [7, 0], [7, 12], [7, 13], [7, 14], [7, 15], [7, 16], [7, 17], // PROG-PY (includes prof.algo)
     [8, 21], [8, 22], [8, 23], [8, 2],           // ARCHI1
     [9, 30], [9, 31],                            // MATH-IA1
     [10, 13], [10, 14], [10, 15], [10, 16],      // LOGIQUE
@@ -1033,6 +1085,7 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
     { id: deterministicUuid(37, 1), semestre_id: SEM_INFO_S5_ID, section_id: SEC_INFO_A_ID },
     { id: deterministicUuid(37, 2), semestre_id: SEM_INFO_S5_ID, section_id: SEC_INFO_B_ID },
     { id: deterministicUuid(37, 3), semestre_id: SEM_MATH_S5_ID, section_id: SEC_MATH_A_ID },
+    { id: deterministicUuid(37, 4), semestre_id: SEM_IA_S1_ID, section_id: SEC_IA_A_ID },
   ];
 
   // 7. Module <-> Groupes associations (ALGO3 -> F05 only, BDD2 -> F06 only for M3 200 vs 403 demo)
@@ -1053,6 +1106,10 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
     { id: deterministicUuid(9, 14), module_id: modules[1].id, groupe_id: GRP_INFO_G5_ID, enseignant_id: teacherIds[1] },
     { id: deterministicUuid(9, 15), module_id: modules[0].id, groupe_id: GRP_INFO_G6_ID, enseignant_id: teacherIds[0] },
     { id: deterministicUuid(9, 16), module_id: modules[3].id, groupe_id: GRP_INFO_G6_ID, enseignant_id: teacherIds[3] },
+    { id: deterministicUuid(9, 17), module_id: modules[7].id, groupe_id: GRP_IA_G1_ID, enseignant_id: teacherIds[0] },
+    { id: deterministicUuid(9, 18), module_id: modules[7].id, groupe_id: GRP_IA_G2_ID, enseignant_id: teacherIds[0] },
+    { id: deterministicUuid(9, 19), module_id: modules[6].id, groupe_id: GRP_IA_G1_ID, enseignant_id: teacherIds[0] },
+    { id: deterministicUuid(9, 20), module_id: modules[6].id, groupe_id: GRP_IA_G2_ID, enseignant_id: teacherIds[0] },
   ];
 
   // 8. 12 Rooms (11 DISPONIBLE, SALLE-M01 in MAINTENANCE)
@@ -1096,6 +1153,7 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
   const EDT_SEC_B_ID = deterministicUuid(11, 1);
   const EDT_SEC_A_ID = deterministicUuid(11, 2);
   const EDT_MATH_A_ID = deterministicUuid(11, 3);
+  const EDT_IA_A_ID = deterministicUuid(11, 4);
 
   const emplois_du_temps: EmploiDuTemps[] = [
     {
@@ -1148,6 +1206,23 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
       date_debut: SEMESTER_START_DATE,
       date_fin: SEMESTER_END_DATE,
       date_publication: '2026-09-17T10:00:00.000Z',
+    },
+    {
+      id: EDT_IA_A_ID,
+      code: 'EDT-IA-SECA-S1',
+      semestre_id: SEM_IA_S1_ID,
+      semestre: 'S1',
+      periode: 'AUTOMNE',
+      annee_universitaire: '2026-2027',
+      departement_id: DEPT_INFO_ID,
+      section_id: SEC_IA_A_ID,
+      cree_par: CHEF_DEPT_ID,
+      publie_par: CHEF_DEPT_ID,
+      statut: 'PUBLIE',
+      est_verrouille: true,
+      date_debut: SEMESTER_START_DATE,
+      date_fin: SEMESTER_END_DATE,
+      date_publication: '2026-09-17T11:00:00.000Z',
     },
   ];
 
@@ -1253,6 +1328,10 @@ export function createDemoDataset(passwordRounds = 8): DemoDataset {
     buildSeance(55, EDT_SEC_B_ID, SEC_INFO_B_ID, modules[2].id, GRP_INFO_G5_ID, teacherIds[2], 'SALLE-I02', 'TD', 'MERCREDI', '09:30-11:00', '2026-12-02', 'BROUILLON', false),
     buildSeance(56, EDT_SEC_B_ID, SEC_INFO_B_ID, modules[1].id, GRP_INFO_G3_ID, teacherIds[1], 'SALLE-TP1', 'TP', 'MERCREDI', '14:30-16:00', '2026-12-02', 'BROUILLON', false),
     buildSeance(57, EDT_SEC_B_ID, SEC_INFO_B_ID, modules[3].id, GRP_INFO_G6_ID, teacherIds[3], 'SALLE-TP2', 'TP', 'MERCREDI', '14:30-16:00', '2026-12-02', 'BROUILLON', false),
+    // Section IA-A (PUBLIE) — PROG-PY taught by prof.algo (IDs 58..60)
+    buildSeance(58, EDT_IA_A_ID, SEC_IA_A_ID, modules[7].id, null, teacherIds[0], 'AMPHI-E', 'CM', 'MARDI', '16:00-17:30', '2026-12-01', 'PUBLIEE', false),
+    buildSeance(59, EDT_IA_A_ID, SEC_IA_A_ID, modules[7].id, GRP_IA_G1_ID, teacherIds[0], 'LABO-02', 'TP', 'MERCREDI', '16:00-17:30', '2026-12-02', 'PUBLIEE', false),
+    buildSeance(60, EDT_IA_A_ID, SEC_IA_A_ID, modules[7].id, GRP_IA_G2_ID, teacherIds[0], 'LABO-02', 'TP', 'LUNDI', '16:00-17:30', '2026-11-30', 'PUBLIEE', false),
   ];
 
   // Generate semester occurrences for all PUBLIEE seances (skipping public holidays & vacations RG-20, applying Ramadan grid)

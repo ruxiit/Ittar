@@ -43,7 +43,7 @@ export function Hero() {
     <MotionConfig reducedMotion="user">
       <section
         id="hero"
-        className="relative flex items-start overflow-hidden border-b border-[#E5E5EA]/70 bg-[#0B1912] pt-24 pb-14 sm:pt-28 sm:pb-16 lg:pt-28 lg:pb-20"
+        className="relative flex items-start overflow-hidden border-b border-[#E5E5EA]/70 bg-[#0B1912] pt-44 pb-32 sm:pt-48 sm:pb-36 lg:pt-56 lg:pb-44"
       >
         {/* University Campus Entrance Background Image (UBMA Annaba) */}
         <div
