@@ -248,6 +248,22 @@ export async function setSeanceQrActif(seanceId: string, qrActif: boolean): Prom
 }
 
 /**
+ * Checks whether the requested occurrence is cancelled, or all occurrences for the seance are cancelled.
+ */
+export async function isSeanceOccurrenceCancelled(
+  seanceId: string,
+  requestedOccurrenceId?: string | null
+): Promise<boolean> {
+  const occurrences = (await loadOccurrences()).filter((o) => o.seance_id === seanceId);
+  if (occurrences.length === 0) return false;
+  if (requestedOccurrenceId) {
+    const requested = occurrences.find((o) => o.id === requestedOccurrenceId);
+    if (requested?.statut === 'ANNULEE') return true;
+  }
+  return occurrences.every((o) => o.statut === 'ANNULEE');
+}
+
+/**
  * Resolves the target occurrence_id for a seance:
  * 1) Explicit valid occurrence_id if provided.
  * 2) Active QR session's occurrence_id if set.
@@ -2191,6 +2207,12 @@ router.post(
         return res.status(403).json({ error: access.error });
       }
 
+      if (await isSeanceOccurrenceCancelled(seanceId, requestedOccId)) {
+        return res.status(403).json({
+          error: 'Impossible de clôturer une séance non publiée ou annulée',
+        });
+      }
+
       const occurrenceId = await resolveTargetOccurrenceId(seanceId, requestedOccId);
       const summary = await finalizeSeanceAbsences({
         seance,
@@ -2361,6 +2383,12 @@ router.post(
       if (!isStudentInSeanceSync(targetStudentGroups, seance, groupesList, etudiantId)) {
         return res.status(400).json({
           error: "L'étudiant n'est pas inscrit dans le groupe ou la section de cette séance",
+        });
+      }
+
+      if (await isSeanceOccurrenceCancelled(seanceId, requestedOccId)) {
+        return res.status(403).json({
+          error: 'Séance annulée : prise de présence impossible',
         });
       }
 

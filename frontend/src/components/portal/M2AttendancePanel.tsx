@@ -67,6 +67,9 @@ interface SeanceItem {
   module_nom: string;
   groupe_code: string | null;
   enseignant_nom: string;
+  archivee?: boolean;
+  room_maintenance_disabled?: boolean;
+  occurrences?: OccurrenceItem[];
 }
 
 interface OccurrenceItem {
@@ -1134,7 +1137,9 @@ export function M2AttendancePanel({
           Promise<SummaryResponse | null>,
           Promise<{ decisions?: StudentExclusionItem[]; exclusions?: StudentExclusionItem[] } | null>,
         ] = [
-          apiRequest<{ seances: SeanceItem[] }>('/seances'),
+          apiRequest<{ seances: SeanceItem[] }>('/seances?include_occurrences=true', {
+            skipCache: true,
+          }),
           apiRequest<PresencesResponse>('/presences'),
           apiRequest<{ justificatifs: JustificatifItem[] }>('/justificatifs'),
           apiRequest<{ notifications: NotificationItem[]; unreadCount: number }>('/notifications'),
@@ -1191,11 +1196,20 @@ export function M2AttendancePanel({
     };
   }, [loadAllData, userId, userRole]);
 
-  // Published seances available for Teacher or Chef roll call
+  // Published non-cancelled seances available for Teacher or Chef roll call
   const teacherSeances = useMemo(() => {
-    const published = seances.filter(
-      (s) => s.statut === 'PUBLIEE' || s.statut === 'RATTRAPAGE'
-    );
+    const published = seances.filter((s) => {
+      if (s.archivee || s.room_maintenance_disabled) return false;
+      if (s.statut !== 'PUBLIEE' && s.statut !== 'RATTRAPAGE') return false;
+      if (
+        Array.isArray(s.occurrences) &&
+        s.occurrences.length > 0 &&
+        s.occurrences.every((o) => o.statut === 'ANNULEE')
+      ) {
+        return false;
+      }
+      return true;
+    });
     if (roleKind === 'TEACHER') {
       return published.filter((s) => s.enseignant_id === userId);
     }
@@ -1242,6 +1256,11 @@ export function M2AttendancePanel({
           `/presences/seances/${encodeURIComponent(seanceId)}/roster${qs}`
         );
         setRoster(res);
+        setSelectedOccId((prev) =>
+          prev && res.occurrences.length > 0 && !res.occurrences.some((o) => o.id === prev)
+            ? (res.occurrence_id ?? '')
+            : prev
+        );
       } catch (err: unknown) {
         setQrError(getErrorMessage(err, 'Unable to load student roster.'));
       } finally {
@@ -1262,6 +1281,11 @@ export function M2AttendancePanel({
         );
         if (!cancelled) {
           setRoster(res);
+          setSelectedOccId((prev) =>
+            prev && res.occurrences.length > 0 && !res.occurrences.some((o) => o.id === prev)
+              ? (res.occurrence_id ?? '')
+              : prev
+          );
           setRosterLoading(false);
         }
       } catch (err: unknown) {
@@ -1432,10 +1456,17 @@ export function M2AttendancePanel({
       setQrFetchedAtMs(Date.now());
       setNowMs(Date.now());
       setQrActive(true);
+      setSessionStarted(true);
       await loadRoster(activeSeanceId, (res.occurrence_id ?? occId) || undefined);
       onDataChangedRef.current?.();
     } catch (err: unknown) {
+      if (!qrActive) {
+        setSessionStarted(false);
+      }
       setQrError(getErrorMessage(err, 'Unable to start QR session.'));
+      if (err instanceof ApiError && (err.status === 403 || err.status === 404)) {
+        void loadAllData(true);
+      }
     } finally {
       setQrBusy(false);
     }
@@ -1991,7 +2022,6 @@ export function M2AttendancePanel({
                     <button
                       type="button"
                       onClick={() => {
-                        setSessionStarted(true);
                         void handleStartQr(true);
                       }}
                       disabled={qrBusy || finalizeBusy}

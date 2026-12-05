@@ -206,7 +206,7 @@ router.get('/', authenticateJWT, async (req: Request, res: Response, next: NextF
       ctx.departements
     );
 
-    const filtered = roleScoped.filter((s) => {
+    const filteredByQuery = roleScoped.filter((s) => {
       if (edtId && getSeanceEdtId(s) !== edtId) return false;
       if (sectionId && s.section_id !== sectionId) return false;
       if (groupeId) {
@@ -224,15 +224,30 @@ router.get('/', authenticateJWT, async (req: Request, res: Response, next: NextF
       return true;
     });
 
-    const occurrencesBySeance = new Map<string, unknown[]>();
-    if (includeOccurrences && filtered.length > 0) {
-      const occs = await loadOccurrencesBySeances(filtered.map((s) => s.id));
+    const occurrencesBySeance = new Map<string, Awaited<ReturnType<typeof loadOccurrencesBySeances>>>();
+    const shouldCheckOccurrences =
+      filteredByQuery.length > 0 &&
+      (includeOccurrences || req.user!.role === ROLES.A2_ENSEIGNANT);
+    if (shouldCheckOccurrences) {
+      const occs = await loadOccurrencesBySeances(filteredByQuery.map((s) => s.id));
       for (const occ of occs) {
         const list = occurrencesBySeance.get(occ.seance_id) ?? [];
         list.push(occ);
         occurrencesBySeance.set(occ.seance_id, list);
       }
     }
+
+    const filtered =
+      req.user!.role === ROLES.A2_ENSEIGNANT
+        ? filteredByQuery.filter((s) => {
+            const occs = occurrencesBySeance.get(s.id) ?? [];
+            // If occurrences exist for this seance and every single one is ANNULEE, hide it from A2's active list
+            if (occs.length > 0 && occs.every((o) => o.statut === 'ANNULEE')) {
+              return false;
+            }
+            return true;
+          })
+        : filteredByQuery;
 
     const enriched = filtered.map((s) => ({
       ...enrichSeanceRecord(s, ctx.maps),
@@ -1372,7 +1387,7 @@ router.delete(
       if (isSupabaseActive() && supabaseAdmin) {
         const { data, error } = await supabaseAdmin
           .from('seances')
-          .update({ statut: 'ANNULEE', motif_annulation: motifAnnulation })
+          .update({ statut: 'ANNULEE', qr_actif: false, motif_annulation: motifAnnulation })
           .eq('id', id)
           .select('*')
           .single();
@@ -1380,17 +1395,49 @@ router.delete(
         if (error) {
           return res.status(500).json({ error: error.message });
         }
+
+        await supabaseAdmin
+          .from('seance_occurrences')
+          .update({ statut: 'ANNULEE', motif_annulation: motifAnnulation })
+          .eq('seance_id', id)
+          .in('statut', ['PLANIFIEE', 'RATTRAPAGE']);
+
+        await supabaseAdmin
+          .from('sessions_qr')
+          .update({ active: false, cloture_a: now })
+          .eq('seance_id', id)
+          .eq('active', true);
+
         cancelledSeance = data as Seance;
-        invalidateCache('table:seances');
-      } else {
-        const memSeance = store.seances.find((s) => s.id === id);
-        if (!memSeance) {
-          return res.status(404).json({ error: `Séance '${id}' introuvable` });
-        }
+        invalidateCache('table:seances', 'table:seance_occurrences', 'table:sessions_qr');
+      }
+
+      const memSeance = store.seances.find((s) => s.id === id);
+      if (memSeance) {
         memSeance.statut = 'ANNULEE';
+        memSeance.qr_actif = false;
         memSeance.motif_annulation = motifAnnulation;
         memSeance.updated_at = now;
-        cancelledSeance = memSeance;
+        if (!cancelledSeance) cancelledSeance = memSeance;
+      } else if (!isSupabaseActive() || !supabaseAdmin) {
+        return res.status(404).json({ error: `Séance '${id}' introuvable` });
+      }
+
+      for (const occ of store.seance_occurrences) {
+        if (occ.seance_id === id && occ.statut !== 'EFFECTUEE') {
+          occ.statut = 'ANNULEE';
+          occ.motif_annulation = motifAnnulation;
+        }
+      }
+      for (const qr of store.sessions_qr) {
+        if (qr.seance_id === id && qr.active) {
+          qr.active = false;
+          qr.cloture_a = now;
+        }
+      }
+
+      if (!cancelledSeance) {
+        return res.status(404).json({ error: `Séance '${id}' introuvable` });
       }
 
       await logAudit({

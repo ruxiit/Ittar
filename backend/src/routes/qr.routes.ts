@@ -20,6 +20,7 @@ import {
   findActiveSessionQR,
   findSeance,
   getSeanceLiveCheckedIn,
+  isSeanceOccurrenceCancelled,
   resetSlotPresences,
   resolveTargetOccurrenceId,
   setSeanceQrActif,
@@ -118,6 +119,11 @@ router.post(
         typeof (req.body as { occurrence_id?: unknown })?.occurrence_id === 'string'
           ? String((req.body as { occurrence_id?: string }).occurrence_id).trim()
           : null;
+      if (await isSeanceOccurrenceCancelled(seanceId, requestedOccId)) {
+        return res.status(403).json({
+          error: 'Impossible de démarrer un QR Code sur une séance annulée',
+        });
+      }
       const resetRoster = Boolean(
         (req.body as { reset_roster?: unknown })?.reset_roster
       );

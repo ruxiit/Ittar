@@ -681,4 +681,87 @@ describe('M2 QR Attendance, Roster, Finalization, Justifications, Thresholds & E
     assert.equal(n1Resolve.status, 200);
     assert.equal((n1Resolve.data.absence as { statut: string }).statut, 'JUSTIFIE');
   });
+
+  it('Cancelled CM/TD/TP seances and fully-cancelled occurrence sets are excluded from A2 /api/seances list and blocked on /qr/start', async () => {
+    const a2Token = await loginPreset('A2');
+    const n1Token = await loginPreset('N1');
+    const a3Token = await loginPreset('A3');
+
+    // Before cancellation: SEANCE_1_CM_ID (CM) and SEANCE_2_TD_ID (TD) are in A2's list
+    const beforeList = await api('/api/seances?include_occurrences=true', { token: a2Token });
+    assert.equal(beforeList.status, 200);
+    const beforeIds = new Set(
+      (beforeList.data.seances as Array<{ id: string }>).map((s) => s.id)
+    );
+    assert.ok(beforeIds.has(SEANCE_1_CM_ID));
+    assert.ok(beforeIds.has(SEANCE_2_TD_ID));
+
+    // 1) Cancel a single occurrence of SEANCE_1_CM_ID -> starting QR on that occurrence is rejected (403)
+    const cmOccs = store.seance_occurrences.filter(
+      (o) => o.seance_id === SEANCE_1_CM_ID && o.statut !== 'ANNULEE'
+    );
+    assert.ok(cmOccs.length >= 2);
+    const cancelledOcc = cmOccs[0];
+    const occCancelRes = await api(
+      `/api/edt/${deterministicUuid(11, 2)}/week-seance`,
+      {
+        method: 'PATCH',
+        token: n1Token,
+        body: JSON.stringify({
+          occurrence_id: cancelledOcc.id,
+          seance_id: SEANCE_1_CM_ID,
+          statut: 'ANNULEE',
+          motif_modification: 'Annulation ponctuelle test',
+        }),
+      }
+    );
+    assert.equal(occCancelRes.status, 200);
+
+    const qrOnCancelledOcc = await api(`/api/seances/${SEANCE_1_CM_ID}/qr/start`, {
+      method: 'POST',
+      token: a2Token,
+      body: JSON.stringify({ occurrence_id: cancelledOcc.id }),
+    });
+    assert.equal(qrOnCancelledOcc.status, 403);
+
+    // 2) Cancel ALL remaining occurrences of SEANCE_1_CM_ID -> excluded from A2 list and /qr/start blocked
+    for (const occ of cmOccs.slice(1)) {
+      occ.statut = 'ANNULEE';
+    }
+    const afterAllOccsCancelled = await api('/api/seances?include_occurrences=true', {
+      token: a2Token,
+    });
+    assert.equal(afterAllOccsCancelled.status, 200);
+    const afterAllOccIds = new Set(
+      (afterAllOccsCancelled.data.seances as Array<{ id: string }>).map((s) => s.id)
+    );
+    assert.ok(!afterAllOccIds.has(SEANCE_1_CM_ID));
+
+    const qrWhenAllOccsCancelled = await api(`/api/seances/${SEANCE_1_CM_ID}/qr/start`, {
+      method: 'POST',
+      token: a2Token,
+    });
+    assert.equal(qrWhenAllOccsCancelled.status, 403);
+
+    // 3) Put SEANCE_2_TD_ID's room (SALLE-I01) in MAINTENANCE -> cancels TD seance & excludes it from A2 list
+    const maintRes = await api('/api/edt/rooms/SALLE-I01/status', {
+      method: 'PATCH',
+      token: a3Token,
+      body: JSON.stringify({ statut: 'MAINTENANCE' }),
+    });
+    assert.equal(maintRes.status, 200);
+
+    const afterMaintList = await api('/api/seances?include_occurrences=true', { token: a2Token });
+    assert.equal(afterMaintList.status, 200);
+    const afterMaintIds = new Set(
+      (afterMaintList.data.seances as Array<{ id: string }>).map((s) => s.id)
+    );
+    assert.ok(!afterMaintIds.has(SEANCE_2_TD_ID));
+
+    const qrOnMaintCancelled = await api(`/api/seances/${SEANCE_2_TD_ID}/qr/start`, {
+      method: 'POST',
+      token: a2Token,
+    });
+    assert.equal(qrOnMaintCancelled.status, 403);
+  });
 });

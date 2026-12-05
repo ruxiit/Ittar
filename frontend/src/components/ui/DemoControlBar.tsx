@@ -166,6 +166,7 @@ export async function switchDemoPresetApi(
     return { user: resolvedUser, mode: 'live' };
   } catch {
     try {
+      clearApiCache();
       window.localStorage.setItem('ittar_token', `local-demo-jwt-${preset}`);
       window.localStorage.setItem('ittar_user', JSON.stringify(fallbackUser));
     } catch {

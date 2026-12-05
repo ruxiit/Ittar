@@ -1654,13 +1654,26 @@ router.post(
         return res.status(403).json({ error: 'Accès refusé' });
       }
 
+      const allOccurrences = await loadCachedOccurrences();
       const occ = occurrenceId
-        ? store.seance_occurrences.find((o) => o.id === occurrenceId && o.seance_id === seanceId)
-        : store.seance_occurrences.find((o) => o.seance_id === seanceId && o.statut === 'PLANIFIEE');
+        ? allOccurrences.find((o) => o.id === occurrenceId && o.seance_id === seanceId)
+        : allOccurrences.find((o) => o.seance_id === seanceId && o.statut === 'PLANIFIEE');
 
       if (occ) {
         occ.statut = 'ANNULEE';
         occ.motif_annulation = motif;
+        const memOcc = store.seance_occurrences.find((o) => o.id === occ.id);
+        if (memOcc) {
+          memOcc.statut = 'ANNULEE';
+          memOcc.motif_annulation = motif;
+        }
+        if (isSupabaseActive() && supabaseAdmin) {
+          await supabaseAdmin
+            .from('seance_occurrences')
+            .update({ statut: 'ANNULEE', motif_annulation: motif })
+            .eq('id', occ.id);
+          invalidateCache('table:seance_occurrences');
+        }
       }
 
       const mod = ctx.maps.modules.get(seance.module_id);
