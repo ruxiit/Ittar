@@ -179,8 +179,7 @@ const M0_LABELS: Record<
     filterMissing: string;
     filterExcess: string;
     wishesToggle: string;
-    autoAllocateBtn: string;
-    validateBtn: string;
+    endCampaignBtn: string;
     saveNeedsBtn: string;
     remindBtn: string;
     closeCampaignBtn: string;
@@ -254,8 +253,7 @@ const M0_LABELS: Record<
     filterMissing: 'عجز',
     filterExcess: 'فائض',
     wishesToggle: 'الرغبات',
-    autoAllocateBtn: 'توزيع تلقائي',
-    validateBtn: 'اعتماد وإشعار',
+    endCampaignBtn: 'إنهاء الحملة',
     saveNeedsBtn: 'حفظ وإشعار',
     remindBtn: 'تذكير',
     closeCampaignBtn: 'إغلاق',
@@ -328,8 +326,7 @@ const M0_LABELS: Record<
     filterMissing: 'Manque',
     filterExcess: 'Excès',
     wishesToggle: 'Vœux',
-    autoAllocateBtn: 'Auto-affecter',
-    validateBtn: 'Valider & notifier',
+    endCampaignBtn: 'Clôturer la campagne',
     saveNeedsBtn: 'Enregistrer',
     remindBtn: 'Relancer',
     closeCampaignBtn: 'Clôturer',
@@ -402,8 +399,7 @@ const M0_LABELS: Record<
     filterMissing: 'Missing',
     filterExcess: 'Excess',
     wishesToggle: 'Wishes',
-    autoAllocateBtn: 'Auto-assign',
-    validateBtn: 'Validate & notify',
+    endCampaignBtn: 'End Campaign',
     saveNeedsBtn: 'Save & notify',
     remindBtn: 'Remind',
     closeCampaignBtn: 'Close',
@@ -1380,34 +1376,17 @@ export function M0WishesPanel({
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  disabled={busyKey === 'allocate'}
+                  disabled={busyKey === 'close-campaign' || campaign?.statut !== 'OUVERTE'}
                   onClick={() =>
-                    runAction('allocate', async () => {
-                      await apiRequest('/wishes/allocate', { method: 'POST', body: JSON.stringify({}) });
-                      return t.autoProposedMsg;
+                    runAction('close-campaign', async () => {
+                      await apiRequest('/wishes/campaign/close', { method: 'POST', body: JSON.stringify({}) });
+                      return t.campaignClosedMsg;
                     })
                   }
-                  className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-[#1D1D1F] hover:bg-black text-white text-xs font-bold disabled:opacity-50 transition active:scale-[0.98]"
+                  className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-[#DC220B] hover:bg-[#B91C08] text-white text-xs font-bold disabled:opacity-40 disabled:cursor-not-allowed transition active:scale-[0.98]"
                 >
-                  <SolidWandIcon className="w-3.5 h-3.5" />
-                  <span>{t.autoAllocateBtn}</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={busyKey === 'validate' || campaign?.statut === 'VALIDEE'}
-                  onClick={() =>
-                    runAction('validate', async () => {
-                      const res = await apiRequest<{ validatedCount: number; notifiedTeachers: number }>(
-                        '/wishes/validate',
-                        { method: 'POST', body: JSON.stringify({}) },
-                      );
-                      return `${t.validatedMsg} (${res.validatedCount})`;
-                    })
-                  }
-                  className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-[#00752E] hover:bg-[#006125] text-white text-xs font-bold disabled:opacity-40 transition active:scale-[0.98]"
-                >
-                  <SolidCheckCircleIcon className="w-3.5 h-3.5" />
-                  <span>{t.validateBtn}</span>
+                  <SolidLockIcon className="w-3.5 h-3.5" />
+                  <span>{t.endCampaignBtn}</span>
                 </button>
               </div>
             )}
