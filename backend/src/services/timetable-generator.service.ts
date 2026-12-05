@@ -296,7 +296,8 @@ function formatWishChoiceLabel(
 ): string {
   const mod = modMap.get(ch.module_id);
   const code = mod?.code ?? ch.module_id;
-  return `#${ch.rang} ${code} (${ch.type})`;
+  const typesList = ch.types && ch.types.length > 0 ? ch.types : [ch.type];
+  return `#${ch.rang} ${code} (${typesList.join('+')})`;
 }
 
 function getQualifiedPoolForModule(mod: CourseModule, ctx: FullTimetableContext): Utilisateur[] {

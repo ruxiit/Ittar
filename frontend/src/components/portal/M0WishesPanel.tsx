@@ -465,6 +465,7 @@ interface SubmittedWishItem {
     rang: number;
     module_code: string;
     type: string;
+    types?: string[];
     creneaux_preferes: string[];
     creneaux_indisponibles: string[];
   }>;
@@ -505,12 +506,14 @@ interface WishesPayload {
   vacataires: Array<{ id: string; nom_complet: string; specialite: string }>;
 }
 
+type SessionType = 'CM' | 'TD' | 'TP';
+
 interface ChoiceDraft {
   uid: string;
   module_id: string;
   specialite: string;
   niveau: string;
-  type: 'CM' | 'TD' | 'TP';
+  types: SessionType[];
 }
 
 type GovTab = 'coverage' | 'workloads' | 'needs';
@@ -588,27 +591,36 @@ function WishChoiceCard({
           ))}
         </select>
 
-        {/* Apple Segmented Type Selector (CM | TD | TP) */}
-        <div className="inline-flex rounded-xl bg-[#F5F5F7] p-0.5">
+        {/* Multi-Select Type Pills (CM | TD | TP) */}
+        <div className="inline-flex items-center gap-0.5 rounded-xl bg-[#F5F5F7] p-0.5">
           {SESSION_TYPES.map((tp) => {
-            const active = choice.type === tp;
+            const active = choice.types.includes(tp);
+            const toggleType = () => {
+              if (active) {
+                if (choice.types.length <= 1) return;
+                onUpdate(choice.uid, {
+                  types: choice.types.filter((item) => item !== tp),
+                });
+              } else {
+                const next = SESSION_TYPES.filter(
+                  (item) => item === tp || choice.types.includes(item),
+                );
+                onUpdate(choice.uid, { types: next });
+              }
+            };
             return (
               <button
                 key={tp}
                 type="button"
+                aria-pressed={active}
                 disabled={disabled}
-                onClick={() => onUpdate(choice.uid, { type: tp })}
+                onClick={toggleType}
                 className={`relative px-2.5 py-1 text-[11px] font-bold rounded-[10px] transition ${
-                  active ? 'text-[#1D1D1F]' : 'text-[#6E6E73] hover:text-[#1D1D1F]'
+                  active
+                    ? 'bg-white text-[#00752E] shadow-[0_1px_3px_rgba(0,0,0,0.08)] ring-1 ring-[#00752E]/20'
+                    : 'text-[#6E6E73] hover:text-[#1D1D1F]'
                 }`}
               >
-                {active && (
-                  <motion.span
-                    layoutId={`wish-type-pill-${choice.uid}`}
-                    transition={APPLE_SPRING}
-                    className="absolute inset-0 rounded-[10px] bg-white shadow-[0_1px_3px_rgba(0,0,0,0.08)]"
-                  />
-                )}
                 <span className="relative z-10">{tp}</span>
               </button>
             );
@@ -728,14 +740,19 @@ export function M0WishesPanel({
         const mapped = existingWish.choix.slice(0, 4).map((c, idx) => {
           const matchedMod =
             res.modules.find((m) => m.code === c.module_code) ?? res.modules[idx % res.modules.length];
-          const normalizedType: 'CM' | 'TD' | 'TP' =
+          const normalizedType: SessionType =
             c.type === 'CM' || c.type === 'TD' || c.type === 'TP' ? c.type : 'TD';
+          const rawTypes = Array.isArray(c.types)
+            ? c.types.filter((tp): tp is SessionType => tp === 'CM' || tp === 'TD' || tp === 'TP')
+            : [];
+          const normalizedTypes: SessionType[] =
+            rawTypes.length > 0 ? Array.from(new Set(rawTypes)) : [normalizedType];
           return {
             uid: `wish-init-${idx}-${matchedMod.id}`,
             module_id: matchedMod.id,
             specialite: matchedMod.specialite ?? 'Informatique',
             niveau: matchedMod.niveau ?? 'L3',
-            type: normalizedType,
+            types: normalizedTypes,
           };
         });
         setChoices(mapped);
@@ -743,7 +760,7 @@ export function M0WishesPanel({
       } else {
         setChoices((prev) => {
           if (prev.length >= 3) return prev;
-          const defaults: ('CM' | 'TD' | 'TP')[] = ['CM', 'TD', 'TP'];
+          const defaults: SessionType[] = ['CM', 'TD', 'TP'];
           return [0, 1, 2].map((i) => {
             const mod = res.modules[i % res.modules.length];
             return {
@@ -751,7 +768,7 @@ export function M0WishesPanel({
               module_id: mod.id,
               specialite: mod.specialite ?? 'Informatique',
               niveau: mod.niveau ?? 'L3',
-              type: defaults[i],
+              types: [defaults[i]],
             };
           });
         });
@@ -848,7 +865,7 @@ export function M0WishesPanel({
         module_id: mod.id,
         specialite: mod.specialite ?? 'Informatique',
         niveau: mod.niveau ?? 'L3',
-        type: 'TD',
+        types: ['TD'],
       },
     ]);
   };
@@ -867,7 +884,8 @@ export function M0WishesPanel({
             module_id: c.module_id,
             specialite: c.specialite,
             niveau: c.niveau,
-            type: c.type,
+            type: c.types[0] ?? 'TD',
+            types: c.types,
             creneaux_preferes: [],
             creneaux_indisponibles: [],
             remarque,
@@ -1399,7 +1417,9 @@ export function M0WishesPanel({
                             >
                               <span className="font-extrabold text-[#00752E]">#{c.rang}</span>
                               <span>{c.module_code}</span>
-                              <span className="text-[#86868B]">{c.type}</span>
+                              <span className="text-[#86868B]">
+                                {(c.types && c.types.length > 0 ? c.types : [c.type]).join(' · ')}
+                              </span>
                             </span>
                           ))}
                         </div>

@@ -365,9 +365,11 @@ export function autoProposeAllocations(campagne: CampagneVoeux): AffectationChar
       const teacher = permanentMap.get(wish.enseignant_id);
       if (!teacher) continue;
 
-      const matchingChoice = wish.choix.find(
-        (c) => c.module_id === unit.module_id && c.type === unit.type
-      );
+      const matchingChoice = wish.choix.find((c) => {
+        if (c.module_id !== unit.module_id) return false;
+        const allowedTypes = c.types && c.types.length > 0 ? c.types : [c.type];
+        return allowedTypes.includes(unit.type);
+      });
       if (!matchingChoice) continue;
 
       const currentHours = hoursByTeacher.get(teacher.id) ?? 0;

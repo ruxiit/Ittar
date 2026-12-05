@@ -113,6 +113,7 @@ router.get(
         modules_codes: v.choix.map((c) => modMap.get(c.module_id)?.code ?? c.module_id),
         choix: v.choix.map((c) => ({
           ...c,
+          types: c.types && c.types.length > 0 ? c.types : [c.type],
           module_code: modMap.get(c.module_id)?.code ?? c.module_id,
           module_nom: modMap.get(c.module_id)?.nom ?? modMap.get(c.module_id)?.intitule ?? '',
         })),
@@ -487,8 +488,17 @@ router.post(
           const modId = String(c.module_id ?? '').trim();
           const mod = store.modules.find((m) => m.id === modId);
           const rawType = String(c.type ?? 'CM').trim().toUpperCase();
-          const type: 'CM' | 'TD' | 'TP' =
+          const fallbackType: 'CM' | 'TD' | 'TP' =
             rawType === 'TD' || rawType === 'TP' ? rawType : 'CM';
+          const rawTypes = Array.isArray(c.types)
+            ? c.types
+                .map((x) => String(x ?? '').trim().toUpperCase())
+                .filter((x): x is 'CM' | 'TD' | 'TP' => x === 'CM' || x === 'TD' || x === 'TP')
+            : [];
+          const uniqueTypes = Array.from(new Set(rawTypes));
+          const types: ('CM' | 'TD' | 'TP')[] =
+            uniqueTypes.length > 0 ? uniqueTypes : [fallbackType];
+          const type: 'CM' | 'TD' | 'TP' = types[0];
           return {
             rang: idx + 1,
             module_id: modId,
@@ -501,6 +511,7 @@ router.post(
                 ? c.niveau.trim().toUpperCase()
                 : mod?.niveau ?? 'L3',
             type,
+            types,
             creneaux_preferes: Array.isArray(c.creneaux_preferes)
               ? c.creneaux_preferes.filter((x): x is string => typeof x === 'string')
               : [],

@@ -607,6 +607,7 @@ export interface VoeuChoix {
   specialite: string;
   niveau: string;
   type: 'CM' | 'TD' | 'TP';
+  types?: ('CM' | 'TD' | 'TP')[];
   creneaux_preferes: string[];
   creneaux_indisponibles: string[];
   remarque?: string;
