@@ -32,6 +32,35 @@ const router = Router();
 
 const MAX_RESOURCE_FILE_BYTES = 50 * 1024 * 1024; // 50 MB
 
+const RESOURCE_BUCKET_ALLOWED_MIME_TYPES = [
+  'application/pdf',
+  'application/vnd.ms-powerpoint',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  'application/msword',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.ms-excel',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/zip',
+  'application/x-zip-compressed',
+  'application/json',
+  'application/octet-stream',
+  'text/plain',
+  'text/markdown',
+  'text/csv',
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+  'video/mp4',
+  'video/webm',
+  'video/quicktime',
+  'audio/mpeg',
+  'audio/wav',
+  'audio/ogg',
+  'audio/mp4',
+  'audio/webm',
+];
+
 const uploadSingleFile = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: MAX_RESOURCE_FILE_BYTES },
@@ -383,7 +412,30 @@ async function storePrivateResourceFile(
       if (!error) {
         uploadedToSupabase = true;
       } else {
-        console.warn('[Resources] Supabase storage upload fallback to memory:', error.message);
+        // Auto-update bucket allowedMimeTypes if Supabase rejects a newly supported type (e.g., video/mp4)
+        if (/mime type/i.test(error.message)) {
+          await supabaseAdmin.storage.updateBucket(config.storage.resourcesBucket, {
+            public: false,
+            fileSizeLimit: MAX_RESOURCE_FILE_BYTES,
+            allowedMimeTypes: RESOURCE_BUCKET_ALLOWED_MIME_TYPES,
+          });
+          const retry = await supabaseAdmin.storage
+            .from(config.storage.resourcesBucket)
+            .upload(storagePath, buffer, {
+              contentType: mimeType,
+              upsert: true,
+            });
+          if (!retry.error) {
+            uploadedToSupabase = true;
+          } else {
+            console.warn(
+              '[Resources] Supabase storage upload fallback to memory:',
+              retry.error.message
+            );
+          }
+        } else {
+          console.warn('[Resources] Supabase storage upload fallback to memory:', error.message);
+        }
       }
     } catch (err) {
       console.warn('[Resources] Supabase storage error fallback to memory:', getErrorMessage(err));
@@ -1108,6 +1160,18 @@ router.get(
         } catch (err) {
           console.warn('[Resources] Supabase download fallback:', getErrorMessage(err));
         }
+      }
+
+      const expectedMime = (version.fichier_mime || '').toLowerCase();
+      const isPdfResource =
+        !expectedMime ||
+        expectedMime.includes('pdf') ||
+        version.fichier_nom.toLowerCase().endsWith('.pdf');
+
+      if (!privateEntry && !isPdfResource) {
+        return res.status(404).json({
+          error: 'Fichier introuvable dans le stockage',
+        });
       }
 
       const mod = await findModuleById(resource.module_id);

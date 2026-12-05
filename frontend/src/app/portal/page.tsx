@@ -26,7 +26,11 @@ import {
   type AuthSessionUser,
   type DelegatablePermission,
 } from '@/lib/auth';
-import { RoleSidebar, ROLE_SIDEBAR_CONFIG } from '@/components/portal/RoleSidebar';
+import {
+  RoleSidebar,
+  ROLE_SIDEBAR_CONFIG,
+  type WishesCampaignBadgeInfo,
+} from '@/components/portal/RoleSidebar';
 import { AdminLogPanel } from '@/components/portal/AdminLogPanel';
 import { DelegationPanel } from '@/components/portal/DelegationPanel';
 import { M1TimetablePanel } from '@/components/portal/M1TimetablePanel';
@@ -81,6 +85,11 @@ function PortalWorkspace() {
     null
   );
   const [notifRefreshTick, setNotifRefreshTick] = useState(0);
+  const [wishesCampaignStatus, setWishesCampaignStatus] = useState<{
+    active: boolean;
+    canSubmit: boolean;
+    campaign: WishesCampaignBadgeInfo | null;
+  } | null>(null);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [chaos, setChaos] = useState<ChaosState>({
     r13Offline: false,
@@ -201,6 +210,35 @@ function PortalWorkspace() {
     };
   }, [currentUserId, currentUserRole, notifRefreshTick]);
 
+  // Sync active wishes campaign status for A2_ENSEIGNANT countdown badge
+  useEffect(() => {
+    if (!currentUserId || currentUserRole !== 'A2_ENSEIGNANT') {
+      setWishesCampaignStatus(null);
+      return;
+    }
+    let active = true;
+    apiRequest<{
+      active: boolean;
+      canSubmit: boolean;
+      campaign: WishesCampaignBadgeInfo | null;
+    }>('/wishes/campaign/status', { skipCache: true })
+      .then((res) => {
+        if (!active) return;
+        setWishesCampaignStatus({
+          active: Boolean(res.active),
+          canSubmit: Boolean(res.canSubmit),
+          campaign: res.campaign ?? null,
+        });
+      })
+      .catch(() => {
+        if (!active) return;
+        setWishesCampaignStatus(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [currentUserId, currentUserRole, notifRefreshTick]);
+
   const handleChaosChange = useCallback((nextChaos: ChaosState) => {
     setChaos(nextChaos);
   }, []);
@@ -272,6 +310,13 @@ function PortalWorkspace() {
         onLogout={handleLogout}
         mobileOpen={mobileDrawerOpen}
         onCloseMobile={() => setMobileDrawerOpen(false)}
+        wishesCampaign={
+          authUser.role === 'A2_ENSEIGNANT' &&
+          wishesCampaignStatus?.active &&
+          wishesCampaignStatus?.canSubmit
+            ? wishesCampaignStatus.campaign
+            : null
+        }
       />
 
       {/* Main Content Area */}

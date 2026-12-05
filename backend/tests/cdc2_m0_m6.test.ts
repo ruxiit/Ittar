@@ -147,6 +147,80 @@ describe('CDC Ver 2.0 — M0, M1..M6 & RG Rules Verification', () => {
     assert.equal(buf.subarray(0, 4).toString('utf8'), '%PDF');
   });
 
+  it('M0 Campaign Status & Period Gating: exposes remaining days only when campaign is active and blocks outside period', async () => {
+    const n1Token = await loginPreset('N1');
+    const profGlLogin = await api('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email: 'prof.gl@ubma.dz', password: 'Ittar2026!' }),
+    });
+    assert.equal(profGlLogin.status, 200);
+    const profGlToken = String(profGlLogin.data.token);
+
+    // Pre-seeded campaign is open with 2 days remaining
+    const initialStatus = await api('/api/wishes/campaign/status', { token: profGlToken });
+    assert.equal(initialStatus.status, 200);
+    assert.equal(initialStatus.data.active, true);
+    assert.equal(initialStatus.data.canSubmit, true);
+    assert.equal((initialStatus.data.campaign as { remaining_days: number }).remaining_days, 2);
+
+    // Create a future campaign -> not yet active
+    const futureOpen = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString();
+    const futureClose = new Date(Date.now() + 10 * 24 * 60 * 60 * 1000).toISOString();
+    const createFuture = await api('/api/wishes/campaign', {
+      method: 'POST',
+      token: n1Token,
+      body: JSON.stringify({
+        create_new: true,
+        titre: 'Future Campaign',
+        semestre: 'S6',
+        date_ouverture: futureOpen,
+        date_cloture: futureClose,
+        statut: 'OUVERTE',
+      }),
+    });
+    assert.equal(createFuture.status, 200);
+
+    const futureStatus = await api('/api/wishes/campaign/status', { token: profGlToken });
+    assert.equal(futureStatus.status, 200);
+    assert.equal(futureStatus.data.active, false);
+    assert.equal(futureStatus.data.canSubmit, false);
+
+    // Create an active 5-day campaign -> active: true, canSubmit: true, remaining_days: 5
+    const nowOpen = new Date(Date.now() - 60 * 1000).toISOString();
+    const fiveDaysClose = new Date(Date.now() + 5 * 24 * 60 * 60 * 1000).toISOString();
+    const createActive = await api('/api/wishes/campaign', {
+      method: 'POST',
+      token: n1Token,
+      body: JSON.stringify({
+        create_new: true,
+        titre: 'Active S6 Campaign',
+        semestre: 'S6',
+        date_ouverture: nowOpen,
+        date_cloture: fiveDaysClose,
+        statut: 'OUVERTE',
+      }),
+    });
+    assert.equal(createActive.status, 200);
+
+    const activeStatus = await api('/api/wishes/campaign/status', { token: profGlToken });
+    assert.equal(activeStatus.status, 200);
+    assert.equal(activeStatus.data.active, true);
+    assert.equal(activeStatus.data.canSubmit, true);
+    assert.equal((activeStatus.data.campaign as { remaining_days: number }).remaining_days, 5);
+
+    // Close campaign -> active becomes false again
+    const closeRes = await api('/api/wishes/campaign/close', {
+      method: 'POST',
+      token: n1Token,
+    });
+    assert.equal(closeRes.status, 200);
+
+    const afterCloseStatus = await api('/api/wishes/campaign/status', { token: profGlToken });
+    assert.equal(afterCloseStatus.status, 200);
+    assert.equal(afterCloseStatus.data.active, false);
+    assert.equal(afterCloseStatus.data.canSubmit, false);
+  });
+
   it('M1 Governance (C-01, C-02, E-00, E-04, E-05, RG-20): rejects grid break overlap, enforces room allocation, proposes resolutions & skips holidays', async () => {
     const n1Token = await loginPreset('N1');
     const n2Token = await loginPreset('N2');

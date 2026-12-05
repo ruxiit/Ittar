@@ -55,6 +55,10 @@ export interface M1Labels {
   sectionHasEdtHint: string;
   addSeance: string;
   createEdt: string;
+  demoConflictsBtn: string;
+  debtWarningTitle: string;
+  debtOverlapWith: string;
+  debtOverlapOnDay: string;
   newEdtTitle: string;
   edtCodeLabel: string;
   edtSectionLabel: string;
@@ -305,6 +309,10 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
     sectionHasEdtHint: 'هذه الشعبة تملك جدولاً بالفعل لهذا السداسي.',
     addSeance: 'إضافة حصة',
     createEdt: 'جدول جديد',
+    demoConflictsBtn: 'جدول تجريبي (5 تعارضات)',
+    debtWarningTitle: 'تنبيه طالب متعثر (E-10 / RG-21): ',
+    debtOverlapWith: 'يتعارض مع',
+    debtOverlapOnDay: 'يوم',
     newEdtTitle: 'إنشاء جدول لشعبة',
     edtCodeLabel: 'الرمز',
     edtSectionLabel: 'الشعبة',
@@ -606,6 +614,10 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
     sectionHasEdtHint: 'Cette section possède déjà un emploi du temps pour ce semestre.',
     addSeance: 'Ajouter une séance',
     createEdt: 'Nouveau planning',
+    demoConflictsBtn: 'EDT démo (5 conflits)',
+    debtWarningTitle: 'Avertissement étudiant endetté (E-10 / RG-21) : ',
+    debtOverlapWith: 'chevauche',
+    debtOverlapOnDay: 'le',
     newEdtTitle: 'Nouvel emploi du temps (Section)',
     edtCodeLabel: 'Code',
     edtSectionLabel: 'Section',
@@ -906,6 +918,10 @@ export const M1_LABELS: Record<Lang, M1Labels> = {
     sectionHasEdtHint: 'This section already has a timetable for this semester.',
     addSeance: 'Add session',
     createEdt: 'New timetable',
+    demoConflictsBtn: 'Demo timetable (5 conflicts)',
+    debtWarningTitle: 'Indebted student warning (E-10 / RG-21): ',
+    debtOverlapWith: 'overlaps',
+    debtOverlapOnDay: 'on',
     newEdtTitle: 'New Section Timetable',
     edtCodeLabel: 'Code',
     edtSectionLabel: 'Section',

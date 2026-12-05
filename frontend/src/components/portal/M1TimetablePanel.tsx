@@ -1034,7 +1034,7 @@ export function M1TimetablePanel({
                   className="inline-flex items-center gap-1 rounded-full border border-[#D97706]/35 bg-[#FFFBEB] px-3 py-1.5 text-xs font-semibold text-[#92400E] hover:bg-[#FEF3C7] cursor-pointer"
                 >
                   <ShieldAlert className="h-3.5 w-3.5" />
-                  <span>EDT démo (5 conflits)</span>
+                  <span>{labels.demoConflictsBtn}</span>
                 </button>
               </>
             )}
@@ -1347,10 +1347,12 @@ export function M1TimetablePanel({
       {/* E-10 / RG-21: Indebted Student Non-Blocking Warning Banner */}
       {isN1 && activeDebtOverlaps.length > 0 && viewMode !== 'exams' && (
         <div className="rounded-2xl border border-[#D97706]/30 bg-[#FFFBEB] px-4 py-2.5 text-xs text-[#92400E] print:hidden">
-          <span className="font-bold">Avertissement étudiant endetté (E-10 / RG-21) : </span>
+          <span className="font-bold">{labels.debtWarningTitle}</span>
           {activeDebtOverlaps.map((d) => {
             const ov = d.overlaps[0];
-            return `${d.etudiant_nom} (${d.module_code} · ${d.groupe_dette_code} chevauche ${ov.module_code} le ${ov.jour_semaine} ${ov.creneau_horaire})`;
+            const ownTarget = ov.own_label ?? ov.module_code ?? '';
+            const dayLabel = labels.days[ov.jour_semaine] ?? ov.jour_semaine;
+            return `${d.etudiant_nom} (${d.module_code} · ${d.groupe_dette_code} ${labels.debtOverlapWith} ${ownTarget} ${labels.debtOverlapOnDay} ${dayLabel} ${ov.creneau_horaire})`;
           }).join(' | ')}
         </div>
       )}

@@ -211,6 +211,19 @@ const M0_LABELS: Record<
     vacataireTag: string;
     emptyList: string;
     noCampaign: string;
+    noCampaignTeacherDesc: string;
+    createCampaignBtn: string;
+    editCampaignBtn: string;
+    campaignModalTitle: string;
+    campaignTitleLabel: string;
+    semesterLabel: string;
+    startDateLabel: string;
+    endDateLabel: string;
+    quickDurationLabel: string;
+    daysUnit: string;
+    launchCampaignBtn: string;
+    campaignCreatedMsg: string;
+    invalidDatesErr: string;
   }
 > = {
   ar: {
@@ -271,6 +284,19 @@ const M0_LABELS: Record<
     vacataireTag: 'متعاقد',
     emptyList: 'لا توجد بيانات',
     noCampaign: 'لا توجد حملة حالية',
+    noCampaignTeacherDesc: 'لا توجد حملة رغبات مفتوحة حالياً. ستتمكن من إرسال رغباتك فور إطلاق حملة جديدة من طرف القسم.',
+    createCampaignBtn: 'إنشاء حملة',
+    editCampaignBtn: 'تعديل الفترة',
+    campaignModalTitle: 'حملة الرغبات البيداغوجية',
+    campaignTitleLabel: 'عنوان الحملة',
+    semesterLabel: 'السداسي',
+    startDateLabel: 'تاريخ البداية',
+    endDateLabel: 'تاريخ النهاية',
+    quickDurationLabel: 'مدة سريعة',
+    daysUnit: 'يوم',
+    launchCampaignBtn: 'حفظ وإطلاق الحملة',
+    campaignCreatedMsg: 'تم إطلاق الحملة وإشعار الأساتذة',
+    invalidDatesErr: 'تاريخ النهاية يجب أن يكون بعد تاريخ البداية',
   },
   fr: {
     title: 'Vœux & Charges',
@@ -330,6 +356,19 @@ const M0_LABELS: Record<
     vacataireTag: 'Vacataire',
     emptyList: 'Aucune donnée',
     noCampaign: 'Aucune campagne active',
+    noCampaignTeacherDesc: 'Aucune campagne de vœux n’est ouverte actuellement. Vous pourrez soumettre vos vœux dès qu’une campagne sera lancée par le département.',
+    createCampaignBtn: 'Créer campagne',
+    editCampaignBtn: 'Modifier période',
+    campaignModalTitle: 'Campagne de vœux',
+    campaignTitleLabel: 'Titre de la campagne',
+    semesterLabel: 'Semestre',
+    startDateLabel: 'Date de début',
+    endDateLabel: 'Date de clôture',
+    quickDurationLabel: 'Durée rapide',
+    daysUnit: 'j',
+    launchCampaignBtn: 'Enregistrer & lancer',
+    campaignCreatedMsg: 'Campagne lancée et enseignants notifiés',
+    invalidDatesErr: 'La date de clôture doit être postérieure au début',
   },
   en: {
     title: 'Teaching Wishes',
@@ -389,6 +428,19 @@ const M0_LABELS: Record<
     vacataireTag: 'Adjunct',
     emptyList: 'No data',
     noCampaign: 'No active campaign',
+    noCampaignTeacherDesc: 'There is no active wishes campaign right now. You will be able to submit your wishes once the department launches a campaign.',
+    createCampaignBtn: 'New Campaign',
+    editCampaignBtn: 'Edit Period',
+    campaignModalTitle: 'Wishes Campaign',
+    campaignTitleLabel: 'Campaign Title',
+    semesterLabel: 'Semester',
+    startDateLabel: 'Start Date',
+    endDateLabel: 'End Date',
+    quickDurationLabel: 'Quick Duration',
+    daysUnit: 'd',
+    launchCampaignBtn: 'Save & Launch Campaign',
+    campaignCreatedMsg: 'Campaign launched & teachers notified',
+    invalidDatesErr: 'End date must be after start date',
   },
 };
 
@@ -726,6 +778,15 @@ export function M0WishesPanel({
     motif: string;
   } | null>(null);
 
+  // Campaign creation / period modal (N1)
+  const [campaignModal, setCampaignModal] = useState<{
+    create_new: boolean;
+    titre: string;
+    semestre: string;
+    start_date: string;
+    end_date: string;
+  } | null>(null);
+
   const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
 
   const syncFromPayload = useCallback((res: WishesPayload, preserveDirtyChoices: boolean) => {
@@ -947,6 +1008,30 @@ export function M0WishesPanel({
   const allPermanents = data?.permanents ?? [];
   const allVacataires = data?.vacataires ?? [];
 
+  const openCampaignModal = useCallback(
+    (createNew: boolean) => {
+      const today = new Date();
+      const defaultEnd = new Date(today.getTime() + 7 * 24 * 60 * 60 * 1000);
+      const toDateInput = (isoOrDate: string | Date) => {
+        const d = typeof isoOrDate === 'string' ? new Date(isoOrDate) : isoOrDate;
+        return Number.isNaN(d.getTime()) ? today.toISOString().slice(0, 10) : d.toISOString().slice(0, 10);
+      };
+      setCampaignModal({
+        create_new: createNew,
+        titre:
+          !createNew && campaign?.titre
+            ? campaign.titre
+            : lang === 'ar'
+              ? 'حملة الرغبات البيداغوجية'
+              : 'Campagne de vœux pédagogiques',
+        semestre: campaign?.semestre ?? 'S5',
+        start_date: !createNew && campaign?.date_ouverture ? toDateInput(campaign.date_ouverture) : toDateInput(today),
+        end_date: !createNew && campaign?.date_cloture ? toDateInput(campaign.date_cloture) : toDateInput(defaultEnd),
+      });
+    },
+    [campaign, lang]
+  );
+
   const filteredCoverage = useMemo(() => {
     const rows = data?.coverage ?? [];
     if (coverageFilter === 'missing') return rows.filter((r) => r.missing > 0);
@@ -996,10 +1081,34 @@ export function M0WishesPanel({
               <span className={`w-1.5 h-1.5 rounded-full ${statusMeta.dot}`} />
               {statusMeta.label}
             </span>
+            {campaign?.date_ouverture && campaign?.date_cloture && (
+              <span className="hidden sm:inline-flex items-center rounded-full bg-[#F5F5F7] px-2.5 py-0.5 text-[11px] font-semibold text-[#6E6E73] font-mono tabular-nums">
+                {campaign.date_ouverture.slice(0, 10)} → {campaign.date_cloture.slice(0, 10)}
+              </span>
+            )}
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {isN1 && (
+            <button
+              type="button"
+              onClick={() => openCampaignModal(true)}
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-[#00752E] hover:bg-[#006125] text-white text-xs font-bold transition active:scale-[0.98]"
+            >
+              <SolidPlusIcon className="w-3.5 h-3.5" />
+              <span>{t.createCampaignBtn}</span>
+            </button>
+          )}
+          {isN1 && campaign && (
+            <button
+              type="button"
+              onClick={() => openCampaignModal(false)}
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-[#F5F5F7] hover:bg-[#EAEAEF] text-[#1D1D1F] text-xs font-bold transition active:scale-[0.98]"
+            >
+              <span>{t.editCampaignBtn}</span>
+            </button>
+          )}
           {isGovernance && stats && (
             <span className="inline-flex items-center gap-1.5 rounded-full bg-[#F5F5F7] px-3 py-1.5 text-xs font-bold text-[#1D1D1F] tabular-nums">
               <SolidTeacherCapIcon className="w-3.5 h-3.5 text-[#00752E]" />
@@ -1061,15 +1170,18 @@ export function M0WishesPanel({
                 <p className="text-sm font-semibold text-amber-950">{t.vacataireNote}</p>
               </div>
             </div>
+          ) : !campaign?.ouverte ? (
+            <div className="rounded-3xl bg-white border border-black/[0.06] p-6 shadow-[0_1px_4px_rgba(0,0,0,0.03)] flex items-center gap-4">
+              <div className="w-11 h-11 rounded-2xl bg-amber-500/10 text-amber-700 flex items-center justify-center shrink-0">
+                <SolidLockIcon className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <h3 className="text-sm font-bold text-[#1D1D1F]">{t.noCampaign}</h3>
+                <p className="text-xs text-[#6E6E73] leading-relaxed">{t.noCampaignTeacherDesc}</p>
+              </div>
+            </div>
           ) : (
             <div className="space-y-3">
-              {!campaign?.ouverte && (
-                <div className="inline-flex items-center gap-2 rounded-full bg-amber-50 border border-amber-200/80 px-3.5 py-1.5 text-xs font-bold text-amber-800">
-                  <SolidLockIcon className="w-3.5 h-3.5" />
-                  <span>{t.closedBadge}</span>
-                </div>
-              )}
-
               <Reorder.Group
                 axis="y"
                 values={choices}
@@ -1892,6 +2004,165 @@ export function M0WishesPanel({
                   className="h-10 px-5 rounded-full bg-[#00752E] hover:bg-[#006125] text-white text-xs font-bold disabled:opacity-50 transition active:scale-[0.98]"
                 >
                   {t.assignBtn}
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* ─── CAMPAIGN CREATION / PERIOD MODAL (N1) ───────────────────────── */}
+      <AnimatePresence>
+        {campaignModal && (
+          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/30 backdrop-blur-sm p-3">
+            <motion.div
+              initial={{ opacity: 0, y: 28, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 28, scale: 0.98 }}
+              transition={APPLE_SPRING}
+              className="w-full max-w-md rounded-3xl bg-white border border-black/[0.06] p-5 shadow-2xl space-y-4"
+            >
+              <div className="w-10 h-1 rounded-full bg-[#D2D2D7] mx-auto" />
+
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <span className="w-8 h-8 rounded-full bg-[#00752E]/10 text-[#00752E] flex items-center justify-center">
+                    <SolidClipboardIcon className="w-4 h-4" />
+                  </span>
+                  <h3 className="text-sm font-bold text-[#1D1D1F]">
+                    {campaignModal.create_new ? t.createCampaignBtn : t.campaignModalTitle}
+                  </h3>
+                </div>
+                <span className="rounded-full bg-[#F5F5F7] px-2.5 py-0.5 text-[11px] font-bold font-mono text-[#6E6E73]">
+                  {campaignModal.semestre}
+                </span>
+              </div>
+
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-[#6E6E73] mb-1">
+                    {t.campaignTitleLabel}
+                  </label>
+                  <input
+                    type="text"
+                    value={campaignModal.titre}
+                    onChange={(e) => setCampaignModal({ ...campaignModal, titre: e.target.value })}
+                    className="w-full h-11 rounded-2xl bg-[#F5F5F7] px-3.5 text-xs font-bold text-[#1D1D1F] outline-none focus:ring-2 focus:ring-[#00752E]/25"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-[#6E6E73] mb-1">
+                    {t.semesterLabel}
+                  </label>
+                  <select
+                    value={campaignModal.semestre}
+                    onChange={(e) => setCampaignModal({ ...campaignModal, semestre: e.target.value })}
+                    className="w-full h-11 rounded-2xl bg-[#F5F5F7] px-3.5 text-xs font-bold text-[#1D1D1F] outline-none focus:ring-2 focus:ring-[#00752E]/25"
+                  >
+                    {['S1', 'S2', 'S3', 'S4', 'S5', 'S6'].map((s) => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-bold text-[#6E6E73] mb-1">
+                      {t.startDateLabel}
+                    </label>
+                    <input
+                      type="date"
+                      value={campaignModal.start_date}
+                      onChange={(e) =>
+                        setCampaignModal({ ...campaignModal, start_date: e.target.value })
+                      }
+                      className="w-full h-11 rounded-2xl bg-[#F5F5F7] px-3 text-xs font-bold text-[#1D1D1F] outline-none focus:ring-2 focus:ring-[#00752E]/25"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-[#6E6E73] mb-1">
+                      {t.endDateLabel}
+                    </label>
+                    <input
+                      type="date"
+                      value={campaignModal.end_date}
+                      onChange={(e) =>
+                        setCampaignModal({ ...campaignModal, end_date: e.target.value })
+                      }
+                      className="w-full h-11 rounded-2xl bg-[#F5F5F7] px-3 text-xs font-bold text-[#1D1D1F] outline-none focus:ring-2 focus:ring-[#00752E]/25"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <span className="block text-[11px] font-bold text-[#6E6E73] mb-1.5">
+                    {t.quickDurationLabel}
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {[2, 5, 7, 14, 30].map((days) => (
+                      <button
+                        key={days}
+                        type="button"
+                        onClick={() => {
+                          const base = campaignModal.start_date
+                            ? new Date(`${campaignModal.start_date}T08:00:00.000Z`)
+                            : new Date();
+                          const nextEnd = new Date(base.getTime() + days * 24 * 60 * 60 * 1000);
+                          setCampaignModal({
+                            ...campaignModal,
+                            end_date: nextEnd.toISOString().slice(0, 10),
+                          });
+                        }}
+                        className="rounded-full bg-[#F5F5F7] hover:bg-[#EAEAEF] px-3 py-1 text-[11px] font-bold text-[#1D1D1F] transition"
+                      >
+                        {days} {t.daysUnit}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setCampaignModal(null)}
+                  className="h-10 px-4 rounded-full bg-[#F5F5F7] hover:bg-[#EAEAEF] text-xs font-bold text-[#1D1D1F] transition"
+                >
+                  {t.cancelBtn}
+                </button>
+                <button
+                  type="button"
+                  disabled={busyKey === 'save-campaign'}
+                  onClick={() => {
+                    const openIso = new Date(`${campaignModal.start_date}T00:00:00.000Z`).toISOString();
+                    const closeIso = new Date(`${campaignModal.end_date}T23:59:59.000Z`).toISOString();
+                    if (Date.parse(openIso) >= Date.parse(closeIso)) {
+                      setBanner({ kind: 'err', text: t.invalidDatesErr });
+                      return;
+                    }
+                    void runAction('save-campaign', async () => {
+                      const res = await apiRequest<{ notifiedCount: number }>('/wishes/campaign', {
+                        method: 'POST',
+                        body: JSON.stringify({
+                          create_new: campaignModal.create_new,
+                          titre: campaignModal.titre,
+                          semestre: campaignModal.semestre,
+                          date_ouverture: openIso,
+                          date_cloture: closeIso,
+                          statut: 'OUVERTE',
+                          besoins: besoinsDraft,
+                        }),
+                      });
+                      setCampaignModal(null);
+                      return `${t.campaignCreatedMsg} (${res.notifiedCount} ${t.notifiedUnit})`;
+                    });
+                  }}
+                  className="h-10 px-5 rounded-full bg-[#00752E] hover:bg-[#006125] text-white text-xs font-bold disabled:opacity-50 transition active:scale-[0.98]"
+                >
+                  {t.launchCampaignBtn}
                 </button>
               </div>
             </motion.div>

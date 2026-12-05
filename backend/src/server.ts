@@ -1,6 +1,7 @@
 import config from '../config/index.js';
 import { isSupabaseConfigured } from '../config/supabase.js';
 import app from './app.js';
+import { ensureStoreHydrated } from './data/store.js';
 import { startTeacherAbsenceScheduler } from './services/teacher-absence.service.js';
 import { warmUpTimetableCache } from './services/timetable-data.service.js';
 
@@ -14,7 +15,7 @@ app.listen(port, () => {
     );
   }
   const warmTimer = setTimeout(() => {
-    void warmUpTimetableCache();
+    void ensureStoreHydrated().then(() => warmUpTimetableCache());
   }, 50);
   if (typeof warmTimer.unref === 'function') {
     warmTimer.unref();

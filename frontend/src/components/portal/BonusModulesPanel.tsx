@@ -139,10 +139,10 @@ export function M4WishesPanel({ userRole }: Props) {
           <ClipboardList className="h-5 w-5 text-[#00752E]" />
           <h2 className="text-lg font-bold text-[#1D1D1F]">
             {lang === 'ar'
-              ? 'بطاقة الرغبات وتوزيع الأعباء (M4)'
+              ? 'بطاقة الرغبات وتوزيع الأعباء'
               : lang === 'fr'
-                ? 'Vœux Enseignants & Affectation des Charges (M4)'
-                : 'Instructor Wishes & Workload (M4)'}
+                ? 'Vœux Enseignants & Affectation des Charges'
+                : 'Instructor Wishes & Workload'}
           </h2>
         </div>
         {stats && (
@@ -335,10 +335,10 @@ export function M5SupervisionPanel({ userRole }: Props) {
         <GraduationCap className="h-5 w-5 text-[#00752E]" />
         <h2 className="text-lg font-bold text-[#1D1D1F]">
           {lang === 'ar'
-            ? 'تأطير المذكرات والأطروحات (M5)'
+            ? 'تأطير المذكرات والأطروحات'
             : lang === 'fr'
-              ? 'Encadrement des Mémoires & Thèses (M5)'
-              : 'Thesis & Dissertation Supervision (M5)'}
+              ? 'Encadrement des Mémoires & Thèses'
+              : 'Thesis & Dissertation Supervision'}
         </h2>
       </div>
 
@@ -466,10 +466,10 @@ export function M6CvOrcidPanel({ userRole }: Props) {
           <BookOpen className="h-5 w-5 text-[#00752E]" />
           <h2 className="text-lg font-bold text-[#1D1D1F]">
             {lang === 'ar'
-              ? 'السيرة الأكاديمية والمنشورات ORCID (M6)'
+              ? 'السيرة الأكاديمية والمنشورات ORCID'
               : lang === 'fr'
-                ? 'CV Académique & Publications ORCID (M6)'
-                : 'Academic CV & ORCID Publications (M6)'}
+                ? 'CV Académique & Publications ORCID'
+                : 'Academic CV & ORCID Publications'}
           </h2>
         </div>
 

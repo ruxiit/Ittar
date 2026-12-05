@@ -183,6 +183,10 @@ interface PresenceItem {
   mode_saisie: string;
   horodatage: string;
   seance_date: string;
+  creneau_horaire?: string | null;
+  salle_code?: string | null;
+  seance_type?: string | null;
+  groupe_code?: string | null;
   module_code: string;
   module_nom: string;
   etudiant_nom: string;
@@ -260,7 +264,7 @@ interface SummaryResponse {
 type RoleKind = 'TEACHER' | 'STUDENT' | 'CHEF' | 'GOVERNANCE';
 type JustifFilter = 'ALL' | 'EN_ATTENTE' | 'ACCEPTE' | 'REFUSE';
 type StudentTab = 'scan' | 'stats' | 'justifs';
-type ChefTab = 'justifs' | 'thresholds';
+type ChefTab = 'absences' | 'justifs' | 'thresholds';
 type RosterFilter = 'ALL' | 'PENDING' | 'PRESENT' | 'ABSENT';
 
 interface LocalizedCopy {
@@ -333,7 +337,7 @@ interface LocalizedCopy {
   submitJustifTitle: string;
   submitJustifDesc: string;
   targetAbsenceLabel: string;
-  useSeanceFallbackLabel: string;
+  noUnjustifiedAbsences: string;
   motifLabel: string;
   motifPlaceholder: string;
   attachmentLabel: string;
@@ -347,8 +351,12 @@ interface LocalizedCopy {
   noJustifs: string;
   timelineTitle: string;
   // Chef & Governance
+  chefTabAbsences: string;
   chefTabJustifs: string;
   chefTabThresholds: string;
+  chefAbsencesTitle: string;
+  chefAbsencesSubtitle: string;
+  chefNoAbsences: string;
   chefQueueTitle: string;
   chefQueueDesc: string;
   filterPending: string;
@@ -468,7 +476,7 @@ const COPY: Record<Lang, LocalizedCopy> = {
     submitJustifTitle: 'إيداع مبرر غياب',
     submitJustifDesc: 'اختر حصة الغياب وأرفق السبب والوثيقة الثبوتية (PDF أو صورة).',
     targetAbsenceLabel: 'الحصة المعنية',
-    useSeanceFallbackLabel: 'حصص الجدول الزمني',
+    noUnjustifiedAbsences: 'لا توجد حصص غياب غير مبررة حالياً.',
     motifLabel: 'سبب الغياب',
     motifPlaceholder: 'مثال: شهادة طبية مرفقة بتاريخ الحصة...',
     attachmentLabel: 'الوثيقة المرفقة (PDF أو صورة)',
@@ -481,8 +489,12 @@ const COPY: Record<Lang, LocalizedCopy> = {
     myJustifsTitle: 'مبرراتي ومسار المعالجة',
     noJustifs: 'لم يتم تقديم أي مبررات غياب بعد.',
     timelineTitle: 'مسار معالجة المبرر',
+    chefTabAbsences: 'الغيابات',
     chefTabJustifs: 'طابور المبررات',
     chefTabThresholds: 'الإحالات والتقارير',
+    chefAbsencesTitle: 'آخر الطلبة المتغيبين',
+    chefAbsencesSubtitle: 'قائمة بأحدث الغيابات المسجلة في القسم مرتبة من الأحدث إلى الأقدم.',
+    chefNoAbsences: 'لا توجد غيابات مسجلة حالياً.',
     chefQueueTitle: 'مراجعة مبررات الغياب',
     chefQueueDesc: 'تنزيل الوثائق عبر روابط موقّعة (60 ثانية) واتخاذ قرار القبول أو الرفض.',
     filterPending: 'قيد المراجعة',
@@ -600,7 +612,7 @@ const COPY: Record<Lang, LocalizedCopy> = {
     submitJustifTitle: 'Déposer un Justificatif',
     submitJustifDesc: 'Sélectionnez la séance, précisez le motif et joignez un PDF ou une photo.',
     targetAbsenceLabel: 'Absence / Séance',
-    useSeanceFallbackLabel: 'Séances planifiées',
+    noUnjustifiedAbsences: 'Aucune absence non justifiée à signaler.',
     motifLabel: 'Motif',
     motifPlaceholder: 'Ex : Certificat médical...',
     attachmentLabel: 'Pièce justificative (PDF ou image)',
@@ -613,8 +625,12 @@ const COPY: Record<Lang, LocalizedCopy> = {
     myJustifsTitle: 'Mes justificatifs & suivi',
     noJustifs: 'Aucun justificatif déposé.',
     timelineTitle: 'Chronologie de validation',
+    chefTabAbsences: 'Absences récentes',
     chefTabJustifs: 'Justificatifs',
     chefTabThresholds: 'Signalements & Rapports',
+    chefAbsencesTitle: 'Dernières absences enregistrées',
+    chefAbsencesSubtitle: 'Liste des dernières absences enregistrées dans le département, du plus récent au plus ancien.',
+    chefNoAbsences: 'Aucune absence enregistrée pour le moment.',
     chefQueueTitle: 'Validation des justificatifs',
     chefQueueDesc: 'Téléchargement sécurisé (60s) et décision motivée.',
     filterPending: 'En attente',
@@ -732,7 +748,7 @@ const COPY: Record<Lang, LocalizedCopy> = {
     submitJustifTitle: 'Submit Absence Justification',
     submitJustifDesc: 'Choose the missed session, enter a reason, and attach a PDF or photo.',
     targetAbsenceLabel: 'Missed Session',
-    useSeanceFallbackLabel: 'Scheduled Sessions',
+    noUnjustifiedAbsences: 'No unjustified absences to report.',
     motifLabel: 'Reason',
     motifPlaceholder: 'e.g. Medical certificate...',
     attachmentLabel: 'Attachment (PDF or image)',
@@ -745,8 +761,12 @@ const COPY: Record<Lang, LocalizedCopy> = {
     myJustifsTitle: 'My Justifications & Timeline',
     noJustifs: 'No justifications submitted yet.',
     timelineTitle: 'Review Timeline',
+    chefTabAbsences: 'Recent Absences',
     chefTabJustifs: 'Justifications',
     chefTabThresholds: 'Referrals & Reports',
+    chefAbsencesTitle: 'Latest Student Absences',
+    chefAbsencesSubtitle: 'Most recent absences recorded in the department, ordered from newest to oldest.',
+    chefNoAbsences: 'No absences recorded yet.',
     chefQueueTitle: 'Justification Review Queue',
     chefQueueDesc: 'Secure 60s download and reasoned approval/rejection.',
     filterPending: 'Pending',
@@ -1028,7 +1048,8 @@ export function M2AttendancePanel({
 
   // Sub-tabs for Student & Chef
   const [studentTab, setStudentTab] = useState<StudentTab>('scan');
-  const [chefTab, setChefTab] = useState<ChefTab>('justifs');
+  const [chefTab, setChefTab] = useState<ChefTab>('absences');
+  const [chefAbsencesSearch, setChefAbsencesSearch] = useState<string>('');
 
   // Teacher / Roster QR & Roll-Call states
   const [selectedSeanceId, setSelectedSeanceId] = useState<string>(initialSeanceId ?? '');
@@ -1681,17 +1702,39 @@ export function M2AttendancePanel({
   }
 
   // Student Justification Handlers
+  const activeJustifications = useMemo(
+    () => justificatifs.filter((j) => j.statut !== 'REFUSE'),
+    [justificatifs]
+  );
+
+  const hasActiveJustificationForPresence = useCallback(
+    (p: PresenceItem) =>
+      activeJustifications.some(
+        (j) =>
+          j.presence_id === p.id ||
+          (!j.presence_id && j.seance_id === p.seance_id && j.seance_date === p.seance_date)
+      ),
+    [activeJustifications]
+  );
+
   const absentPresences = useMemo(
-    () => presences.filter((p) => p.statut === 'ABSENT'),
-    [presences]
+    () =>
+      presences.filter(
+        (p) => p.statut === 'ABSENT' && !hasActiveJustificationForPresence(p)
+      ),
+    [presences, hasActiveJustificationForPresence]
   );
 
   const effectiveJustifTargetKey = useMemo(() => {
-    if (justifTargetKey) return justifTargetKey;
+    if (
+      justifTargetKey &&
+      absentPresences.some((p) => `presence:${p.id}` === justifTargetKey)
+    ) {
+      return justifTargetKey;
+    }
     if (absentPresences[0]) return `presence:${absentPresences[0].id}`;
-    if (seances[0]) return `seance:${seances[0].id}`;
     return '';
-  }, [absentPresences, justifTargetKey, seances]);
+  }, [absentPresences, justifTargetKey]);
 
   async function handleJustifSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -1721,6 +1764,7 @@ export function M2AttendancePanel({
         body: formData,
       });
 
+      setJustifTargetKey('');
       setJustifMotif('');
       setJustifFile(null);
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -2763,7 +2807,7 @@ export function M2AttendancePanel({
                           <StatusBadge variant={presenceBadgeVariant(p.statut)}>
                             {presenceStatusLabel(p.statut, copy)}
                           </StatusBadge>
-                          {p.statut === 'ABSENT' && (
+                          {p.statut === 'ABSENT' && !hasActiveJustificationForPresence(p) && (
                             <button
                               type="button"
                               onClick={() => {
@@ -2806,10 +2850,11 @@ export function M2AttendancePanel({
                     <select
                       value={effectiveJustifTargetKey}
                       onChange={(e) => setJustifTargetKey(e.target.value)}
-                      className="w-full rounded-xl border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-2 text-xs text-[#1D1D1F]"
+                      disabled={absentPresences.length === 0}
+                      className="w-full rounded-xl border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-2 text-xs text-[#1D1D1F] disabled:opacity-60"
                       required
                     >
-                      {absentPresences.length > 0 && (
+                      {absentPresences.length > 0 ? (
                         <optgroup label={copy.absentLabel}>
                           {absentPresences.map((p) => (
                             <option key={p.id} value={`presence:${p.id}`}>
@@ -2817,15 +2862,8 @@ export function M2AttendancePanel({
                             </option>
                           ))}
                         </optgroup>
-                      )}
-                      {seances.length > 0 && (
-                        <optgroup label={copy.useSeanceFallbackLabel}>
-                          {seances.map((s) => (
-                            <option key={s.id} value={`seance:${s.id}`}>
-                              {formatSeanceLabel(s, copy)}
-                            </option>
-                          ))}
-                        </optgroup>
+                      ) : (
+                        <option value="">{copy.noUnjustifiedAbsences}</option>
                       )}
                     </select>
                   </div>
@@ -2921,6 +2959,7 @@ export function M2AttendancePanel({
                           aria-expanded={isExpanded}
                           onClick={() => toggleJustifExpanded(j.id)}
                           onKeyDown={(e) => {
+                            if (e.target !== e.currentTarget) return;
                             if (e.key === 'Enter' || e.key === ' ') {
                               e.preventDefault();
                               toggleJustifExpanded(j.id);
@@ -2963,7 +3002,7 @@ export function M2AttendancePanel({
                               </p>
                             )}
 
-                            {j.fichier_nom && (
+                            {j.fichier_nom?.trim() && (
                               <div className="pt-0.5">
                                 <button
                                   type="button"
@@ -3009,6 +3048,7 @@ export function M2AttendancePanel({
             <div className="inline-flex rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7] p-1">
               {(
                 [
+                  { id: 'absences', label: copy.chefTabAbsences },
                   { id: 'justifs', label: copy.chefTabJustifs },
                   { id: 'thresholds', label: copy.chefTabThresholds },
                 ] as const
@@ -3049,6 +3089,110 @@ export function M2AttendancePanel({
             >
               {chefFeedback.message}
             </div>
+          )}
+
+          {chefTab === 'absences' && (
+            <section className="rounded-3xl border border-[#E5E5EA] bg-[#FFFFFF] p-5">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-sm font-bold text-[#1D1D1F] sm:text-base">
+                    {copy.chefAbsencesTitle}
+                  </h3>
+                  <p className="mt-0.5 text-xs text-[#6E6E73]">
+                    {copy.chefAbsencesSubtitle}
+                  </p>
+                </div>
+
+                <div className="relative w-full sm:w-64">
+                  <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[#8E8E93]" />
+                  <input
+                    type="text"
+                    value={chefAbsencesSearch}
+                    onChange={(e) => setChefAbsencesSearch(e.target.value)}
+                    placeholder={copy.searchPlaceholder}
+                    className="w-full rounded-full border border-[#E5E5EA] bg-[#F5F5F7] py-1.5 pr-3 pl-8 text-xs text-[#1D1D1F] focus:border-[#00752E] focus:bg-[#FFFFFF] focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="mt-4 space-y-2.5">
+                {(() => {
+                  const q = chefAbsencesSearch.trim().toLowerCase();
+                  const absentList = presences.filter((p) => {
+                    if (p.statut !== 'ABSENT') return false;
+                    if (!q) return true;
+                    return (
+                      (p.etudiant_nom ?? '').toLowerCase().includes(q) ||
+                      (p.etudiant_matricule ?? '').toLowerCase().includes(q) ||
+                      (p.module_code ?? '').toLowerCase().includes(q) ||
+                      (p.module_nom ?? '').toLowerCase().includes(q) ||
+                      (p.groupe_code ?? '').toLowerCase().includes(q)
+                    );
+                  });
+
+                  if (absentList.length === 0) {
+                    return (
+                      <div className="rounded-2xl border border-[#E5E5EA] bg-[#FBFBFD] px-4 py-8 text-center text-xs text-[#6E6E73]">
+                        {copy.chefNoAbsences}
+                      </div>
+                    );
+                  }
+
+                  return absentList.slice(0, 60).map((item) => (
+                    <div
+                      key={item.id}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E5E5EA] bg-[#FBFBFD] px-4 py-3"
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs font-bold text-[#1D1D1F]">
+                            {item.etudiant_nom || item.etudiant_id}
+                          </span>
+                          {item.etudiant_matricule && (
+                            <span className="font-mono text-[11px] text-[#6E6E73]">
+                              {item.etudiant_matricule}
+                            </span>
+                          )}
+                          {item.module_code && (
+                            <span className="rounded-md bg-[#EAF6EE] px-2 py-0.5 font-mono text-[10px] font-bold text-[#00752E]">
+                              {item.module_code}
+                            </span>
+                          )}
+                          {item.seance_type && (
+                            <span className="rounded-md bg-[#F0F0F5] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#1D1D1F]">
+                              {item.seance_type}
+                            </span>
+                          )}
+                          {item.groupe_code && (
+                            <span className="rounded-md bg-[#F0F0F5] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#6E6E73]">
+                              {item.groupe_code}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#6E6E73]">
+                          {item.module_nom && <span>{item.module_nom}</span>}
+                          {item.seance_date && (
+                            <span className="font-mono">{item.seance_date}</span>
+                          )}
+                          {item.creneau_horaire && (
+                            <span className="font-mono">({item.creneau_horaire})</span>
+                          )}
+                          {item.salle_code && (
+                            <span className="font-mono">{item.salle_code}</span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-2">
+                        <span className="rounded-full bg-[#FDECEB] px-2.5 py-1 text-[11px] font-bold text-[#DC220B]">
+                          {copy.absentLabel}
+                        </span>
+                      </div>
+                    </div>
+                  ));
+                })()}
+              </div>
+            </section>
           )}
 
           {chefTab === 'justifs' && (
@@ -3106,6 +3250,7 @@ export function M2AttendancePanel({
                         aria-expanded={isExpanded}
                         onClick={() => toggleJustifExpanded(j.id)}
                         onKeyDown={(e) => {
+                          if (e.target !== e.currentTarget) return;
                           if (e.key === 'Enter' || e.key === ' ') {
                             e.preventDefault();
                             toggleJustifExpanded(j.id);
@@ -3148,7 +3293,7 @@ export function M2AttendancePanel({
                             </p>
                           )}
 
-                          {j.fichier_nom && (
+                          {j.fichier_nom?.trim() && (
                             <div className="pt-0.5">
                               <button
                                 type="button"
@@ -3182,6 +3327,7 @@ export function M2AttendancePanel({
                           <div
                             className="mt-3 flex flex-col gap-2.5 border-t border-[#F0F0F5] pt-3 sm:flex-row sm:items-end"
                             onClick={(e) => e.stopPropagation()}
+                            onKeyDown={(e) => e.stopPropagation()}
                           >
                             <div className="min-w-0 flex-1">
                               <label className="mb-1 block text-[11px] font-semibold text-[#6E6E73]">

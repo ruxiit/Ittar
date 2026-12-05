@@ -93,11 +93,11 @@ export const ROLE_SIDEBAR_CONFIG: Record<CanonicalRole, RoleTheme> = {
     },
     items: {
       wishes: {
-        label: { ar: 'الرغبات والأعباء (M0)', fr: 'Vœux & Charges (M0)', en: 'Wishes & Charges (M0)' },
+        label: { ar: 'الرغبات والأعباء', fr: 'Vœux & Charges', en: 'Wishes & Charges' },
         desc: { ar: 'الحملة والمتعاقدين والأعباء', fr: 'Campagne, vacataires & charges', en: 'Campaign, allocation & load' },
       },
       dashboards: {
-        label: { ar: 'القيادة والإصدارات (M5/M6)', fr: 'Pilotage & PDF (M5/M6)', en: 'Dashboards & PDF' },
+        label: { ar: 'القيادة والإصدارات', fr: 'Pilotage & PDF', en: 'Dashboards & PDF' },
         desc: { ar: 'التقارير وإعدادات القسم', fr: 'Tableaux de bord, PDF & params', en: 'KPIs, PDFs & dept settings' },
       },
       timetable: {
@@ -273,7 +273,7 @@ export const ROLE_SIDEBAR_CONFIG: Record<CanonicalRole, RoleTheme> = {
         desc: { ar: 'تخصيص القاعات بتفويض N2', fr: 'Salles C-02 & carte 3D', en: 'Rooms C-02 & 3D map' },
       },
       wishes: {
-        label: { ar: 'المواد والرغبات', fr: 'Modules & Vœux (M0)', en: 'Modules & Wishes' },
+        label: { ar: 'المواد والرغبات', fr: 'Modules & Vœux', en: 'Modules & Wishes' },
         desc: { ar: 'مصادقة طلبات المقاييس', fr: 'Approbation modules', en: 'Module approvals' },
       },
       audit: {
@@ -329,7 +329,7 @@ export const ROLE_SIDEBAR_CONFIG: Record<CanonicalRole, RoleTheme> = {
         desc: { ar: 'تخصيص القاعات وخريطة الحرم 3D', fr: 'Salles C-02 & carte 3D', en: 'Rooms C-02 & 3D map' },
       },
       wishes: {
-        label: { ar: 'المواد والرغبات', fr: 'Modules & Vœux (M0)', en: 'Modules & Wishes' },
+        label: { ar: 'المواد والرغبات', fr: 'Modules & Vœux', en: 'Modules & Wishes' },
         desc: { ar: 'مصادقة مواد الأساتذة والأعباء', fr: 'Valider les modules & charges', en: 'Approve teacher modules & load' },
       },
       audit: {
@@ -534,6 +534,17 @@ function getInitials(name: string): string {
   return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
 }
 
+export interface WishesCampaignBadgeInfo {
+  id: string;
+  titre: string;
+  semestre: string;
+  date_ouverture: string;
+  date_cloture: string;
+  remaining_ms: number;
+  remaining_days: number;
+  remaining_hours: number;
+}
+
 export interface RoleSidebarProps {
   user: AuthSessionUser;
   activeTab: PortalTabId;
@@ -541,6 +552,20 @@ export interface RoleSidebarProps {
   onLogout: () => void;
   mobileOpen: boolean;
   onCloseMobile: () => void;
+  wishesCampaign?: WishesCampaignBadgeInfo | null;
+  hideWishesTab?: boolean;
+}
+
+function formatWishesCountdown(campaign: WishesCampaignBadgeInfo, lang: Lang): string {
+  if (campaign.remaining_hours >= 24) {
+    if (lang === 'ar') return `باقي ${campaign.remaining_days} يوم`;
+    if (lang === 'fr') return `J-${campaign.remaining_days}`;
+    return `${campaign.remaining_days}d left`;
+  }
+  const hrs = Math.max(1, campaign.remaining_hours);
+  if (lang === 'ar') return `باقي ${hrs} سا`;
+  if (lang === 'fr') return `${hrs}h`;
+  return `${hrs}h left`;
 }
 
 function SidebarContent({
@@ -551,12 +576,16 @@ function SidebarContent({
   onCloseMobile,
   isMobileDrawer,
   collapsed,
+  wishesCampaign,
+  hideWishesTab,
 }: RoleSidebarProps & { isMobileDrawer: boolean; collapsed: boolean }) {
   const { t, lang, setLang } = useLanguage();
   const ui = UI_TEXT[lang];
   const isCollapsed = collapsed && !isMobileDrawer;
   const roleConfig = ROLE_SIDEBAR_CONFIG[user.role];
-  const allowedTabs = tabsForRole(user.role, user.delegated_permissions);
+  const allowedTabs = tabsForRole(user.role, user.delegated_permissions).filter(
+    (tab) => !(hideWishesTab && tab === 'wishes')
+  );
 
   return (
     <div className="flex h-full flex-col justify-between bg-white text-[#1D1D1F]">
@@ -618,11 +647,27 @@ function SidebarContent({
               desc: { ar: '', fr: '', en: '' },
             };
 
+            const wishesBadgeText =
+              user.role === 'A2_ENSEIGNANT' &&
+              tab === 'wishes' &&
+              wishesCampaign &&
+              wishesCampaign.remaining_ms > 0
+                ? formatWishesCountdown(wishesCampaign, lang)
+                : null;
+            const isUrgentWishes =
+              tab === 'wishes' && wishesCampaign ? wishesCampaign.remaining_days <= 2 : false;
+
             return (
               <button
                 key={tab}
                 type="button"
-                title={isCollapsed ? itemMeta.label[lang] : undefined}
+                title={
+                  isCollapsed
+                    ? wishesBadgeText
+                      ? `${itemMeta.label[lang]} · ${wishesBadgeText}`
+                      : itemMeta.label[lang]
+                    : undefined
+                }
                 onClick={() => {
                   onSelectTab(tab);
                   onCloseMobile();
@@ -644,15 +689,37 @@ function SidebarContent({
                     className={`absolute inset-0 rounded-xl ${roleConfig.softBg}`}
                   />
                 )}
-                {active ? (
-                  <FilledIcon className="relative z-10 h-4 w-4 shrink-0" />
-                ) : (
-                  <OutlineIcon className="relative z-10 h-4 w-4 shrink-0" />
-                )}
+                <span className="relative z-10 flex shrink-0 items-center justify-center">
+                  {active ? (
+                    <FilledIcon className="h-4 w-4 shrink-0" />
+                  ) : (
+                    <OutlineIcon className="h-4 w-4 shrink-0" />
+                  )}
+                  {isCollapsed && wishesBadgeText && (
+                    <span
+                      className={`absolute -top-1 -end-1 h-2 w-2 rounded-full ring-2 ring-white ${
+                        isUrgentWishes ? 'bg-amber-500' : 'bg-[#0284C7]'
+                      }`}
+                    />
+                  )}
+                </span>
                 {!isCollapsed && (
-                  <span className="relative z-10 truncate text-[13px] font-semibold">
-                    {itemMeta.label[lang]}
-                  </span>
+                  <>
+                    <span className="relative z-10 min-w-0 flex-1 truncate text-[13px] font-semibold">
+                      {itemMeta.label[lang]}
+                    </span>
+                    {wishesBadgeText && (
+                      <span
+                        className={`relative z-10 shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold tabular-nums ${
+                          isUrgentWishes
+                            ? 'bg-amber-100 text-amber-800'
+                            : 'bg-[#0284C7]/10 text-[#0369A1]'
+                        }`}
+                      >
+                        {wishesBadgeText}
+                      </span>
+                    )}
+                  </>
                 )}
               </button>
             );

@@ -206,8 +206,21 @@ describe('M2 QR Attendance, Roster, Finalization, Justifications, Thresholds & E
       }),
     });
     assert.equal(submitRes.status, 201);
-    const justifId = String((submitRes.data.justificatif as { id: string }).id);
+    const submittedJustif = submitRes.data.justificatif as {
+      id: string;
+      fichier_nom: string | null;
+      download_endpoint: string | null;
+    };
+    const justifId = String(submittedJustif.id);
+    assert.equal(submittedJustif.fichier_nom, null);
+    assert.equal(submittedJustif.download_endpoint, null);
     assert.ok((submitRes.data.receipt as { submittedAt: string }).submittedAt);
+
+    // Downloading a justification without an attached file returns 404
+    const noFileDownloadRes = await api(`/api/justificatifs/${justifId}/download`, {
+      token: n1Token,
+    });
+    assert.equal(noFileDownloadRes.status, 404);
 
     // Duplicate non-refused justification rejected (409)
     const dupRes = await api('/api/justificatifs', {

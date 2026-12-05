@@ -19,10 +19,27 @@ VALUES
       'application/vnd.openxmlformats-officedocument.presentationml.presentation',
       'application/msword',
       'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      'application/vnd.ms-excel',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       'application/zip',
+      'application/x-zip-compressed',
+      'application/json',
+      'application/octet-stream',
       'text/plain',
+      'text/markdown',
+      'text/csv',
       'image/png',
-      'image/jpeg'
+      'image/jpeg',
+      'image/webp',
+      'image/gif',
+      'video/mp4',
+      'video/webm',
+      'video/quicktime',
+      'audio/mpeg',
+      'audio/wav',
+      'audio/ogg',
+      'audio/mp4',
+      'audio/webm'
     ]
   ),
   (

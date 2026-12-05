@@ -320,7 +320,9 @@ export interface GovernanceDebtSummaryItem {
   groupe_dette_code: string;
   seance_choisie_id: string | null;
   overlaps: Array<{
-    module_code: string;
+    module_code?: string;
+    debt_label?: string;
+    own_label?: string;
     jour_semaine: string;
     creneau_horaire: string;
     debt_seance_id: string;

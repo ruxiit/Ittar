@@ -190,6 +190,121 @@ export function getStorageMode(): 'supabase' | 'memory' {
   return isSupabaseActive() ? 'supabase' : 'memory';
 }
 
+let hydrationPromise: Promise<void> | null = null;
+
+/**
+ * Hydrates in-memory store collections from Supabase so Supabase acts as the
+ * single source of truth across server restarts (no-op when ITTAR_TEST_MODE=1).
+ */
+export async function hydrateStoreFromSupabase(): Promise<void> {
+  if (!isSupabaseActive() || !supabaseAdmin) return;
+  const admin = supabaseAdmin;
+
+  try {
+    const [
+      facRes,
+      deptRes,
+      secRes,
+      grpRes,
+      userRes,
+      modRes,
+      meRes,
+      paramsRes,
+      campRes,
+      voeuxRes,
+      affRes,
+    ] = await Promise.all([
+      admin.from('facultes').select('*'),
+      admin.from('departements').select('*'),
+      admin.from('sections').select('*'),
+      admin.from('groupes').select('*'),
+      admin.from('utilisateurs').select('*'),
+      admin.from('modules').select('*'),
+      admin.from('module_enseignants').select('*'),
+      admin.from('parametres_departement').select('*'),
+      admin.from('campagnes_voeux').select('*').order('created_at', { ascending: false }),
+      admin.from('voeux').select('*'),
+      admin.from('affectations').select('*'),
+    ]);
+
+    if (!facRes.error && Array.isArray(facRes.data) && facRes.data.length > 0) {
+      store.facultes.splice(0, store.facultes.length, ...(facRes.data as typeof store.facultes));
+    }
+    if (!deptRes.error && Array.isArray(deptRes.data) && deptRes.data.length > 0) {
+      store.departements.splice(0, store.departements.length, ...(deptRes.data as typeof store.departements));
+    }
+    if (!secRes.error && Array.isArray(secRes.data) && secRes.data.length > 0) {
+      store.sections.splice(0, store.sections.length, ...(secRes.data as typeof store.sections));
+    }
+    if (!grpRes.error && Array.isArray(grpRes.data) && grpRes.data.length > 0) {
+      store.groupes.splice(0, store.groupes.length, ...(grpRes.data as typeof store.groupes));
+    }
+    if (!userRes.error && Array.isArray(userRes.data) && userRes.data.length > 0) {
+      const normalizedUsers = (userRes.data as Array<Record<string, unknown>>).map((u) => ({
+        ...u,
+        nom_complet:
+          typeof u.nom_complet === 'string' && u.nom_complet.trim()
+            ? u.nom_complet
+            : `${String(u.prenom ?? '')} ${String(u.nom ?? '')}`.trim(),
+      })) as typeof store.utilisateurs;
+      store.utilisateurs.splice(0, store.utilisateurs.length, ...normalizedUsers);
+    }
+    if (!modRes.error && Array.isArray(modRes.data) && modRes.data.length > 0) {
+      const normalizedMods = (modRes.data as Array<Record<string, unknown>>).map((m) => ({
+        ...m,
+        nom: (m.nom as string) ?? (m.intitule as string) ?? '',
+        intitule: (m.intitule as string) ?? (m.nom as string) ?? '',
+      })) as typeof store.modules;
+      store.modules.splice(0, store.modules.length, ...normalizedMods);
+    }
+    if (!meRes.error && Array.isArray(meRes.data) && meRes.data.length > 0) {
+      store.module_enseignants.splice(
+        0,
+        store.module_enseignants.length,
+        ...(meRes.data as typeof store.module_enseignants)
+      );
+    }
+    if (!paramsRes.error && Array.isArray(paramsRes.data) && paramsRes.data.length > 0) {
+      store.parametres_departement.splice(
+        0,
+        store.parametres_departement.length,
+        ...(paramsRes.data as typeof store.parametres_departement)
+      );
+    }
+    if (!campRes.error && Array.isArray(campRes.data)) {
+      store.campagnes_voeux.splice(
+        0,
+        store.campagnes_voeux.length,
+        ...(campRes.data as typeof store.campagnes_voeux)
+      );
+    }
+    if (!voeuxRes.error && Array.isArray(voeuxRes.data)) {
+      store.voeux.splice(0, store.voeux.length, ...(voeuxRes.data as typeof store.voeux));
+    }
+    if (!affRes.error && Array.isArray(affRes.data)) {
+      store.affectations.splice(
+        0,
+        store.affectations.length,
+        ...(affRes.data as typeof store.affectations)
+      );
+    }
+
+    console.log(
+      `[Store] Hydrated from Supabase: ${store.utilisateurs.length} users, ${store.modules.length} modules, ${store.campagnes_voeux.length} campaigns, ${store.voeux.length} wishes, ${store.affectations.length} allocations`
+    );
+  } catch (err) {
+    console.warn('[Store] Supabase hydration warning:', getErrorMessage(err));
+  }
+}
+
+export async function ensureStoreHydrated(): Promise<void> {
+  if (!isSupabaseActive()) return;
+  if (!hydrationPromise) {
+    hydrationPromise = hydrateStoreFromSupabase();
+  }
+  await hydrationPromise;
+}
+
 export function sanitizeUser(user: Utilisateur, groupIds?: string[]): AuthUser;
 export function sanitizeUser(user: Utilisateur | null | undefined, groupIds?: string[]): AuthUser | null;
 export function sanitizeUser(

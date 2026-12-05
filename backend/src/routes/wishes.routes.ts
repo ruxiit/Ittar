@@ -1,6 +1,12 @@
 import crypto from 'node:crypto';
 import { Router, type NextFunction, type Request, type Response } from 'express';
-import store, { ROLES, getChefDeptUsers } from '../data/store.js';
+import { supabaseAdmin } from '../../config/supabase.js';
+import store, {
+  ROLES,
+  ensureStoreHydrated,
+  getChefDeptUsers,
+  isSupabaseActive,
+} from '../data/store.js';
 import {
   authenticateJWT,
   requireRole,
@@ -44,9 +50,95 @@ function resolveCampaignForUser(
 
 function isCampaignClosedForSubmission(c: CampagneVoeux): boolean {
   if (c.statut !== 'OUVERTE') return true;
+  const now = Date.now();
+  const openMs = Date.parse(c.date_ouverture);
+  if (Number.isFinite(openMs) && now < openMs) return true;
   const closeMs = Date.parse(c.date_cloture);
-  return Number.isFinite(closeMs) && Date.now() > closeMs;
+  return Number.isFinite(closeMs) && now > closeMs;
 }
+
+async function persistCampaignToSupabase(c: CampagneVoeux): Promise<void> {
+  if (!isSupabaseActive() || !supabaseAdmin) return;
+  const { error } = await supabaseAdmin.from('campagnes_voeux').upsert(
+    {
+      id: c.id,
+      departement_id: c.departement_id,
+      titre: c.titre,
+      semestre: c.semestre,
+      annee_universitaire: c.annee_universitaire,
+      date_ouverture: c.date_ouverture,
+      date_cloture: c.date_cloture,
+      statut: c.statut,
+      besoins: c.besoins,
+      relance_j2_envoyee: c.relance_j2_envoyee,
+      relance_j2_envoyee_a: c.relance_j2_envoyee_a ?? null,
+      created_by: c.created_by ?? null,
+      created_at: c.created_at,
+      updated_at: c.updated_at ?? new Date().toISOString(),
+    },
+    { onConflict: 'id' }
+  );
+  if (error) {
+    console.warn('[Wishes] Supabase upsert campagnes_voeux warning:', error.message);
+  }
+}
+
+/**
+ * GET /api/wishes/campaign/status
+ * Lightweight endpoint for sidebar gating & countdown badge.
+ */
+router.get(
+  '/campaign/status',
+  authenticateJWT,
+  requireRoleOrDelegated('APPROVE_MODULE_REQUESTS', ROLES.A2_ENSEIGNANT, ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN),
+  async (req: Request, res: Response) => {
+    await ensureStoreHydrated();
+    const user = req.user!;
+    const requestedDeptId =
+      typeof req.query.departement_id === 'string' && req.query.departement_id.trim()
+        ? req.query.departement_id.trim()
+        : undefined;
+
+    const campaign = resolveCampaignForUser(user, requestedDeptId);
+    if (!campaign) {
+      return res.json({
+        active: false,
+        canSubmit: false,
+        campaign: null,
+      });
+    }
+
+    const active = !isCampaignClosedForSubmission(campaign);
+    const teacher =
+      user.role === ROLES.A2_ENSEIGNANT
+        ? store.utilisateurs.find((u) => u.id === user.id)
+        : null;
+    const isVacataire = teacher?.statut_enseignant === 'VACATAIRE';
+    const canSubmit = active && !isVacataire && user.role === ROLES.A2_ENSEIGNANT;
+
+    const closeMs = Date.parse(campaign.date_cloture);
+    const remainingMs = Number.isFinite(closeMs) ? Math.max(0, closeMs - Date.now()) : 0;
+    const remainingDays = Math.ceil(remainingMs / (24 * 60 * 60 * 1000));
+    const remainingHours = Math.ceil(remainingMs / (60 * 60 * 1000));
+
+    return res.json({
+      active,
+      canSubmit,
+      isVacataire,
+      campaign: {
+        id: campaign.id,
+        titre: campaign.titre,
+        semestre: campaign.semestre,
+        statut: campaign.statut,
+        date_ouverture: campaign.date_ouverture,
+        date_cloture: campaign.date_cloture,
+        remaining_ms: remainingMs,
+        remaining_days: remainingDays,
+        remaining_hours: remainingHours,
+      },
+    });
+  }
+);
 
 /**
  * GET /api/wishes
@@ -57,7 +149,8 @@ router.get(
   '/',
   authenticateJWT,
   requireRoleOrDelegated('APPROVE_MODULE_REQUESTS', ROLES.A2_ENSEIGNANT, ROLES.N1_CHEF_DEPT, ROLES.N2_DOYEN),
-  (req: Request, res: Response) => {
+  async (req: Request, res: Response) => {
+    await ensureStoreHydrated();
     const user = req.user!;
     const requestedDeptId =
       typeof req.query.departement_id === 'string' && req.query.departement_id.trim()
@@ -235,6 +328,7 @@ router.post(
     try {
       const user = req.user!;
       const body = (req.body ?? {}) as {
+        create_new?: unknown;
         titre?: unknown;
         semestre?: unknown;
         date_ouverture?: unknown;
@@ -246,7 +340,10 @@ router.post(
       };
 
       const deptId = user.departement_id ?? store.departements[0]?.id ?? '';
-      let existing = store.campagnes_voeux.find((c) => c.departement_id === deptId);
+      const createNew = body.create_new === true;
+      let existing = createNew
+        ? undefined
+        : store.campagnes_voeux.find((c) => c.departement_id === deptId);
       const wasOpen = existing?.statut === 'OUVERTE';
 
       const dateOuverture =
@@ -273,7 +370,10 @@ router.post(
         nextStatut = body.ouverte ? 'OUVERTE' : 'CLOTUREE';
       }
 
-      let nextBesoins: BesoinMatiere[] = existing?.besoins ?? [];
+      let nextBesoins: BesoinMatiere[] =
+        existing?.besoins ??
+        store.campagnes_voeux.find((c) => c.departement_id === deptId)?.besoins ??
+        [];
       if (Array.isArray(body.besoins)) {
         nextBesoins = body.besoins
           .filter((b): b is Record<string, unknown> => Boolean(b && typeof b === 'object'))
@@ -310,7 +410,7 @@ router.post(
           created_at: nowIso,
           updated_at: nowIso,
         };
-        store.campagnes_voeux.push(existing);
+        store.campagnes_voeux.unshift(existing);
       } else {
         if (typeof body.titre === 'string' && body.titre.trim()) existing.titre = body.titre.trim();
         if (typeof body.semestre === 'string' && body.semestre.trim()) existing.semestre = body.semestre.trim();
@@ -320,6 +420,8 @@ router.post(
         existing.besoins = nextBesoins;
         existing.updated_at = nowIso;
       }
+
+      await persistCampaignToSupabase(existing);
 
       let notifiedCount = 0;
       if (existing.statut === 'OUVERTE' && (!wasOpen || body.statut === 'OUVERTE' || body.ouverte === true)) {
@@ -372,6 +474,7 @@ router.post(
       if (!campaign) return res.status(404).json({ error: 'Campagne introuvable' });
       campaign.statut = 'CLOTUREE';
       campaign.updated_at = new Date().toISOString();
+      await persistCampaignToSupabase(campaign);
 
       await logAudit({
         entiteType: 'CAMPAGNE_VOEUX',
@@ -421,6 +524,7 @@ router.post(
 
       campaign.relance_j2_envoyee = true;
       campaign.relance_j2_envoyee_a = nowIso;
+      await persistCampaignToSupabase(campaign);
 
       await logAudit({
         entiteType: 'CAMPAGNE_VOEUX',
@@ -557,6 +661,26 @@ router.post(
       if (existingIdx >= 0) store.voeux[existingIdx] = entry;
       else store.voeux.push(entry);
 
+      if (isSupabaseActive() && supabaseAdmin) {
+        const { error: voeuErr } = await supabaseAdmin.from('voeux').upsert(
+          {
+            id: entry.id,
+            campagne_id: entry.campagne_id,
+            enseignant_id: entry.enseignant_id,
+            choix: entry.choix,
+            creneaux_preferes: entry.creneaux_preferes,
+            creneaux_indisponibles: entry.creneaux_indisponibles,
+            remarque: entry.remarque || null,
+            soumis_a: entry.soumis_a,
+            updated_at: entry.updated_at ?? nowIso,
+          },
+          { onConflict: 'campagne_id,enseignant_id' }
+        );
+        if (voeuErr) {
+          console.warn('[Wishes] Supabase upsert voeux warning:', voeuErr.message);
+        }
+      }
+
       const chefs = await getChefDeptUsers(campaign.departement_id);
       for (const chef of chefs) {
         await createNotification({
@@ -591,6 +715,34 @@ router.post(
       if (!campaign) return res.status(404).json({ error: 'Campagne introuvable' });
 
       const proposed = autoProposeAllocations(campaign);
+      if (isSupabaseActive() && supabaseAdmin) {
+        await supabaseAdmin
+          .from('affectations')
+          .delete()
+          .eq('campagne_id', campaign.id)
+          .eq('statut', 'PROPOSEE');
+        if (proposed.length > 0) {
+          const { error: affErr } = await supabaseAdmin.from('affectations').upsert(
+            proposed.map((a) => ({
+              id: a.id,
+              campagne_id: a.campagne_id,
+              enseignant_id: a.enseignant_id,
+              module_id: a.module_id,
+              type: a.type,
+              section_id: a.section_id ?? null,
+              groupe_id: a.groupe_id ?? null,
+              cible_label: a.cible_label ?? null,
+              origine: a.origine,
+              statut: a.statut,
+              rang_voeu: a.rang_voeu ?? null,
+            })),
+            { onConflict: 'id' }
+          );
+          if (affErr) {
+            console.warn('[Wishes] Supabase upsert proposed affectations warning:', affErr.message);
+          }
+        }
+      }
       const { coverage, workloads, summary } = computeCampaignCoverageAndWorkloads(campaign);
 
       await logAudit({
@@ -686,6 +838,24 @@ router.post(
         updated_at: nowIso,
       };
       store.affectations.push(entry);
+      if (isSupabaseActive() && supabaseAdmin) {
+        const { error: affInsErr } = await supabaseAdmin.from('affectations').insert({
+          id: entry.id,
+          campagne_id: entry.campagne_id,
+          enseignant_id: entry.enseignant_id,
+          module_id: entry.module_id,
+          type: entry.type,
+          section_id: entry.section_id ?? null,
+          groupe_id: entry.groupe_id ?? null,
+          cible_label: entry.cible_label ?? null,
+          origine: entry.origine,
+          statut: entry.statut,
+          rang_voeu: entry.rang_voeu ?? null,
+        });
+        if (affInsErr) {
+          console.warn('[Wishes] Supabase insert affectation warning:', affInsErr.message);
+        }
+      }
 
       if (campaign.statut === 'VALIDEE') {
         if (!store.module_enseignants.some((me) => me.module_id === moduleId && me.enseignant_id === enseignantId)) {
@@ -773,6 +943,15 @@ router.delete(
       }
 
       store.affectations.splice(idx, 1);
+      if (isSupabaseActive() && supabaseAdmin) {
+        const { error: delErr } = await supabaseAdmin
+          .from('affectations')
+          .delete()
+          .eq('id', target.id);
+        if (delErr) {
+          console.warn('[Wishes] Supabase delete affectation warning:', delErr.message);
+        }
+      }
 
       if (campaign?.statut === 'VALIDEE') {
         const mod = store.modules.find((m) => m.id === target.module_id);
@@ -846,6 +1025,7 @@ router.post(
       const nowIso = new Date().toISOString();
       campaign.statut = 'VALIDEE';
       campaign.updated_at = nowIso;
+      await persistCampaignToSupabase(campaign);
 
       for (const a of campAllocations) {
         a.statut = 'VALIDEE';
@@ -861,6 +1041,13 @@ router.post(
             enseignant_id: a.enseignant_id,
           });
         }
+      }
+
+      if (isSupabaseActive() && supabaseAdmin) {
+        await supabaseAdmin
+          .from('affectations')
+          .update({ statut: 'VALIDEE', updated_at: nowIso })
+          .eq('campagne_id', campaign.id);
       }
 
       const { workloads } = computeCampaignCoverageAndWorkloads(campaign);

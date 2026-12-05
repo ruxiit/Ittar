@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { motion } from 'framer-motion';
+import { AnimatePresence, motion } from 'framer-motion';
+import { AppleVideoPlayer } from './AppleVideoPlayer';
 import {
   Download,
   FileArchive,
@@ -165,6 +166,7 @@ export function FilePreviewModal({
   const [replyTarget, setReplyTarget] = useState<ResourceCommentItem | null>(null);
   const [postingComment, setPostingComment] = useState(false);
   const [commentsError, setCommentsError] = useState<string | null>(null);
+  const [showVideoComments, setShowVideoComments] = useState(false);
 
   const objectUrlRef = useRef<string | null>(null);
 
@@ -216,11 +218,16 @@ export function FilePreviewModal({
         const lowerMime = resolvedMime.toLowerCase();
         const lowerName = fileName.toLowerCase();
 
-        // Normalize Blob MIME if server sent octet-stream for a PDF
+        // Normalize Blob MIME if server sent octet-stream or a mismatched type
         const effectiveBlob =
           lowerName.endsWith('.pdf') && !lowerMime.includes('pdf')
             ? new Blob([blob], { type: 'application/pdf' })
-            : blob;
+            : (lowerMime.startsWith('video/') ||
+                  lowerMime.startsWith('audio/') ||
+                  lowerMime.startsWith('image/')) &&
+                blob.type !== resolvedMime
+              ? new Blob([blob], { type: resolvedMime })
+              : blob;
 
         if (objectUrlRef.current) {
           URL.revokeObjectURL(objectUrlRef.current);
@@ -336,12 +343,12 @@ export function FilePreviewModal({
   }, [resource.id, c.errorGeneric]);
 
   useEffect(() => {
-    if (inspectorTab !== 'comments') return;
+    if (inspectorTab !== 'comments' && !showVideoComments) return;
     const timer = window.setTimeout(() => {
       void loadComments();
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [inspectorTab, loadComments]);
+  }, [inspectorTab, showVideoComments, loadComments]);
 
   async function handleDownload() {
     if (
@@ -442,6 +449,244 @@ export function FilePreviewModal({
   const canPostComment =
     effectiveRole === 'A2_ENSEIGNANT' || (isStudent && resource.enrolled);
 
+  const activeMimeLower = (activeVersionMeta?.fichier_mime || '').toLowerCase();
+  const activeNameLower = (activeVersionMeta?.fichier_nom || '').toLowerCase();
+  const isVideoResource =
+    preview.kind === 'video' ||
+    activeMimeLower.startsWith('video/') ||
+    ['.mp4', '.webm', '.mov'].some((ext) => activeNameLower.endsWith(ext));
+
+  if (isVideoResource) {
+    return (
+      <motion.div
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
+        transition={{ duration: 0.18 }}
+        onClick={onClose}
+        className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-0 backdrop-blur-md sm:p-6"
+        role="dialog"
+        aria-modal="true"
+        aria-label={resource.titre}
+      >
+        <motion.div
+          initial={{ opacity: 0, scale: 0.97, y: 16 }}
+          animate={{ opacity: 1, scale: 1, y: 0 }}
+          exit={{ opacity: 0, scale: 0.97, y: 12 }}
+          transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+          drag="y"
+          dragConstraints={{ top: 0, bottom: 0 }}
+          dragElastic={{ top: 0, bottom: 0.45 }}
+          onDragEnd={(_, info) => {
+            if (info.offset.y > 100 || info.velocity.y > 500) {
+              onClose();
+            }
+          }}
+          onClick={(e) => e.stopPropagation()}
+          className={`flex h-[100dvh] max-h-[100dvh] w-full flex-col overflow-hidden rounded-none border-0 bg-[#FBFBFD] shadow-2xl transition-[max-width] duration-300 sm:h-auto sm:max-h-[92vh] sm:rounded-[28px] sm:border sm:border-[#E5E5EA] ${
+            showVideoComments ? 'sm:max-w-6xl' : 'sm:max-w-4xl'
+          }`}
+        >
+          {/* Apple-style Grab Handle + Minimalist Icon Header */}
+          <div className="flex flex-col items-center border-b border-[#E5E5EA]/80 bg-white/85 px-4 pt-2 pb-2.5 backdrop-blur-xl sm:px-5">
+            <div className="mb-1.5 h-1 w-9 rounded-full bg-[#D1D1D6]" />
+            <div className="flex w-full items-center justify-between gap-3">
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="shrink-0 rounded-full bg-[#1D1D1F] px-2.5 py-0.5 font-mono text-[10px] font-semibold text-white">
+                  {resource.module_code || 'MOD'}
+                </span>
+                <h3 className="truncate text-sm font-semibold text-[#1D1D1F] sm:text-base">
+                  {resource.titre}
+                </h3>
+                {resource.versions.length > 1 ? (
+                  <div className="hidden items-center gap-1 sm:flex">
+                    {resource.versions.map((v) => (
+                      <button
+                        key={v.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedVersion(v.numero_version);
+                          onVersionChange(resource.id, v.numero_version);
+                        }}
+                        className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold transition-colors cursor-pointer ${
+                          v.numero_version === selectedVersion
+                            ? 'bg-[#00752E] text-white'
+                            : 'bg-[#F5F5F7] text-[#6E6E73] hover:text-[#1D1D1F]'
+                        }`}
+                      >
+                        v{v.numero_version}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <span className="shrink-0 font-mono text-[11px] font-medium text-[#6E6E73]">
+                    v{selectedVersion}
+                  </span>
+                )}
+              </div>
+
+              {/* Icon-Only Actions */}
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setShowVideoComments((prev) => !prev)}
+                  aria-label={c.inspectorCommentsTab}
+                  title={c.inspectorCommentsTab}
+                  className={`relative flex h-8 w-8 items-center justify-center rounded-full border transition-colors cursor-pointer ${
+                    showVideoComments
+                      ? 'border-[#00752E]/30 bg-[#EAF6EE] text-[#00752E]'
+                      : 'border-[#E5E5EA] bg-[#F5F5F7] text-[#6E6E73] hover:bg-white hover:text-[#1D1D1F]'
+                  }`}
+                >
+                  <MessageSquare className="h-3.5 w-3.5" />
+                  {comments.length > 0 && (
+                    <span className="absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#00752E] px-1 font-mono text-[9px] font-bold text-white">
+                      {comments.length}
+                    </span>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleDownload()}
+                  disabled={downloading || preview.kind === 'forbidden'}
+                  aria-label={c.downloadBtn}
+                  title={c.downloadBtn}
+                  className="flex h-8 w-8 items-center justify-center rounded-full border border-[#E5E5EA] bg-[#F5F5F7] text-[#1D1D1F] transition-colors hover:bg-white disabled:opacity-50 cursor-pointer"
+                >
+                  {downloading ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Download className="h-3.5 w-3.5" />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onClose}
+                  aria-label={c.previewClose}
+                  title={c.previewClose}
+                  className="flex h-8 w-8 items-center justify-center rounded-full border border-[#E5E5EA] bg-[#F5F5F7] text-[#6E6E73] transition-colors hover:bg-white hover:text-[#1D1D1F] cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Video Stage + Optional Side Comments */}
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
+            <div
+              className={`flex min-w-0 items-center justify-center bg-[#F5F5F7] ${
+                showVideoComments
+                  ? 'shrink-0 p-0 lg:flex-1 lg:p-4'
+                  : 'flex-1 p-0 sm:p-4'
+              }`}
+            >
+              {preview.kind === 'loading' && (
+                <div className="flex min-h-[280px] flex-col items-center justify-center gap-2.5">
+                  <Loader2 className="h-7 w-7 animate-spin text-[#00752E]" />
+                </div>
+              )}
+
+              {preview.kind === 'forbidden' && (
+                <div className="mx-auto my-auto max-w-xs rounded-3xl border border-[#E5E5EA] bg-white/90 p-6 text-center shadow-xs backdrop-blur-md">
+                  <Lock className="mx-auto h-6 w-6 text-[#6E6E73]" />
+                  <p className="mt-2.5 text-xs font-semibold text-[#1D1D1F]">
+                    {c.otherGroupFileTitle}
+                  </p>
+                </div>
+              )}
+
+              {preview.kind === 'error' && (
+                <div className="mx-auto my-auto max-w-xs rounded-3xl border border-[#E5E5EA] bg-white p-5 text-center shadow-xs">
+                  <p className="text-xs font-medium text-[#AC1300]">{preview.message}</p>
+                </div>
+              )}
+
+              {preview.kind === 'video' && (
+                <AppleVideoPlayer
+                  src={preview.objectUrl}
+                  title={resource.titre}
+                  compactMobile={showVideoComments}
+                />
+              )}
+            </div>
+
+            {/* Side Comments Panel (Desktop side / Mobile 75% bottom) */}
+            <AnimatePresence>
+              {showVideoComments && (
+                <motion.aside
+                  initial={{ opacity: 0, x: 16 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  exit={{ opacity: 0, x: 16 }}
+                  transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                  className="flex min-h-0 w-full flex-1 flex-col border-t border-[#E5E5EA] bg-white lg:w-[330px] lg:flex-none lg:border-t-0 lg:border-s"
+                >
+                  <div className="flex items-center justify-between border-b border-[#E5E5EA]/70 px-4 py-2.5">
+                    <span className="text-xs font-semibold text-[#1D1D1F]">{c.commentsTitle}</span>
+                    <button
+                      type="button"
+                      onClick={() => setShowVideoComments(false)}
+                      aria-label={c.previewClose}
+                      className="flex h-6 w-6 items-center justify-center rounded-full text-[#6E6E73] hover:bg-[#F5F5F7] hover:text-[#1D1D1F] cursor-pointer"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+
+                  <div className="flex-1 space-y-2 overflow-y-auto p-3.5">
+                    {rootComments.length === 0 ? (
+                      <p className="py-6 text-center text-xs text-[#6E6E73]">{c.commentsEmpty}</p>
+                    ) : (
+                      rootComments.map((cm) => (
+                        <div
+                          key={cm.id}
+                          className="rounded-2xl border border-[#E5E5EA]/70 bg-[#FBFBFD] px-3 py-2"
+                        >
+                          <div className="flex items-center justify-between gap-2 text-[11px]">
+                            <span className="font-semibold text-[#1D1D1F]">{cm.auteur_nom}</span>
+                            <span className="font-mono text-[10px] text-[#6E6E73]">
+                              {formatShortDate(cm.created_at, lang)}
+                            </span>
+                          </div>
+                          <p className="mt-1 text-xs leading-relaxed text-[#1D1D1F]">{cm.contenu}</p>
+                        </div>
+                      ))
+                    )}
+                  </div>
+
+                  {canPostComment && (
+                    <form
+                      onSubmit={(e) => void handlePostComment(e)}
+                      className="flex items-center gap-2 border-t border-[#E5E5EA]/70 p-3"
+                    >
+                      <input
+                        type="text"
+                        value={commentDraft}
+                        onChange={(e) => setCommentDraft(e.target.value)}
+                        placeholder={c.commentPlaceholder}
+                        className="flex-1 rounded-full border border-[#E5E5EA] bg-[#F5F5F7] px-3.5 py-1.5 text-xs text-[#1D1D1F] placeholder:text-[#6E6E73] focus:border-[#00752E] focus:bg-white focus:outline-none"
+                      />
+                      <button
+                        type="submit"
+                        disabled={postingComment || !commentDraft.trim()}
+                        aria-label={c.commentsTitle}
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#00752E] text-white transition-colors hover:bg-[#005C24] disabled:opacity-50 cursor-pointer"
+                      >
+                        <Send className="h-3.5 w-3.5" />
+                      </button>
+                    </form>
+                  )}
+                </motion.aside>
+              )}
+            </AnimatePresence>
+          </div>
+        </motion.div>
+      </motion.div>
+    );
+  }
+
   return (
     <motion.div
       initial={{ opacity: 0 }}
@@ -449,7 +694,7 @@ export function FilePreviewModal({
       exit={{ opacity: 0 }}
       transition={{ duration: 0.18 }}
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-2.5 backdrop-blur-md sm:p-5"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-0 backdrop-blur-md sm:p-5"
       role="dialog"
       aria-modal="true"
       aria-label={resource.titre}
@@ -460,7 +705,7 @@ export function FilePreviewModal({
         exit={{ opacity: 0, scale: 0.97, y: 8 }}
         transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-3xl border border-[#E5E5EA] bg-white shadow-2xl"
+        className="flex h-[100dvh] max-h-[100dvh] w-full flex-col overflow-hidden rounded-none border-0 bg-white shadow-2xl sm:h-auto sm:max-h-[92vh] sm:max-w-5xl sm:rounded-3xl sm:border sm:border-[#E5E5EA]"
       >
         {/* Minimalist Apple QuickLook Title Bar */}
         <header className="flex items-center justify-between gap-3 border-b border-[#E5E5EA] bg-white/95 px-4 py-3 sm:px-5">
@@ -553,11 +798,7 @@ export function FilePreviewModal({
             )}
 
             {preview.kind === 'video' && (
-              <video
-                controls
-                src={preview.objectUrl}
-                className="max-h-[480px] w-full rounded-2xl border border-[#E5E5EA] bg-black shadow-xs"
-              />
+              <AppleVideoPlayer src={preview.objectUrl} title={resource.titre} />
             )}
 
             {preview.kind === 'audio' && (

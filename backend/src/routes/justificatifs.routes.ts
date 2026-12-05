@@ -261,6 +261,15 @@ function enrichJustificatif(item: Justificatif, ctx?: EnrichContext) {
   ];
 
   // Never expose raw public storage URLs or internal private bucket paths
+  const storagePath = (item.fichier_path || item.fichier_url || '').trim();
+  const resolvedFileName =
+    typeof item.fichier_nom === 'string' && item.fichier_nom.trim().length > 0
+      ? item.fichier_nom.trim()
+      : storagePath
+        ? path.basename(storagePath)
+        : null;
+  const hasAttachment = Boolean(storagePath);
+
   const {
     fichier_url: _omittedPublicUrl,
     fichier_path: _omittedStoragePath,
@@ -269,6 +278,8 @@ function enrichJustificatif(item: Justificatif, ctx?: EnrichContext) {
 
   return {
     ...safeFields,
+    fichier_nom: resolvedFileName,
+    fichier_mime: hasAttachment ? (item.fichier_mime ?? null) : null,
     statut: normalizedStatut,
     seance_id: resolvedSeanceId,
     etudiant_nom: student?.nom_complet ?? null,
@@ -280,7 +291,7 @@ function enrichJustificatif(item: Justificatif, ctx?: EnrichContext) {
     seance_date: seance?.date_seance ?? null,
     seance_creneau: seance?.creneau_horaire ?? null,
     commentaire_decision: item.commentaire_decision ?? item.commentaire_validation ?? null,
-    download_endpoint: `/api/justificatifs/${item.id}/download`,
+    download_endpoint: hasAttachment ? `/api/justificatifs/${item.id}/download` : null,
     timeline,
   };
 }
@@ -476,34 +487,34 @@ router.post(
         });
       }
 
-      const fileId = crypto.randomUUID();
-      const rawFileName = req.file?.originalname || 'justificatif.pdf';
-      const safeName = sanitizeFileName(rawFileName);
-      const storagePath = `justifications/${req.user!.id}/${fileId}-${safeName}`;
-      const mimeType = req.file?.mimetype || 'application/pdf';
-      const fileBuffer =
-        req.file?.buffer ??
-        Buffer.from(
-          `%PDF-1.4\n% Ittar Justificatif - ${req.user!.nom_complet} - ${motif}\n`,
-          'utf8'
-        );
+      let storagePath = '';
+      let safeName: string | null = null;
+      let mimeType: string | null = null;
 
-      store.privateFiles.set(storagePath, {
-        buffer: fileBuffer,
-        mimeType,
-        fileName: safeName,
-      });
+      if (req.file) {
+        const fileId = crypto.randomUUID();
+        const rawFileName = req.file.originalname || 'justificatif.pdf';
+        safeName = sanitizeFileName(rawFileName);
+        storagePath = `justifications/${req.user!.id}/${fileId}-${safeName}`;
+        mimeType = req.file.mimetype || 'application/pdf';
 
-      if (isSupabaseActive() && supabaseAdmin) {
-        try {
-          await supabaseAdmin.storage
-            .from(config.storage.justificationsBucket)
-            .upload(storagePath, fileBuffer, {
-              contentType: mimeType,
-              upsert: true,
-            });
-        } catch (err) {
-          console.warn('[Justificatifs] Supabase storage upload fallback to memory:', err);
+        store.privateFiles.set(storagePath, {
+          buffer: req.file.buffer,
+          mimeType,
+          fileName: safeName,
+        });
+
+        if (isSupabaseActive() && supabaseAdmin) {
+          try {
+            await supabaseAdmin.storage
+              .from(config.storage.justificationsBucket)
+              .upload(storagePath, req.file.buffer, {
+                contentType: mimeType,
+                upsert: true,
+              });
+          } catch (err) {
+            console.warn('[Justificatifs] Supabase storage upload fallback to memory:', err);
+          }
         }
       }
 
@@ -845,7 +856,7 @@ router.get(
         });
       }
 
-      const storagePath = justificatif.fichier_path ?? justificatif.fichier_url;
+      const storagePath = (justificatif.fichier_path || justificatif.fichier_url || '').trim();
       if (!storagePath) {
         return res.status(404).json({
           error: 'Aucun fichier associé à ce justificatif',
@@ -926,7 +937,7 @@ router.get(
         });
       }
 
-      const storagePath = justificatif.fichier_path ?? justificatif.fichier_url;
+      const storagePath = (justificatif.fichier_path || justificatif.fichier_url || '').trim();
       if (!storagePath) {
         return res.status(404).json({
           error: 'Fichier introuvable',
